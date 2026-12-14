@@ -35,10 +35,14 @@ AI-generated specifications, analysis, documentation and future code must not be
 | 2026-12-14 | Phase 2 implementation | Astra role via OpenAI Codex | Implemented semantic tables, type and control-flow checks, diagnostics, CLI integration and tests. [Verification](HANDOFF.md) passed 42 tests per profile and 16 cross-profile CLI comparisons. Uncommitted pending independent review. |
 | 2026-12-14 | Phase 2 final review | Neon, reported by Niri (@notniri) | APPROVED. Phase 3 READY FOR OWNER AUTHORIZATION. Niri (@notniri) authorized the Phase 2 commit and Phase 3A only. |
 | 2026-12-14 | KRM-025 | Astra role via Codex | Corrected README.md to require both syntax and semantic success for exit 0. |
+| 2026-12-14 | Phase 2 baseline | Niri (@notniri) authorized, Codex executed | Local commit `718cb98` preserved the previous identity. All 42 tests passed. |
+| 2026-12-14 | Phase 3A | Astra role via Codex | Checked upstream releases and advisories, prepared the isolated probe, recorded failed Cargo resolution and verified a C-only linker control. Prepared the Phase 3B plan. Neon review pending. |
+| 2026-12-14 | Phase 3A follow-up | Niri (@notniri) and Codex (Astra role) | Niri (@notniri) fetched and built dependencies and identified two API mismatches. Codex verified local sources, corrected the isolated generator and rerun script, checked 45 archive hashes and ran the ELF twice. Independent review pending. |
+| 2026-12-14 | Phase 3A independent approval | Neon, reported by Niri (@notniri) | Phase 3A APPROVED. Niri (@notniri) authorized the documentation commit and Phase 3B, including literal strings and length-aware output. Codex preserved the isolated reproduction files under experiments/e01. |
 
 ## Experimental evidence
 
-All six feasibility experiments ([E-01 through E-06](FEASIBILITY.md)) are **UNRUN**. No Kurumi native linking, GC stress test, ABI fixture, async cancellation race or multicore benchmark has been executed.
+[E-01](FEASIBILITY.md) passed locally with the existing experiment lockfile and Cranelift 0.138.1. E-02 through E-06 remain unrun.
 
 ## Owner approval log
 
@@ -46,6 +50,7 @@ All six feasibility experiments ([E-01 through E-06](FEASIBILITY.md)) are **UNRU
 |---|---|---|
 | Initial project direction ([ADR 001](adr/001-foundation.md)) | Approved by Niri (@notniri) | The 10-point slate retains its experiment gates. |
 | Frontend and semantic decisions (`KRM-001`–`KRM-004`, `KRM-017`) | **Approved by Niri (@notniri)** | Includes consistent `i64::MIN` semantics regardless of redundant parentheses, `+=` integer-only Alpha restriction, multiline/recovery rules and Phase 1 frontend budget defaults. |
-| Feasibility experiments `E-01`–`E-06` | **Pending separate authorization** | None authorized or executed yet. |
+| Phase 3A and E-01 | **Authorized by Niri (@notniri)** | Isolated dependency downloads and feasibility only. E-02 through E-06 require separate approval. |
 | Phase 1 implementation start | **Authorized by Niri (@notniri)** | Completed and approved after targeted review. |
-| Phase 2 implementation | **Authorized by Niri (@notniri)** | Semantic analysis and static typing only. Phase 3 remains gated. |
+| Phase 2 implementation | **Authorized by Niri (@notniri)** | Approved after independent review. |
+| Phase 3B | **Authorized by Niri (@notniri)** | Native Linux x86-64 compiler only. Phase 4 remains gated. |

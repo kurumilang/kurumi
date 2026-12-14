@@ -1,4 +1,19 @@
-# Phase 2 · Approved semantic baseline
+# Phase 3A · Approved native feasibility baseline
+
+Phase 2 is committed locally as `718cb985fb9c8dd17772f79cfa3ba011b02344b6`. The 42 baseline tests passed. Only documentation changed after the commit. See [feasibility evidence](FEASIBILITY.md) for KRM-015 and E-01. Cranelift 0.138.1 produced a repeatable object and the linked PIE ran successfully without compiler access. Verify the locked graph, temporary C helper and relocation evidence. The advisory review was targeted. No production dependency changes or Phase 3B work.
+
+Niri (@notniri) reported independent Phase 3A approval and authorized Phase 3B including immutable UTF-8 literals and length-aware output. The isolated experiment is preserved under experiments/e01. Phase 4 remains unauthorized.
+
+## Phase 3B implementation plan
+
+1. Consume only successfully checked ASTs and semantic tables. Lower each function once into typed MIR blocks with explicit evaluation order, temporaries, calls, branch arguments, success and failure exits. Preserve spans. Lower short-circuit operators as branches with a merge. Skip HIR unless concrete desugaring requires it.
+2. Validate target IDs, block termination, argument and result types, initialization on every incoming path, dominating definitions and failure edges before emitting code. KRM-006 requires explicit collecting-call classification and root liveness. KRM-007 requires initialized result storage, valid success publication, unreadable cleared failure slots and cleanup. These gates remain open through E-02 to E-04.
+3. Map int to signed i64, bool to canonical 0/1 i8, unit to no payload. Propose read-only UTF-8 literals as pointer and byte length in immutable data. Pass both fields explicitly to a private length-aware print helper, compare contents by bytes and check write/flush status. The owner approved this limited extension. No heap or escaping borrowed buffers.
+4. Predeclare System V signatures, lower MIR joins to Cranelift block parameters and use explicit status returns with caller result storage. KRM-016 requires identical checked add, subtract, multiply, compound assignment and negation in both profiles. Lower the approved minimum literal directly. Guard negation of MIN, zero divisors and MIN with −1 for both division and remainder before any trapping operation. Never evaluate a skipped operand.
+5. KRM-008 requires guard pages and explicit probes for frames larger than one host page (4,096 bytes here). Verify generated prologues and process-fatal overflow in subprocesses without unwinding. Emit verified PIC objects and link via trusted cc with PIE, private paths and atomic publication. Preserve tool errors and reject stale outputs.
+6. Add build, build --release and run only when executable production works. Run only after successful build. Compare both profiles with independent expected output, exit codes and failure locations for calls, branches, arithmetic boundaries, skipped failures, UTF-8 and I/O errors. Inspect ELF headers, relocations, stack permissions and dependencies on a clean host. Keep E-02 through E-06 separately gated.
+
+## Phase 2 · Approved semantic baseline
 
 Niri (@notniri) reported Neon's final Phase 2 verdict as APPROVED and Phase 3 as READY FOR OWNER AUTHORIZATION. Only Phase 3A is authorized. KRM-025 is corrected in README.md. Exit 0 requires both syntax and semantic success. Phase 1 baseline commit is `902c65c`.
 
@@ -32,7 +47,7 @@ The original review identified 19 findings (0 critical, 9 high, 8 medium, 2 low)
 | KRM-012 | HIGH | Recorded as future gate | Phase 4–7 | `ABI.md`, `TESTING.md` | Handle `(null, 0)` before constructing Rust slices (`slice::from_raw_parts`); validate non-null, alignment, `isize::MAX`, checked byte sizes, bounds and lifetimes for `len > 0`. Gate: `E-04` C/Rust FFI fixtures and Miri where applicable. |
 | KRM-013 | MEDIUM | Recorded as future gate | Phase 6–7 | `ABI.md`, `RUNTIME.md`, `TESTING.md` | Define deadlock-free callback unregister (atomic state transition; release runtime/heap locks before waiting for in-flight callbacks), bounded queue draining, shutdown ordering and idempotent late/duplicate completion handling. Gate: `E-05` and Phase 6–7 stress tests. |
 | KRM-014 | MEDIUM | Recorded as future gate | Phase 4–7 | `ABI.md`, `RUNTIME.md`, `TESTING.md` | Contain Rust panics (`catch_unwind` + poison + fatal status, or explicit abort policy) and forbid foreign exceptions at every `extern "C"` export and callback trampoline. Gate: `E-04` subprocess panic/exception isolation tests. |
-| KRM-015 | MEDIUM | Recorded as future gate | Phase 3 | `FEASIBILITY.md`, `ROADMAP.md` | Verify exact matching Cranelift crate versions, `Cargo.lock`, transitive feature graph, upstream advisories and minimal native build compatibility. Gate: Before Phase 3 codegen (paired with `E-01`). |
+| KRM-015 | MEDIUM | Approved for Phase 3B | Phase 3 | `FEASIBILITY.md`, `ROADMAP.md` | Verify exact matching Cranelift crate versions, `Cargo.lock`, transitive feature graph, upstream advisories and minimal native build compatibility. Gate: Before Phase 3 codegen (paired with `E-01`). |
 | KRM-016 | MEDIUM | Recorded as future gate | Phase 3 | `TYPE-SYSTEM.md`, `ARCHITECTURE.md`, `TESTING.md` | Define backend-independent checked arithmetic and explicit zero-divisor plus `MIN / -1` and `MIN % -1` MIR guards prior to target instructions. Gate: Phase 3 executable parity tests across debug and release. |
 | KRM-017 | HIGH | Implemented and tested | Phase 1 | `SECURITY.md`, `ARCHITECTURE.md`, `TESTING.md`, `ROADMAP.md` | Measurable Phase 1 frontend limits table (`4 MiB`, `250k` tokens incl. `NL`, `250k` AST nodes, `128` syntax depth incl. flat binary spine + `O(1)` drop, recovery budgets `64`/`2,048`/`100`, `100` diagnostics with `99` + terminal `K0199` last, `120`-scalar excerpts) and deterministic `limit - 1`/`limit`/`limit + 1` behavior. Gate: Phase 1 budget matrix passes. |
 | KRM-018 | LOW | Recorded policy | Non-blocking | `ARCHITECTURE.md`, `AGENTS.md`, `adr/001-foundation.md` | Introduce typed HIR and additional workspace crates only when justified by concrete engineering requirements. Gate: Ongoing code review. |
@@ -48,9 +63,9 @@ The original review identified 19 findings (0 critical, 9 high, 8 medium, 2 low)
    - Compound assignment `+=` restricted to mutable integer variables in Alpha (`KRM-004`).
    - Phase 1 frontend resource budget defaults (`4 MiB`, `250k` tokens/nodes, `128` depth, `64`/`2,048`/`100` recovery budgets, `100` diagnostics, `120`-scalar excerpts; `KRM-017`).
 
-## Feasibility experiments (All unrun; separate authorization required)
+## Feasibility experiments
 
-All six experiments (`E-01` Native ELF, `E-02` Shadow stack, `E-03` GC stress, `E-04` Native ABI, `E-05` Async GC, `E-06` Multicore) are consolidated in [FEASIBILITY.md](FEASIBILITY.md). None have been executed.
+All six experiments (`E-01` Native ELF, `E-02` Shadow stack, `E-03` GC stress, `E-04` Native ABI, `E-05` Async GC, `E-06` Multicore) are consolidated in [FEASIBILITY.md](FEASIBILITY.md). E-01 passed locally. E-02 through E-06 are unrun.
 
 ## Phase 1 verification after targeted corrections
 

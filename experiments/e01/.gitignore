@@ -1,0 +1,11 @@
+/target/
+/*.o
+/probe
+/*.clif
+/*.asm
+/*.out
+/*.err
+/*.txt
+/expected
+/metadata.json
+/clean.*/
