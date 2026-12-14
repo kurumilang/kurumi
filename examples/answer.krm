@@ -1,0 +1,10 @@
+fn main() {
+    if product(6, 7) == 42 {
+        print("Hello, World!")
+        print("Kurumi\0İstanbul")
+    }
+}
+
+fn product(a: int, b: int) -> int {
+    return a * b
+}

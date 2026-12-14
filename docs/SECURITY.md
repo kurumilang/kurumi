@@ -26,6 +26,10 @@ Reuse the frontend ceilings. Each of the two semantic tables contains one slot p
 
 Semantic recursion follows syntax bounded by the 128-level parser check. Literal validation uses checked u64 accumulation and can stop at overflow. Semantic errors share the 100-report cap with terminal K0199. No semantic work runs after frontend errors.
 
+## Phase 3B native limits
+
+Native generation accepts at most 256 source parameters, 16,384 MIR locals including temporaries and 4,096 blocks per function. These ceilings bound stack offsets and the size of definite-initialization sets. They apply after source checking. The verifier rejects excess sizes before Cranelift emission. Large frames use inline probes at 4,096-byte intervals. Stack exhaustion terminates the process. Build requires hard link support and run requires an executable temporary filesystem. Neither command isolates hostile native programs.
+
 ## Build and distribution
 
 - Never interpolate filenames into a shell. Use trusted absolute tools and paths, filter environment overrides, reject path escapes and avoid symlink races with private directories and exclusive creation. Require explicit execution for future run and test commands. Never run a stale output following a failed build.

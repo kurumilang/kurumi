@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod build;
+
 use kurumi_compiler::{MAX_BYTES, check, escape};
 use std::{
     env,
@@ -9,69 +11,83 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: kurumi version | kurumi check FILE.krm\nPhase 2 checks syntax and semantics. No code generation or execution.";
+const USAGE:&str="Usage: kurumi version | kurumi check FILE.krm | kurumi build [--release] FILE.krm | kurumi run FILE.krm
+check validates syntax and semantics. build writes a new sibling executable. run builds and runs a temporary executable.";
+
+fn usage(message: &str) -> io::Result<u8> {
+    writeln!(io::stderr(), "error: {message}\n{USAGE}")?;
+    Ok(2)
+}
 
 fn run() -> io::Result<u8> {
     let mut args = env::args_os().skip(1);
-    let command = args.next();
-    let arg = args.next();
-    let mut stdout = io::stdout().lock();
-    let mut stderr = io::stderr().lock();
-    let usage_error = match command.as_deref().and_then(|s| s.to_str()) {
-        Some("version") if arg.is_none() => {
+    let Some(cmd) = args.next() else {
+        return usage("missing command");
+    };
+    let mut file = args.next();
+    let command = match cmd.to_str() {
+        Some("version") if file.is_none() => {
             writeln!(
-                stdout,
-                "kurumi {} (Phase 2, syntax and semantics)",
+                io::stdout(),
+                "kurumi {} (Phase 3B, native Linux x86-64)",
                 env!("CARGO_PKG_VERSION")
             )?;
             return Ok(0);
         }
-        Some("--help" | "-h") if arg.is_none() => {
-            writeln!(stdout, "{USAGE}")?;
+        Some("-h" | "--help") if file.is_none() => {
+            writeln!(io::stdout(), "{USAGE}")?;
             return Ok(0);
         }
-        Some("check") if args.next().is_none() => {
-            if let Some(path) = arg {
-                if Path::new(&path).extension().is_some_and(|ext| ext == "krm") {
-                    let display = path.to_string_lossy();
-                    let mut bytes = Vec::new();
-                    let read = File::open(&path).and_then(|file| {
-                        file.take((MAX_BYTES as u64).saturating_add(1))
-                            .read_to_end(&mut bytes)
-                    });
-                    if let Err(error) = read {
-                        writeln!(stderr, "error: cannot read {}: {error}", escape(&display))?;
-                        return Ok(2);
-                    }
-                    let result = check(&display, &bytes);
-                    if result.diagnostics.is_empty() {
-                        writeln!(stdout, "{}: OK (syntax and semantics)", escape(&display))?;
-                        return Ok(0);
-                    }
-                    for diagnostic in &result.diagnostics {
-                        stderr.write_all(result.render(diagnostic).as_bytes())?;
-                    }
-                    writeln!(stderr, "Phase 2: syntax and semantics")?;
-                    return Ok(1);
-                }
-                "expected a .krm source file"
-            } else {
-                "missing source file"
-            }
-        }
-        Some("check" | "version" | "-h" | "--help") => "unexpected arguments",
-        None if command.is_none() => "missing command",
-        _ => "unknown command",
+        Some("version" | "-h" | "--help") => return usage("unexpected arguments"),
+        Some(c @ ("check" | "build" | "run")) => c,
+        _ => return usage("unknown command"),
     };
-    writeln!(stderr, "error: {usage_error}\n{USAGE}")?;
-    Ok(2)
+    let release = command == "build" && file.as_ref().is_some_and(|f| f == "--release");
+    if release {
+        file = args.next();
+    }
+    if args.next().is_some() {
+        return usage("unexpected arguments");
+    }
+    let Some(file) = file else {
+        return usage("missing source file");
+    };
+    let path = Path::new(&file);
+    if !path.extension().is_some_and(|ext| ext == "krm") {
+        return usage("expected a .krm source file");
+    }
+    let display = path.to_string_lossy();
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| {
+            file.take((MAX_BYTES as u64).saturating_add(1))
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|e| io::Error::other(format!("cannot read {}: {e}", escape(&display))))?;
+    let result = check(&display, &bytes);
+    if !result.diagnostics.is_empty() {
+        let mut stderr = io::stderr().lock();
+        for diagnostic in &result.diagnostics {
+            stderr.write_all(result.render(diagnostic).as_bytes())?;
+        }
+        return Ok(1);
+    }
+    if command == "check" {
+        writeln!(
+            io::stdout(),
+            "{}: OK (syntax and semantics)",
+            escape(&display)
+        )?;
+        return Ok(0);
+    }
+    build::native(&result, path, release, command == "run")
 }
 
 fn main() -> ExitCode {
     match std::panic::catch_unwind(run) {
-        Ok(Ok(status)) => ExitCode::from(status),
-        Ok(Err(error)) => {
-            eprintln!("error: cannot write output: {error}");
+        Ok(Ok(code)) => ExitCode::from(code),
+        Ok(Err(e)) => {
+            eprintln!("error: {e}");
             ExitCode::from(2)
         }
         Err(_) => {

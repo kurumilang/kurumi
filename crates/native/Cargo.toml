@@ -1,0 +1,13 @@
+[package]
+name = "kurumi-native"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+kurumi-compiler = { path = "../compiler" }
+cranelift-codegen = { version = "=0.138.1", default-features = false, features = ["std", "x86", "unwind"] }
+cranelift-frontend = "=0.138.1"
+cranelift-module = "=0.138.1"
+cranelift-object = "=0.138.1"

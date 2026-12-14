@@ -39,6 +39,12 @@ AI-generated specifications, analysis, documentation and future code must not be
 | 2026-12-14 | Phase 3A | Astra role via Codex | Checked upstream releases and advisories, prepared the isolated probe, recorded failed Cargo resolution and verified a C-only linker control. Prepared the Phase 3B plan. Neon review pending. |
 | 2026-12-14 | Phase 3A follow-up | Niri (@notniri) and Codex (Astra role) | Niri (@notniri) fetched and built dependencies and identified two API mismatches. Codex verified local sources, corrected the isolated generator and rerun script, checked 45 archive hashes and ran the ELF twice. Independent review pending. |
 | 2026-12-14 | Phase 3A independent approval | Neon, reported by Niri (@notniri) | Phase 3A APPROVED. Niri (@notniri) authorized the documentation commit and Phase 3B, including literal strings and length-aware output. Codex preserved the isolated reproduction files under experiments/e01. |
+| 2026-12-14 | Durable feasibility baseline | Codex, authorized by Niri (@notniri) | Local commit `8d5e88a` preserves E-01 sources, reproduction scripts and lockfile without generated binaries. |
+| 2026-12-14 | Phase 3B native implementation | Astra role via OpenAI Codex | Implemented typed MIR, validation, Cranelift object generation, fixed C support, CLI, tests and documentation. Both profiles passed 54 tests each. [Native evidence](HANDOFF.md) includes stack probes, failure cases, ELF dependencies and compiler-free execution. Uncommitted pending Neon review. |
+| 2026-12-14 | Phase 3B audit | Neon, reported by Niri (@notniri) | APPROVED WITH REQUIRED CHANGES. KRM-026 through KRM-028 await targeted verification. |
+| 2026-12-14 | First successful Kurumi programs | Niri (@notniri) | Personally authored hello.krm and factorial.krm. Both sources and generated binaries are preserved outside the repository. |
+| 2026-12-14 | Phase 3B corrections | OpenAI Codex | Separated native limits from compiler failures, normalized relative output parents, moved the four owner files and added regression tests. [Verification](HANDOFF.md) passed with 59 tests per profile. |
+| 2026-12-14 | Phase 3B approval | Neon, reported by Niri (@notniri) | APPROVED after verification of KRM-026 through KRM-028. Niri (@notniri) authorized local closure and isolated E-02 only. |
 
 ## Experimental evidence
 
@@ -53,4 +59,4 @@ AI-generated specifications, analysis, documentation and future code must not be
 | Phase 3A and E-01 | **Authorized by Niri (@notniri)** | Isolated dependency downloads and feasibility only. E-02 through E-06 require separate approval. |
 | Phase 1 implementation start | **Authorized by Niri (@notniri)** | Completed and approved after targeted review. |
 | Phase 2 implementation | **Authorized by Niri (@notniri)** | Approved after independent review. |
-| Phase 3B | **Authorized by Niri (@notniri)** | Native Linux x86-64 compiler only. Phase 4 remains gated. |
+| Phase 3B | **Authorized by Niri (@notniri)** | Approved after targeted review. Phase 4B remains gated. |

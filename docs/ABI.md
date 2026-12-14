@@ -2,7 +2,13 @@
 
 The compiler and runtime share a private versioned contract. Public foreign bindings arrive later. Neither interface is frozen.
 
-## Linux x86-64
+## Phase 3B private ABI on Linux x86-64
+
+The fixed C entry wrapper calls kr_main_v1 using System V AMD64. Private functions receive the context pointer first, flattened arguments and finally a result address. int is i64, bool is canonical 0/1 i8, unit has no payload, and str is an immutable pointer and u64 UTF-8 byte length. Literal data lasts for the life of the executable. A string result occupies two consecutive eight-byte words. All payloads are copied. The caller zeros 16 bytes for each call, checks the i32 status and reads only successful results. The C entry passes null for the unit result of main.
+
+kr_print_v1 accepts the context, pointer, length and source byte offset. It writes exactly the specified bytes, LF and a flush. kr_equal_v1 compares equal-length byte sequences. kr_fail_v1 reports a failure once. No managed references, safepoints or public foreign bindings are present. These temporary symbols are internal.
+
+## Future managed contract on Linux x86-64
 
 Use the platform C calling convention (System V AMD64). For private calls pass an explicit `RuntimeContext` pointer first and a caller-provided rooted result pointer last. Return a signed 32-bit status. Result slot lifecycle (KRM-007, Phase 3–4 gate): the caller must zero-initialize the rooted result slot to `null` before the call; status `0` writes a valid initialized result; any nonzero status leaves the result slot `null` (or explicitly cleared to `null`) and unreadable; caller cleanup clears dead slots or pops the frame. At every safepoint GC must observe only valid heap pointers or `null`. A language Result is a successful value even when its variant is Err. Root result storage as specified in the [memory model](MEMORY-MODEL.md). Require a versioned runtime symbol at link time.
 

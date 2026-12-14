@@ -1,6 +1,10 @@
 # Runtime design
 
-## Synchronous execution
+## Phase 3B execution
+
+The native entry installs a stdout context and ignores SIGPIPE so write failures can be reported. Successful execution returns 0. Checked arithmetic and output failures report a source byte offset on stderr and propagate 70. SIGPIPE setup failure returns 71. Stack exhaustion is a fatal signal. There is no collector or managed runtime.
+
+## Future managed execution
 
 Initialize one explicit `RuntimeContext` in the native entry wrapper and pass it explicitly to runtime calls rather than relying on process-global mutable heap state (single-heap-owner for Alpha only; KRM-009, deferred multicore path in [ADR 003](adr/003-multicore-heaps.md)). Register roots before calling user code. Link a matching runtime into the executable when required. Treat checked arithmetic failures, output failures and runtime limits as terminal program failures with a source location where available. Proposed exit codes are 0 for success, 1 for a future unhandled application Err, 70 for runtime failure and 71 for fatal runtime invariant failure when reporting is possible.
 

@@ -24,7 +24,7 @@ fn syntax_and_semantics() {
     assert!(
         version
             .stdout
-            .ends_with(b"(Phase 2, syntax and semantics)\n")
+            .ends_with(b"(Phase 3B, native Linux x86-64)\n")
     );
     assert!(
         String::from_utf8(version.stdout)
@@ -55,7 +55,8 @@ fn usage_and_io_errors() {
     for (args, expected) in [
         (vec![], "missing command"),
         (vec!["check"], "missing source file"),
-        (vec!["run"], "unknown command"),
+        (vec!["bad"], "unknown command"),
+        (vec!["run"], "missing source file"),
         (vec!["version", "x"], "unexpected arguments"),
         (vec!["check", "foo.rs"], "expected a .krm"),
         (vec!["check", "missing.krm"], "cannot read"),

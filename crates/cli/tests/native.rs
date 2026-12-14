@@ -1,0 +1,297 @@
+#![cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+
+use std::{
+    fs,
+    os::unix::{fs::symlink, process::ExitStatusExt},
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+};
+
+struct Project(PathBuf);
+impl Project {
+    fn new(name: &str) -> Self {
+        let path =
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{}-{name}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn cli(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_kurumi"))
+            .args(args)
+            .current_dir(&self.0)
+            .env("TMPDIR", &self.0)
+            .output()
+            .unwrap()
+    }
+
+    fn build(&self, src: &str, release: bool) -> PathBuf {
+        let name = if release { "fast.krm" } else { "debug.krm" };
+        fs::write(self.0.join(name), src).unwrap();
+        let output = if release {
+            self.cli(&["build", "--release", name])
+        } else {
+            self.cli(&["build", name])
+        };
+        assert!(output.status.success(), "{output:?}");
+        self.0.join(name).with_extension("")
+    }
+
+    fn compare(&self, src: &str, status: i32, stdout: &[u8], stderr: &str) {
+        for release in [false, true] {
+            let program = self.build(src, release);
+            let output = Command::new(&program)
+                .env_clear()
+                .env("PATH", "/nonexistent")
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(status), "{src} {output:?}");
+            assert_eq!(output.stdout, stdout, "{src}");
+            assert_eq!(output.stderr, stderr.as_bytes(), "{src}");
+            fs::remove_file(program).unwrap();
+        }
+    }
+}
+impl Drop for Project {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn literals_and_output() {
+    let p = Project::new("strings");
+    p.compare(
+        r#"fn main(){
+        print("Hello, World!")
+        print("İstanbul\0🦀")
+        print("")
+        print("a\\b\t\"c\"\r\n")
+        if same("abc\0x") == "abc\0x" && "abc\0x" != "abc\0y" && "abc" != "abc\0" {
+            print("bytes")
+        }
+    }
+    fn same(x:str)->str{return x}"#,
+        0,
+        "Hello, World!\nİstanbul\0🦀\n\na\\b\t\"c\"\r\n\nbytes\n".as_bytes(),
+        "",
+    );
+    let bin = p.build("fn main(){print(\"test\")}", false);
+    let out = Command::new(bin)
+        .stdout(Stdio::from(
+            fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap(),
+        ))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(70));
+    assert_eq!(out.stderr, b"runtime error at byte 10: output failed\n");
+}
+
+#[test]
+fn recursion_and_branches() {
+    let p = Project::new("flow");
+    p.compare(
+        r#"fn main(){
+        var n = 3
+        let old = n
+        n += n
+        var text = "bad"
+        if even(n) && old == 3 {
+            if fact(n) == 720 {text = "ok"} else {text = "wrong"}
+        } else {text="fail"}
+        print(text)
+        if choose(true, false) {print("yes")}
+        if choose(false, true) {print("no")}
+    }
+    fn choose(a:bool,b:bool)->bool{if a {return !b} else {return false}}
+    fn fact(n:i64)->int{if n <= 1 {return 1}
+        return n * fact(n-1)}
+    fn even(n:int)->bool{if n==0 {return true} else {return odd(n-1)}}
+    fn odd(n:int)->bool{if n==0 {return false}
+        return even(n-1)}"#,
+        0,
+        b"ok\nyes\n",
+        "",
+    );
+}
+
+#[test]
+fn abi_order_and_stack_arguments() {
+    let p = Project::new("abi");
+    p.compare(
+        r#"fn main(){
+        let u=print("start")
+        print(pick(u,mark("a"),mark("b"),2,true,"c",4,false,"d",6))
+        return done(u)
+    }
+    fn mark(x:str)->str{print(x)
+        return x}
+    fn done(u:unit){return u}
+    fn pick(u:unit,a:str,b:str,n:int,t:bool,c:str,k:int,f:bool,d:str,m:int)->str{
+        if a=="a" && b=="b" && n+k==m && t && !f && c=="c" {return d}
+        return "bad"
+    }"#,
+        0,
+        b"start\na\nb\nd\n",
+        "",
+    );
+}
+
+#[test]
+fn short_circuit_and_integer_edges() {
+    let p = Project::new("edges");
+    p.compare(
+        r#"fn main(){
+        let min= -((0009223372036854775808))
+        let max= 9223372036854775807
+        if min<0 && min<=min && max>0 && max>=max && min!=max && min+max == -1 {print("bounds")}
+        if true || 1/0 == 0 {print("or")}
+        if false && --9223372036854775808==1 {print("wrong")}
+        if !(false && side()) && (true || side()) {print("and")}
+        if -7/3 == -2 && -7%3 == -1 && min/1==min && min%1==0 {print("signed")}
+        if true == !false && false != true {print("bool")}
+    }
+    fn side()->bool{print("wrong")
+    return false}"#,
+        0,
+        b"bounds\nor\nand\nsigned\nbool\n",
+        "",
+    );
+}
+
+#[test]
+fn failures_propagate_without_running_later_statements() {
+    let p = Project::new("errors");
+    for (expr, op, reason) in [
+        ("9223372036854775807+1", "+", "integer overflow"),
+        ("-9223372036854775808-1", "-1", "integer overflow"),
+        ("3037000500*3037000500", "*", "integer overflow"),
+        ("--9223372036854775808", "--", "integer overflow"),
+        ("1/0", "/", "zero divisor"),
+        ("1%0", "%", "zero divisor"),
+        ("-9223372036854775808/-1", "/", "integer overflow"),
+        ("-9223372036854775808%-1", "%", "integer overflow"),
+    ] {
+        let src = format!(
+            "fn main(){{print(\"before\")\nlet x=f()\nprint(\"after\")}}\nfn f()->int{{return {expr}}}"
+        );
+        let at = src.rfind(op).unwrap();
+        p.compare(
+            &src,
+            70,
+            b"before\n",
+            &format!("runtime error at byte {at}: {reason}\n"),
+        );
+    }
+    let src = "fn main(){var n=9223372036854775807\nn+=1}";
+    p.compare(
+        src,
+        70,
+        b"",
+        &format!(
+            "runtime error at byte {}: integer overflow\n",
+            src.find("+=").unwrap()
+        ),
+    );
+}
+
+#[test]
+fn stack_probes_and_exhaustion() {
+    let p = Project::new("stack");
+    for release in [false, true] {
+        let mut src = String::from("fn main(){\n");
+        for i in 0..750 {
+            src.push_str(&format!("let v{i}={i}\n"));
+        }
+        src.push_str("if v749==749 {print(\"ok\")} }");
+        let bin = p.build(&src, release);
+        let out = Command::new("objdump")
+            .arg("-d")
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let asm = String::from_utf8(out.stdout).unwrap();
+        let frame = asm.split("<kr_main_v1>:").nth(1).unwrap();
+        let probe = frame.split_once("$0x1000,%rsp").unwrap().1;
+        assert!(probe.lines().nth(1).unwrap().contains("(%rsp)"));
+        assert!(probe.lines().take(5).any(|line| line.contains("jne")));
+        assert_eq!(Command::new(&bin).output().unwrap().stdout, b"ok\n");
+        fs::remove_file(bin).unwrap();
+        let recurse = p.build("fn main(){recurse()}\nfn recurse(){recurse()}", release);
+        let output = Command::new("timeout")
+            .args(["5", "prlimit", "--core=0", "--stack=262144", "--"])
+            .arg(recurse)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.signal(), Some(11), "{output:?}");
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn run_and_publication_are_isolated() {
+    let p = Project::new("isolation");
+    let path = p.0.join("hello; echo x.krm");
+    let name = path.file_name().unwrap().to_str().unwrap();
+    let src = "fn main(){print(\"fresh\")}";
+    fs::write(&path, src).unwrap();
+    let run = p.cli(&["run", name]);
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, b"fresh\n");
+    assert_eq!(fs::read_dir(&p.0).unwrap().count(), 1);
+    let target = path.with_extension("");
+    symlink(&path, &target).unwrap();
+    assert_eq!(p.cli(&["build", name]).status.code(), Some(2));
+    assert_eq!(fs::read_to_string(&path).unwrap(), src);
+    fs::remove_file(&target).unwrap();
+    fs::write(&path, "fn main(){print(1)}").unwrap();
+    for cmd in ["build", "run"] {
+        let fail = p.cli(&[cmd, name]);
+        assert_eq!(fail.status.code(), Some(1));
+        assert!(fail.stdout.is_empty());
+        assert!(!target.exists());
+    }
+    fs::write(&path, "fn main(){let x=1/0}").unwrap();
+    assert_eq!(p.cli(&["run", name]).status.code(), Some(70));
+    assert_eq!(fs::read_dir(&p.0).unwrap().count(), 1);
+}
+
+#[test]
+fn native_parameter_limit_is_a_source_error() {
+    let project = Project::new("parameters");
+    let params = (0..257)
+        .map(|i| format!("p{i}:int"))
+        .collect::<Vec<_>>()
+        .join(",");
+    fs::write(
+        project.0.join("app.krm"),
+        format!("fn f({params}){{}}fn main(){{}}"),
+    )
+    .unwrap();
+    assert!(project.cli(&["check", "app.krm"]).status.success());
+    for command in ["build", "run"] {
+        let output = project.cli(&[command, "app.krm"]);
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(
+            output.stderr,
+            b"error: native function exceeds 16384 locals, 4096 blocks or 256 parameters\n"
+        );
+        assert_eq!(fs::read_dir(&project.0).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn relative_output_survives_collision_without_staging_files() {
+    let project = Project::new("relative");
+    let path = project.build("fn main(){}", false);
+    let original = fs::read(&path).unwrap();
+    fs::write(project.0.join("debug.krm"), "fn main(){print(\"changed\")}").unwrap();
+    let output = project.cli(&["build", "debug.krm"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(fs::read(path).unwrap(), original);
+    assert_eq!(fs::read_dir(project.0.as_path()).unwrap().count(), 2);
+}

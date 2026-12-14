@@ -93,7 +93,7 @@ impl Scanner<'_> {
                     self.bump();
                     let slash = self.span(start);
                     match self.peek() {
-                        Some('"' | '\\' | 'r' | 't' | 'n') => {
+                        Some('"' | '\\' | 'r' | 't' | 'n' | '0') => {
                             self.bump();
                         }
                         None | Some('\n' | '\r') => {}

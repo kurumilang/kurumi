@@ -8,7 +8,7 @@ A source file uses UTF-8 without BOM. Reject malformed bytes at the first invali
 
 Use longest matching punctuation. Identifiers match `[A-Za-z_][A-Za-z_0-9]*`, case-sensitive. Alphabetic terminals in the grammar are reserved as whole words. No other reserved words. Integer tokens consist of one or more ASCII decimal digits, including leading zeros, and are preserved losslessly in the frontend as their original digit slice and byte span without converting to a machine integer width; numeric range validation is deferred to Phase 2 ([static semantics](TYPE-SYSTEM.md)). A sign is a separate token. Adjacent digits and letters split at the first letter and require valid syntax thereafter.
 
-A string begins and ends with ASCII double quotes. Inside, allow Unicode scalar values except U+0000 through U+001F, backslash and double quote. Escapes are `\"` for quote, `\\` for backslash, `\n` for LF, `\r` for CR and `\t` for tab. Report unknown escapes at the backslash and unterminated strings at the opening quote. Braces are literal. No interpolation, implicit normalization or multiline strings.
+A string begins and ends with ASCII double quotes. Inside, allow Unicode scalar values except U+0000 through U+001F, backslash and double quote. Escapes are `\"` for quote, `\\` for backslash, `\n` for LF, `\r` for CR, `\t` for tab and `\0` for an embedded NUL byte. Report unknown escapes at the backslash and unterminated strings at the opening quote. Braces are literal. No interpolation, implicit normalization or multiline strings.
 
 ## Statement boundaries and multiline rules
 
@@ -29,7 +29,7 @@ An executable starts at exactly one parameterless fn main() with unit result. A 
 
 The grammar orders operations from weakest to strongest. Repetition folds left. Prefix operators nest right. Comparisons cannot chain. Assignment is a statement. In Alpha, compound assignment `+=` is restricted to mutable (`var`) integer (`int`/`i64`) variables with an integer right-hand operand; read `x` once before evaluating `e` and store only after checked addition succeeds.
 
-The reserved prelude binding print takes one str, writes its UTF-8 bytes followed by LF to standard output and returns unit. Flush before successful program exit. Failed output or flush is a runtime failure. No implicit formatting. Example for future conformance tests
+The reserved prelude binding print takes one str, writes its UTF-8 bytes followed by LF to standard output and returns unit. Flush before successful program exit. Failed output or flush is a runtime failure. No implicit formatting. Example
 
 ~~~text
 fn main() {

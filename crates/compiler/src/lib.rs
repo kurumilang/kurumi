@@ -2,6 +2,7 @@
 
 mod diagnostic;
 mod lexer;
+pub mod mir;
 mod parser;
 mod semantic;
 
@@ -10,6 +11,23 @@ pub use lexer::{Kind, Token};
 pub use parser::{Ast, Node, NodeId, Syntax};
 
 pub use semantic::{Semantics, Symbol, Type};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CompileError {
+    Limit(&'static str),
+    Internal(String),
+}
+
+impl std::fmt::Display for CompileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Limit(message) => f.write_str(message),
+            Self::Internal(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for CompileError {}
 
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
 
