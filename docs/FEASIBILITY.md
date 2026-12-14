@@ -52,20 +52,63 @@ probe.sh records the feature tree and metadata, runs the locked generator offlin
 - ELF SHA-256 `bcfb3d56a84afe3c17b4fe337f96aa95dc4586051b251961f1384dc190d82b14`. ET_DYN, FLAGS_1 PIE, RW GNU_STACK, no TEXTREL, interpreter `/lib64/ld-linux-x86-64.so.2`, sole DT_NEEDED `libc.so.6`, GLIBC_2.2.5 and GLIBC_2.34 version requirements. Dynamic linking and same-host execution only.
 - Both normal and isolated runs returned 0 with empty stderr and exact stdout `Hello, World!\n42\n`. The isolated directory contained just the ELF. Neither the Kurumi compiler nor Cargo was invoked at execution time.
 
+## Phase 4A · E-02 shadow frames
+
+Run from the project root on the host above with the cached dependencies. The [isolated workspace](../experiments/e02/Cargo.toml) uses the E-01 lockfile with only the local package renamed. No production code is linked.
+
+```sh
+experiments/e02/verify.sh
+sha256sum target/e02/{none,speed}-valid.o
+objdump -dr --no-show-raw-insn target/e02/{none-valid,speed-valid,speed-temporary}.o
+```
+
+The [script](../experiments/e02/verify.sh) builds the [generator](../experiments/e02/src/main.rs) offline in debug and release, requests Cranelift 0.138.1 PIC with verification and respectively none and speed optimization, then links each object with the same C11 oracle at -O2 as a PIE. Full disassemblies and process output stay under target/e02.
+
+### Independent checks
+
+The generated walk function recurses twice. A C caller and three generated frames form the longest chain. Each starts with a previous pointer and u64 slot count, then seven aligned pointers (two incoming arguments, a retained local, two argument temporaries reused for private pair construction, two child results). The [oracle](../experiments/e02/oracle.c) specifies each frame by allocation ordinals, independently of the emitter. At allocation entry and explicit polls it scans only the published chain, rejects unknown and invalid references, permanently invalidates unseen objects, then compares all slots including nulls and duplicates with the handwritten trace. No expected value contributes to marking. The nine objects are leaves in a fixed pool. No transitive graph or real deallocation is modeled.
+
+Both valid executables exited 0 with identical output. Per profile, left and right branches returned status 0 after 19 polls each. The caller observed pairs (8,1) and (4,1). Failure after staging only the first component at the leaf propagated status 70 through both parents with null outputs, taking 17 polls. Each path restored the original caller frame and invalidated all nine objects by the final poll. These 55 checks cover a fixed schedule. The oracle enforces the chosen slot lifetime policy, including retained argument copies, without proving minimal liveness.
+
+| Deliberate mutation | First observed difference in both profiles | Process exit |
+|---|---|---|
+| Omit first argument temporary | Poll 3 invalidates object 2 during second argument evaluation | 42 |
+| Drop ancestor local before recursion | Poll 5 invalidates object 1 | 42 |
+| Omit first result store | Poll 14 invalidates object 8 immediately after leaf return | 42 |
+| Retain dead second temporary | Poll 13 sees object 9 instead of null | 43 |
+| Publish one field before success | Poll 13 sees object 8 in the caller's first result slot | 43 |
+
+### Machine-code inspection
+
+SHA-256 of none-valid.o was `1ed151f280adc6434bd9862d400e88366a71fce0c35ee1a042fa5154d9240800`, speed-valid.o was `2397fd87ee590cc813411c329344b6c74849ebd23179fd0552f93b284d430a2b`. In both objects the following offsets are hexadecimal from walk. They are observations for this build, not a required register allocation.
+
+- The prologue reserves 0x90 bytes including spills and outgoing arguments. The 72-byte shadow frame begins at rsp+0x10. Stores at 0x4a and 0x4f save incoming arguments. Stores at 0x6f and 0x78 zero the result words at rsp+0x48 and rsp+0x50 before 0x81 publishes the frame through rdi.
+- Calls at 0x8e, 0x9f and 0xb0 use GOT relocations for allocate. Stores at 0x90, 0xa1 and 0xb2 preserve their results. In speed-valid, `mov %rax,0x38(%rsp)` at 0xa1 protects the first argument across the third allocation. In speed-temporary that store is absent and the third call moves to 0xab.
+- 0xef takes the rooted output address. 0x101 calls walk via PLT32. A poll at 0x113 precedes the status branch at 0x11a and successful loads at 0x120 and 0x125. The join overwrites the temporary at 0x136 and clears three dead slots before the poll at 0x160.
+- 0x16b and 0x170 reload the pair. Only success writes through r12 at 0x175 and 0x179. Failure sets 70 at 0x185. Both paths restore the previous head at 0x18a–0x18f before returning.
+
+### Phase 4B proposal · foundation authorized
+
+Keep one explicit, thread-confined context and the [conditional memory model](MEMORY-MODEL.md). Use stable, bounded native frames with a fixed pointer-only area per function. Validate offsets, frame size, stack probing and slot counts before emission. Publish initialized arguments and zeroed scratch space together before any safepoint. Charge 16 + 8N bytes per shadow frame before alignment and other stack costs. Linking, spilling, reloading and clearing add memory traffic. Scanning costs grow with total linked slots, including nulls. No timing or pause bounds were measured.
+
+- **KRM-006 remains open.** The tested optimized stores survived. Production MIR must classify all calls, defaulting unknown, allocating, polling and transitive calls to collecting. Require a transitive proof for exemptions including recursive components. Compute backward managed-field liveness over normal and failure edges, including partially evaluated arguments. Check initialized root coverage on every predecessor and reload after collection. Start with distinct slots and clear dead values at verified last uses. Conservative lifetime extension at joins may retain entire graphs. Measure retention before slot reuse.
+- **KRM-007 remains open.** The fixture verifies null caller slots, private partial construction, publication without an intervening safepoint and cleanup on success and one controlled failure. Require a versioned private context/status/output ABI, rooted allocation results, no reads on failure, reverse cleanup with failure-only roots preserved, and one pop per exit. The mock allocator returns a pointer directly with no poll before its store. It does not exercise allocator failure, panic containment or unwinding.
+- Before adoption decide production frame and root budgets, descriptor validation and allocation failure reporting. Require production MIR verification, E-03 reachability stress and E-04 ABI evidence. Async and multicore roots remain deferred. E-02 establishes feasibility only.
+
 ## Technical evidence and six feasibility experiments
 
-Only E-01 was authorized. E-02 through E-06 remain unrun and require separate authorization.
+E-01 and E-02 passed locally. E-03 through E-06 remain unrun and require separate authorization.
 
 | ID | Experiment | Phase gate | Status | Acceptance criterion |
 |---|---|---|---|---|
 | E-01 | Native ELF (reconciles Probe A) | Before Phase 3B | Passed locally | Emit a two-function PIC object via Cranelift, link via `cc -pie`, inspect relocations/headers and execute the standalone ELF without requiring the compiler at runtime. |
-| E-02 | Shadow stack (reconciles Probe B) | Before Phase 4 | Unrun | Compare optimized shadow-frame spills against an independent live set across nested allocating calls; missing stores or unrooted return values block GC adoption (KRM-006). |
+| E-02 | Shadow stack (reconciles Probe B) | Before Phase 4B | Passed independent review | Compare optimized shadow-frame spills against an independent live set across nested allocating calls; missing stores or unrooted return values block GC adoption (KRM-006). |
 | E-03 | GC stress | Phase 4 | Unrun | Force collection before every allocation and at every legal transition, comparing collector survivors against an independent reachability oracle including cycles, dead roots and result slots (KRM-006, KRM-007). |
 | E-04 | Native ABI (reconciles Probe D) | Phase 4–7 | Unrun | Compile C and Rust fixtures to verify layout/alignment, `(null, 0)` empty buffers before slice construction (KRM-012), result slot states (KRM-007), panic/exception containment (KRM-014) and deallocation/cleanup. |
 | E-05 | Async GC (reconciles Probe C) | Before Phase 6 | Unrun | Race task completion, cancellation, late/duplicate callbacks (KRM-013) and GC across suspension points, verifying root lifetime and exact root release counts. |
 | E-06 | Multicore | Before finalizing runtime architecture | Unrun | Evaluate and measure migration, transfer and synchronization costs associated with independent per-core heaps to inform [ADR 003](adr/003-multicore-heaps.md) (KRM-009). |
 
-Supporting documentation (only E-01 has execution evidence)
+Supporting documentation (E-01 and E-02 have verified execution evidence)
 
 1. [Rust target support](https://doc.rust-lang.org/rustc/platform-support.html) includes the GNU Linux host. Cranelift's [Module](https://docs.rs/cranelift-module/latest/cranelift_module/trait.Module.html) defines functions. ObjectModule finishes into an [ObjectProduct](https://docs.rs/cranelift-object/latest/cranelift_object/struct.ObjectProduct.html) that emits bytes. [GCC linking](https://gcc.gnu.org/onlinedocs/gcc/Link-Options.html) supports PIE with compatible inputs. Build distributions on a chosen minimum glibc sysroot and verify symbol versions there. Local glibc and Rust's target floor cannot establish the generated binary's minimum. Bundle the matching runtime archive for builds. Dynamic libc and loader remain host dependencies.
 2. [FunctionBuilder](https://docs.rs/cranelift-frontend/latest/cranelift_frontend/struct.FunctionBuilder.html) exposes live reference stack-map requests. [UserStackMap](https://docs.rs/cranelift-codegen/latest/cranelift_codegen/ir/struct.UserStackMap.html) described safepoint offsets in a 0.137.1 snapshot. This establishes an API concept only. (Gated by **E-02** and **E-03**.)

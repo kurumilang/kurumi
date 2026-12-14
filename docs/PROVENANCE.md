@@ -45,10 +45,12 @@ AI-generated specifications, analysis, documentation and future code must not be
 | 2026-12-14 | First successful Kurumi programs | Niri (@notniri) | Personally authored hello.krm and factorial.krm. Both sources and generated binaries are preserved outside the repository. |
 | 2026-12-14 | Phase 3B corrections | OpenAI Codex | Separated native limits from compiler failures, normalized relative output parents, moved the four owner files and added regression tests. [Verification](HANDOFF.md) passed with 59 tests per profile. |
 | 2026-12-14 | Phase 3B approval | Neon, reported by Niri (@notniri) | APPROVED after verification of KRM-026 through KRM-028. Niri (@notniri) authorized local closure and isolated E-02 only. |
+| 2026-12-14 | Phase 4A feasibility | OpenAI Codex | Closed Phase 3B locally in e8d138a. Built the isolated E-02 generator, independent C oracle and controls, inspected disassembly and reran the 59 workspace tests in each profile. Neon review pending. |
+| 2026-12-15 | Phase 4A approval | Neon, reported by Niri (@notniri) | Independently verified E-02 and approved Phase 4A. Niri (@notniri) authorized local closure and the Phase 4B runtime foundation. |
 
 ## Experimental evidence
 
-[E-01](FEASIBILITY.md) passed locally with the existing experiment lockfile and Cranelift 0.138.1. E-02 through E-06 remain unrun.
+[E-01](FEASIBILITY.md) passed locally with the existing experiment lockfile and Cranelift 0.138.1. [E-02](FEASIBILITY.md#phase-4a--e-02-shadow-frames) passed locally. E-03 through E-06 remain unrun.
 
 ## Owner approval log
 
@@ -56,7 +58,9 @@ AI-generated specifications, analysis, documentation and future code must not be
 |---|---|---|
 | Initial project direction ([ADR 001](adr/001-foundation.md)) | Approved by Niri (@notniri) | The 10-point slate retains its experiment gates. |
 | Frontend and semantic decisions (`KRM-001`–`KRM-004`, `KRM-017`) | **Approved by Niri (@notniri)** | Includes consistent `i64::MIN` semantics regardless of redundant parentheses, `+=` integer-only Alpha restriction, multiline/recovery rules and Phase 1 frontend budget defaults. |
-| Phase 3A and E-01 | **Authorized by Niri (@notniri)** | Isolated dependency downloads and feasibility only. E-02 through E-06 require separate approval. |
+| Phase 3A and E-01 | **Authorized by Niri (@notniri)** | Isolated dependency downloads and feasibility only. Later probes require separate approval. |
 | Phase 1 implementation start | **Authorized by Niri (@notniri)** | Completed and approved after targeted review. |
 | Phase 2 implementation | **Authorized by Niri (@notniri)** | Approved after independent review. |
-| Phase 3B | **Authorized by Niri (@notniri)** | Approved after targeted review. Phase 4B remains gated. |
+| Phase 3B | **Authorized by Niri (@notniri)** | Approved after targeted review. Phase 4A subsequently approved. |
+| Phase 4A | **Authorized by Niri (@notniri)** | Isolated E-02 approved after review. |
+| Phase 4B | **Authorized by Niri (@notniri)** | Runtime and heap foundation only. No tracing or E-03 through E-06. |

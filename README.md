@@ -25,4 +25,4 @@ Use `kurumi build program.krm` for an unoptimized build or add `--release` befor
 - Review [feasibility and sources](docs/FEASIBILITY.md), [security](docs/SECURITY.md), [verification](docs/TESTING.md) and [release gates](docs/ROADMAP.md).
 - Start independent review with the [handoff](docs/HANDOFF.md). [Contribution rules](AGENTS.md) and the [provenance ledger](docs/PROVENANCE.md) apply throughout.
 
-The owner-approved foundation and conditional runtime decisions are recorded in [ADR 001](docs/adr/001-foundation.md), [ADR 002](docs/adr/002-roots.md) and deferred [ADR 003](docs/adr/003-multicore-heaps.md). Phase 3B awaits independent review. GC and runtime choices remain conditional on future experiments.
+The owner-approved foundation and conditional runtime decisions are recorded in [ADR 001](docs/adr/001-foundation.md), [ADR 002](docs/adr/002-roots.md) and deferred [ADR 003](docs/adr/003-multicore-heaps.md). Phase 3B passed independent review. The isolated E-02 root tracking experiment passed independent review. GC and runtime choices remain conditional on future experiments.

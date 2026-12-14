@@ -1,6 +1,14 @@
-# Phase 3B · Approved
+# Phase 4A · Approved
 
-Phase 3A is approved. Commit `8d5e88a` preserves its [isolated reproduction files](../experiments/e01/Cargo.toml) and approval record. Neon independently approved Phase 3B and verified KRM-026 through KRM-028. The owner authorized local closure and isolated E-02 only. Phase 4B remains unauthorized.
+Phase 3B closed locally in `e8d138a`. Neon independently verified E-02 and approved Phase 4A. The owner authorized local closure and Phase 4B only. See [reproduction, machine code and Phase 4B proposal](FEASIBILITY.md#phase-4a--e-02-shadow-frames).
+
+- Run `experiments/e02/verify.sh`. Both profiles passed 55 snapshot checks each and rejected all five mutations. Review oracle.c independently against src/main.rs, especially the caller slots at polls 13–14, ancestor coverage and failure cleanup. Compare target/e02/speed-valid.asm with speed-temporary.asm.
+- Repeated the six workspace quality gates (fmt through build) below after E-02. Debug and release each passed 59 tests, zero failed or ignored. No production or dependency changes since closure.
+- KRM-006 and KRM-007 remain HIGH and open. No production tracing or MIR liveness proof. E-03 through E-06, automated RustSec and cross-host verification remain pending. Phase 4C remains unauthorized.
+
+## Phase 3B · Approved
+
+Phase 3A is approved. Commit `8d5e88a` preserves its [isolated reproduction files](../experiments/e01/Cargo.toml) and approval record. Neon independently approved Phase 3B and verified KRM-026 through KRM-028. The initial authorization covered local closure and isolated E-02.
 
 ## Neon audit corrections · 2026-12-14
 
@@ -17,7 +25,7 @@ All six commands in the verification section passed again with the offline flags
 - Review crates/compiler/src/mir.rs for checked-input gating, copy semantics, forward-only CFG validation, definite initialization and short-circuit edges. Check lexer.rs for the new backslash-zero string escape. Raw NUL remains invalid.
 - Review crates/native/src/lib.rs and support.c for frame offsets, status propagation, literal lifetime, checked arithmetic, probe settings and private ABI. Review crates/cli/src/build.rs and main.rs for staging, linker arguments, no-clobber publication and fresh execution. The frontend library remains independent of Cranelift.
 - See [the architecture](ARCHITECTURE.md), [native ABI](ABI.md), [limits](SECURITY.md), [notices](DEPENDENCIES.md), [tests](TESTING.md) and [contribution record](PROVENANCE.md). The exact production feature tree and all 45 registry package versions/checksums match the isolated pins. No automatic RustSec scan was available.
-- KRM-008 and KRM-016 have Phase 3 execution evidence below. KRM-006 and KRM-007 remain open. Zeroing scalar output slots does not verify GC root coverage. E-02 through E-06 are unrun. No heap strings, tracing, managed roots or public native bindings are implemented.
+- KRM-008 and KRM-016 have Phase 3 execution evidence below. KRM-006 and KRM-007 remain open. Zeroing scalar output slots does not verify GC root coverage. E-02 passed locally. E-03 through E-06 are unrun. No heap strings, tracing, managed roots or public native bindings are implemented.
 
 ## Verification · 2026-12-14
 
@@ -31,7 +39,7 @@ cargo test --workspace --locked --offline
 cargo test --workspace --release --locked --offline
 cargo build --workspace --release --locked --offline
 cargo tree --workspace --locked --offline -e features
-cargo metadata --locked --offline --offline --format-version 1
+cargo metadata --locked --offline --format-version 1
 python3 experiments/e01/check_lock.py
 ```
 
@@ -95,7 +103,7 @@ The original review identified 19 findings (0 critical, 9 high, 8 medium, 2 low)
 
 ## Feasibility experiments
 
-All six experiments (`E-01` Native ELF, `E-02` Shadow stack, `E-03` GC stress, `E-04` Native ABI, `E-05` Async GC, `E-06` Multicore) are consolidated in [FEASIBILITY.md](FEASIBILITY.md). E-01 passed locally. E-02 through E-06 are unrun.
+All six experiments (`E-01` Native ELF, `E-02` Shadow stack, `E-03` GC stress, `E-04` Native ABI, `E-05` Async GC, `E-06` Multicore) are consolidated in [FEASIBILITY.md](FEASIBILITY.md). E-01 passed locally. E-02 passed locally. E-03 through E-06 are unrun.
 
 ## Phase 1 verification after targeted corrections
 
