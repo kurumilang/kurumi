@@ -3,10 +3,13 @@
 mod diagnostic;
 mod lexer;
 mod parser;
+mod semantic;
 
 pub use diagnostic::{Diagnostic, Severity, escape};
 pub use lexer::{Kind, Token};
 pub use parser::{Ast, Node, NodeId, Syntax};
+
+pub use semantic::{Semantics, Symbol, Type};
 
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
 
@@ -23,6 +26,7 @@ pub struct Analysis<'a> {
     pub text: Option<&'a str>,
     pub tokens: Vec<Token>,
     pub ast: Ast,
+    pub semantics: Option<Semantics>,
     pub diagnostics: Vec<Diagnostic>,
     starts: Vec<usize>,
 }
@@ -37,12 +41,26 @@ impl Analysis<'_> {
 }
 
 pub fn check<'a>(path: &'a str, bytes: &'a [u8]) -> Analysis<'a> {
+    let mut result = parse(path, bytes);
+    if result.diagnostics.is_empty()
+        && let Some(text) = result.text
+    {
+        let mut reports = diagnostic::Reports::default();
+        result.semantics = Some(semantic::analyze(text, &result.ast, &mut reports));
+        result.diagnostics = reports.finish();
+    }
+    result
+}
+
+/// Parse a source snapshot without requiring an executable entry point.
+pub fn parse<'a>(path: &'a str, bytes: &'a [u8]) -> Analysis<'a> {
     let mut result = Analysis {
         path,
         text: None,
         tokens: Vec::new(),
         ast: Ast::default(),
         diagnostics: Vec::new(),
+        semantics: None,
         starts: vec![0],
     };
     if bytes.len() > MAX_BYTES {

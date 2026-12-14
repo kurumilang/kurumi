@@ -6,7 +6,7 @@ Every transition requires independent Neon review and explicit owner approval. P
 
 Neon 4 approved the revised architecture and Niri (@notniri) authorized Phase 1. The [handoff](HANDOFF.md) tracks deferred findings, conditional GC and runtime decisions, and all six unrun experiments.
 
-## 1 · Foundation (implemented, independent review pending)
+## 1 · Foundation (approved baseline)
 
 Create a Cargo workspace with compiler library and CLI, lockfile, dual license texts and focused tests. Implement UTF-8 snapshots, spans, lossless physical `NL` tokenization and multiline rules (`KRM-001`), parser-coordinated delimiter recovery (`KRM-002`), lossless integer literal preservation without frontend range rejection (`KRM-003`), the entire core grammar, AST, measurable frontend resource/recovery/depth/diagnostic/excerpt limits (`KRM-017`) and deterministic diagnostics. Provide only `kurumi version` and `kurumi check FILE.krm`. Describe `check` explicitly as syntax-only in help and successful output until semantic validation ships. `version` identifies a development build. Exit 0 for success, 1 for source errors, 2 for usage or I/O errors and 3 for detected compiler bugs. No manifest resolution, type analysis, runtime or backend.
 
@@ -14,9 +14,11 @@ Measurable acceptance criteria: the [Phase 1 frontend matrix](TESTING.md) passes
 
 ## 2–5 · First release (Minimal Alpha)
 
+Phase 2 is implemented and awaiting independent review. The current CLI checks syntax and static semantics. The Phase 1 syntax-only contract remains available through the library's `parse` function.
+
 | Phase | Deliverable | Gate & Tracked Findings |
 |---|---|---|
-| 2 | Single-file module, scopes, signatures, inference, canonical type equality, core types, numeric literal range validation and control flow | Invalid programs rejected before lowering. Closes `KRM-003` (Phase 2 numeric validation and approved `i64::MIN` rule), `KRM-004` (`+=` restricted to `var` integers) and `KRM-005` (canonical alias equality and internal parametric type representation groundwork). |
+| 2 | Single-file module, scopes, signatures, inference, canonical type equality, core types, numeric literal range validation and control flow | Invalid programs rejected before lowering. Review `KRM-003` (Phase 2 numeric validation and approved `i64::MIN` rule), `KRM-004` (`+=` restricted to `var` integers) and `KRM-005` (canonical alias equality, with parametric constructors deferred until needed). |
 | 3 | Checked MIR, Cranelift codegen, object emission, PIE linking, stack probing and primitive calls | Pre-gate: `E-01` (Native ELF) and `KRM-015` (Cranelift lockfile, feature graph and advisory verification). Standalone Linux ELF exercises branches, calls, checked arithmetic including `MIN / -1` and `MIN % -1` (`KRM-016`, identical debug/release) and stack-probe/overflow behavior (`KRM-008`). Collecting-call classification (`KRM-006`) and result-slot MIR invariants (`KRM-007`) verified before Phase 4. Strings await Phase 4. |
 | 4 | Single-heap-owner runtime ABI (`RuntimeContext*`), allocation, precise shadow-stack roots, strings, internal collection fixtures and cleanup | Pre-gate: `E-02` (Shadow stack on optimized native code). Gate: `E-03` (GC stress vs independent oracle) and initial `E-04` (Native ABI). Closes `KRM-006`, `KRM-007`, `KRM-009` (Alpha single-heap-owner + explicit context), `KRM-012` (`(null, 0)` slice safety) and `KRM-014` (panic/exception containment). Public collections need separate semantics. |
 | 5 | v0.1.0 Alpha | Install on a clean supported host and build, run, check and format the documented examples with consistent debug and release behavior. |

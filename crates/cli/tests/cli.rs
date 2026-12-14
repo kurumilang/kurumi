@@ -18,8 +18,14 @@ fn invoke(args: &[&str], status: i32) -> Output {
 }
 
 #[test]
-fn syntax_only() {
+fn syntax_and_semantics() {
     let version = invoke(&["version"], 0);
+    assert!(version.stdout.starts_with(b"kurumi "));
+    assert!(
+        version
+            .stdout
+            .ends_with(b"(Phase 2, syntax and semantics)\n")
+    );
     assert!(
         String::from_utf8(version.stdout)
             .unwrap()
@@ -28,12 +34,12 @@ fn syntax_only() {
     assert!(
         String::from_utf8(invoke(&["--help"], 0).stdout)
             .unwrap()
-            .contains("syntax only")
+            .contains("syntax and semantics")
     );
     let valid = invoke(&["check", "tests/fixtures/valid.krm"], 0);
     assert_eq!(
         valid.stdout,
-        b"tests/fixtures/valid.krm: OK (syntax only)\n"
+        b"tests/fixtures/valid.krm: OK (syntax and semantics)\n"
     );
     assert!(valid.stderr.is_empty());
     let invalid = invoke(&["check", "tests/fixtures/invalid.krm"], 1);
@@ -68,11 +74,19 @@ fn bounded_input_and_no_side_effects() {
     let args = ["check", path.to_str().unwrap()];
     let src = b"fn main(){let age: int = \"18\"}";
     fs::write(&path, src).unwrap();
+    let rejected = invoke(&args, 1);
+    assert!(rejected.stdout.is_empty());
+    let message = String::from_utf8(rejected.stderr).unwrap();
+    assert!(message.contains("error[K1001]: expected int, found str"));
+    assert!(message.contains("input.krm:1:26"));
+    assert_eq!(fs::read(&path).unwrap(), src);
+    let src = b"fn main(){let age: int = 18}";
+    fs::write(&path, src).unwrap();
     let out = invoke(&args, 0);
     assert!(
         String::from_utf8(out.stdout)
             .unwrap()
-            .contains("syntax only")
+            .contains("syntax and semantics")
     );
     assert_eq!(fs::read(&path).unwrap(), src);
     for (bytes, expected) in [

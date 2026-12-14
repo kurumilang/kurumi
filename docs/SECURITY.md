@@ -20,6 +20,12 @@ These limits were approved for Phase 1 (KRM-017). All byte offsets, counts and d
 
 Sort retained non-limit diagnostics deterministically by `(normalized source path, primary start byte, code, emission ordinal)` and place any terminal `K0199` report last. Escape ASCII control characters (`U+0000..U+001F`, `U+007F`), ANSI escape sequences, Unicode bidirectional controls (`U+202A..U+202E`, `U+2066..U+2069`, `U+200E`, `U+200F`, `U+061C`) and hostile paths in rendered diagnostics. Cancel obsolete editor requests in later LSP phases. Every limit above must remain deterministic across repeated runs with no panics or hangs.
 
+## Phase 2 semantic bounds
+
+Reuse the frontend ceilings. Each of the two semantic tables contains one slot per AST node (at most 250,000 each). The active name map holds at most one entry per declaration plus print. It borrows identifiers from the 4 MiB snapshot and performs logarithmic lookup in the number of visible symbols. A scope records only successful local insertions. Signature collection visits parameters once. Calls index their declared parameters by argument position without scanning unused parameters or following the call graph.
+
+Semantic recursion follows syntax bounded by the 128-level parser check. Literal validation uses checked u64 accumulation and can stop at overflow. Semantic errors share the 100-report cap with terminal K0199. No semantic work runs after frontend errors.
+
 ## Build and distribution
 
 - Never interpolate filenames into a shell. Use trusted absolute tools and paths, filter environment overrides, reject path escapes and avoid symlink races with private directories and exclusive creation. Require explicit execution for future run and test commands. Never run a stale output following a failed build.

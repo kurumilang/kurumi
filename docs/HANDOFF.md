@@ -1,4 +1,14 @@
-# Phase 1 · Approved frontend baseline
+# Phase 2 · Approved semantic baseline
+
+Niri (@notniri) reported Neon's final Phase 2 verdict as APPROVED and Phase 3 as READY FOR OWNER AUTHORIZATION. Only Phase 3A is authorized. KRM-025 is corrected in README.md. Exit 0 requires both syntax and semantic success. Phase 1 baseline commit is `902c65c`.
+
+- Review `crates/compiler/src/semantic.rs` and `crates/compiler/tests/semantics.rs` for signature pass ordering, block exit, stable declaration references, literal bounds and definite returns. In lib.rs, parse remains syntax-only and check gates semantics on clean syntax. Diagnostic messages support expected and actual types. The CLI, process tests and golden stderr now reflect both passes.
+- The owner confirmed that the outer minus in `--9223372036854775808` is a checked arithmetic operation. It type-checks here and remains a Phase 3 execution obligation. No new Phase 2 semantic decision is pending. Parametric constructors remain a later extension.
+- The commands listed under Phase 1 verification below were rerun offline. Both debug and release passed 24 frontend tests, 15 semantic tests and 3 CLI tests each with no failures or ignored tests. Dependency inspection showed only the two workspace members.
+- A separate process comparison matched exit status, stdout and stderr byte for byte in 16 cases across both profiles, covering valid input, grouped MIN, double negation, K1001–K1011, syntax failure and diagnostic exhaustion. See [test scope](TESTING.md) and [resource bounds](SECURITY.md).
+- Priorities for Neon include recovery isolation, type error cascades, visible-name lifetimes, deterministic diagnostics under exhaustion and the absence of call graph recursion. No runtime behavior has been validated.
+
+## Approved frontend baseline
 
 Niri (@notniri) reported Neon 4's final Phase 0 verdicts as APPROVED and READY FOR OWNER AUTHORIZATION. Niri (@notniri) then approved the architecture and frontend decisions and authorized local Phase 1 implementation. The Phase 1 authorization covered local frontend implementation.
 
@@ -10,9 +20,9 @@ The original review identified 19 findings (0 critical, 9 high, 8 medium, 2 low)
 |---|---|---|---|---|---|
 | KRM-001 | HIGH | Implemented and tested | Phase 1 | `SPEC.md`, `GRAMMAR.ebnf`, `ARCHITECTURE.md`, `TESTING.md` | Scanner emits every physical `NL` token unconditionally; parser and EBNF define unambiguous multiline operator, call, `return` and block rules. Gate: Phase 1 multiline matrix passes. |
 | KRM-002 | HIGH | Implemented and tested | Phase 1 | `SPEC.md`, `ARCHITECTURE.md`, `TESTING.md` | Parser-coordinated delimiter recovery (`Paren`, `CallArgs`, `Params`, `Block`) with hard sync boundaries (`}`, `fn`, new-line statement starters, `EOF`), preserving physical `NL` and subsequent valid declarations. Gate: Phase 1 recovery matrix passes. |
-| KRM-003 | HIGH | Phase 1 tested, Phase 2 open | Phase 1 / Phase 2 | `SPEC.md`, `TYPE-SYSTEM.md`, `ARCHITECTURE.md`, `TESTING.md` | Phase 1 preserves integer literals losslessly as raw digit slices/spans and preserves grouping parens; numeric range validation deferred to Phase 2. Approved consistent `i64::MIN` semantics regardless of redundant parens. Gate: Phase 1 lossless tests; Phase 2 range/MIN tests. |
-| KRM-004 | MEDIUM | Recorded as future gate | Phase 2 | `SPEC.md`, `TYPE-SYSTEM.md`, `TESTING.md` | Restrict compound assignment `+=` in Alpha to mutable (`var`) integer (`int`/`i64`) variables with integer operands. Gate: Phase 2 type checker rejects immutable or non-integer `+=`. |
-| KRM-005 | MEDIUM | Recorded as future gate | Phase 2+ / Phase 5.5 | `GRAMMAR.ebnf`, `TYPE-SYSTEM.md`, `ROADMAP.md` | Define canonical type equality after alias expansion (`int` == `i64`) and internal parametric type-constructor representation without premature user-defined generic inference. Schedule `Option`/`T?`, `Result`, `?`, basic structs and modules in Phase 5.5 before Phase 6 async networking. Gate: Phase 2 canonical equality; Phase 5.5 end-to-end tests. |
+| KRM-003 | HIGH | Phase 2 approved | Phase 1 / Phase 2 | `SPEC.md`, `TYPE-SYSTEM.md`, `ARCHITECTURE.md`, `TESTING.md` | Phase 1 preserves integer literals losslessly as raw digit slices/spans and preserves grouping parens; numeric range validation implemented in Phase 2. Approved consistent `i64::MIN` semantics regardless of redundant parens. Gate: Phase 1 lossless tests; Phase 2 range/MIN tests. |
+| KRM-004 | MEDIUM | Phase 2 approved | Phase 2 | `SPEC.md`, `TYPE-SYSTEM.md`, `TESTING.md` | Restrict compound assignment `+=` in Alpha to mutable (`var`) integer (`int`/`i64`) variables with integer operands. Gate: Phase 2 type checker rejects immutable or non-integer `+=`. |
+| KRM-005 | MEDIUM | Alias equality tested, Phase 5.5 open | Phase 2+ / Phase 5.5 | `GRAMMAR.ebnf`, `TYPE-SYSTEM.md`, `ROADMAP.md` | Define canonical type equality after alias expansion (`int` == `i64`) and internal parametric type-constructor representation without premature user-defined generic inference. Schedule `Option`/`T?`, `Result`, `?`, basic structs and modules in Phase 5.5 before Phase 6 async networking. Gate: Phase 2 canonical equality; Phase 5.5 end-to-end tests. |
 | KRM-006 | HIGH | Recorded as future gate | Phase 3–4 | `MEMORY-MODEL.md`, `ARCHITECTURE.md`, `adr/002-roots.md`, `TESTING.md` | Define MIR collecting-call classification, MIR root-liveness verification and independent root coverage checks on optimized native code. Gate: `E-02` before Phase 4 and `E-03` in Phase 4. |
 | KRM-007 | HIGH | Recorded as future gate | Phase 3–4 | `ABI.md`, `MEMORY-MODEL.md`, `RUNTIME.md`, `TESTING.md` | Define four-state result-slot lifecycle (pre-call `null`, valid on `status == 0`, `null`/unreadable on nonzero failure, cleared/popped on cleanup); GC must observe only valid pointers or `null`. Gate: Phase 3 MIR check, Phase 4 `E-03`/`E-04`. |
 | KRM-008 | MEDIUM | Recorded as future gate | Phase 3 | `SECURITY.md`, `RUNTIME.md`, `TYPE-SYSTEM.md`, `ARCHITECTURE.md`, `TESTING.md` | Define native stack exhaustion using OS guard pages plus explicit stack probing for frames exceeding one OS page; overflow is unrecoverable process termination without unwinding. Gate: Phase 3 native stack-probe and overflow tests. |
@@ -44,7 +54,7 @@ All six experiments (`E-01` Native ELF, `E-02` Shadow stack, `E-03` GC stress, `
 
 ## Phase 1 verification after targeted corrections
 
-- Local Git repository on main, no commits or remotes. Workspace files are Cargo.toml, Cargo.lock, .gitignore, LICENSE-MIT and LICENSE-APACHE. Both packages use Rust 2024 and version 0.1.0-dev.
+- Local Git repository on main, no remotes. Workspace files are Cargo.toml, Cargo.lock, .gitignore, LICENSE-MIT and LICENSE-APACHE. Both packages use Rust 2024 and version 0.1.0-dev.
 - Review crates/compiler/src/{lib,lexer,parser,diagnostic}.rs for source lifetimes, span indexing, synchronization lookahead, arena depth and error limits. The syntax tree stores source-relative spans. The CLI in crates/cli/src/main.rs bounds file reads and never executes input.
 - Tests are in crates/compiler/src/tests.rs, parser.rs and crates/cli/tests/ with source and diagnostic fixtures. The malformed-input test mutates a two-function seed 4,096 times per profile using seed 0x5eed, comparing two analyses per case. The suite checks the arena and recovery event counters directly because other limits can mask them.
 - On Linux x86-64 with rustc and Cargo 1.100.1, the following commands passed offline. Each test profile passed 24 compiler tests and 3 CLI process tests, with no failed or ignored cases.
@@ -78,4 +88,4 @@ An independent local process comparison matched exit status and byte-for-byte st
 
 ## Review priorities and limits
 
-Review the synchronization boundaries after an unclosed parenthesis, exact K0199 precedence, hostile input rendering and partial-tree invariants. Excerpt clipping never changes acceptance. Columns count Unicode scalars rather than terminal cells. The deterministic corpus is bounded. Coverage-guided fuzzing, memory profiling, semantic checking and all future gates remain open. See [provenance](PROVENANCE.md) for contributions.
+Review the synchronization boundaries after an unclosed parenthesis, exact K0199 precedence, hostile input rendering and partial-tree invariants. Excerpt clipping never changes acceptance. Columns count Unicode scalars rather than terminal cells. The deterministic corpus is bounded. Coverage-guided fuzzing, memory profiling and later phase gates remain open. See [provenance](PROVENANCE.md) for contributions.

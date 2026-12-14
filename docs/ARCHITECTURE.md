@@ -16,7 +16,23 @@ Phase 1 implements the frontend of the [approved pipeline](adr/001-foundation.md
 
 ## Semantic and native stages
 
-Collect symbols, resolve lexical scopes and check types against the [type rules](TYPE-SYSTEM.md). A single file is the initial module. Start with AST IDs and semantic tables. Introduce typed HIR and additional workspace crates only when justified by concrete engineering requirements such as desugaring, backend dependency isolation or runtime linkage separation (KRM-018). Preserve origin spans. Avoid a parallel tree with identical structure.
+Collect symbols, resolve lexical scopes and check types against the [type rules](TYPE-SYSTEM.md). A single file is the initial module. Start with AST IDs and semantic tables. The library exposes `parse` for syntax alone. `check` adds semantic analysis only when parsing has no diagnostics. Declaration IDs are AST node IDs within the snapshot. The first pass records function results and parameter types. The second checks bodies with a single ordered map of visible names and removes successful local insertions on block exit. A separate symbol denotes the prelude function. Consult semantic tables for lowering only after a successful check.
+
+| Code | Meaning |
+|---|---|
+| K1001 | Type mismatch at the incompatible operand or value |
+| K1002 | Duplicate, shadowing or reserved binding |
+| K1003 | Undefined name |
+| K1004 | Function used as a variable or variable called as a function |
+| K1005 | Assignment to an immutable binding |
+| K1006 | Incorrect argument count |
+| K1007 | Out-of-range integer literal |
+| K1008 | Missing or invalid entry point |
+| K1009 | Non-unit function may fall through |
+| K1010 | Unreachable statement |
+| K1011 | Unit comparison |
+
+Introduce typed HIR and additional workspace crates only when justified by concrete engineering requirements such as desugaring, backend dependency isolation or runtime linkage separation (KRM-018). Preserve origin spans. Avoid a parallel tree with identical structure.
 
 Lower checked functions to backend-independent MIR basic blocks with typed temporaries, explicit evaluation order, branches, calls, checked arithmetic (`+`, `-`, `*`, unary `-`, `+=`), explicit zero-divisor and `MIN / -1` / `MIN % -1` guards (KRM-016), failure edges and returns. Compute reachability, cleanup edges and live references here. Explicitly classify collecting calls (any call that allocates, polls, enters runtime/FFI or transitively reaches a collecting call; non-collecting leaf exemptions require a transitive proof) and run MIR root-liveness verification before emission (KRM-006, Phase 3–4 gate). Verify block targets, operand types, definite initialization and root coverage before emission. Keep target layout, alignments and calling conventions in a target description shared by lowering and runtime.
 

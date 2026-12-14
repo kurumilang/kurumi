@@ -1,6 +1,6 @@
 # Verification plan
 
-Phase 1 results are recorded in the [handoff](HANDOFF.md). Later gates remain unverified.
+Phase 1 and Phase 2 results are recorded in the [handoff](HANDOFF.md). Later gates remain unverified.
 
 ## Phase 1 frontend
 
@@ -21,9 +21,14 @@ Regression checks cover incomplete line indexes after diagnostic or token exhaus
 
 Use small golden files for diagnostic rendering and normalized ASTs. Review diffs manually. Run every fixture twice and compare bytes. Generate arbitrary bytes and UTF-8, then mutate valid grammar seeds. Check progress, bounded spans, valid slicing, termination and deterministic output. Preserve minimized failures as regressions. Add coverage-guided fuzzing once tooling is approved. Record corpus, duration, seed and resource limits.
 
+## Phase 2
+
+Run `cargo test --locked -p kurumi-compiler --test semantics`. Test scope exit, forbidden shadowing, signatures, calls, inferred and annotated types, operator operands, entry points, definite returns and exact spans. Assert identical tables and diagnostic order on repeated checks. The Phase 1 corpus uses the syntax-only library entry point. CLI tests require both passes and verify that an invalid annotation fails without altering input.
+
+Exercise the 4 MiB decimal boundary, 249,999–250,001 tokens, syntax depth 127–129, 99–101 diagnostics, 40,000 local bindings and 10,000 mutually reachable functions. Validate the approved distinction between out-of-range magnitudes and well-typed expressions such as double negation of the minimum magnitude. Runtime overflow and short-circuit execution remain Phase 3 checks.
+
 ## Later gates
 
-- **Semantics (Phase 2)** — scope leaks, duplicate declarations, canonical alias equality (`int` vs `i64`), `+=` restricted to `var` integers (KRM-004), minimum-integer literals (`-9223372036854775808`, `-(9223372036854775808)`, `-((9223372036854775808))` vs bare `9223372036854775808`, `9223372036854775809`, `--9223372036854775808`; KRM-003), partial returns, short-circuit failure suppression and forbidden conversions. Refuse emission on any error.
 - **Native (Phase 3 / E-01)** — compare debug and release stdout, stderr and exit status against independent expected values across checked arithmetic boundaries including `i64::MIN / -1`, `i64::MIN % -1`, `-i64::MIN`, `i64::MAX + 1` and division by zero (KRM-016). Verify stack probing and unrecoverable stack-overflow behavior on deep recursion and large frames (KRM-008). Inspect objects and binaries with readelf -h -l -r -d -s -V and objdump -dr. Check machine, relocations, PIE interpreter, symbol versions, no executable stack and no compiler dependency. Execute on a clean supported Linux host with only declared runtime dependencies. Compare hashes from two clean build paths and investigate differences.
 - **Collector (Phase 4 / E-02, E-03)** — force collection before each allocation and at every legal transition (E-03). Compare heap survivors against an independent object graph including cycles, dead roots and globals. Stress register pressure, nested optimized calls (E-02, KRM-006), branches, result slot pre-call/success/failure/cleanup states (KRM-007), native handles, partial initialization and OOM. A deliberately omitted root in a test-only model must fail the oracle. Check optimized code as well as debug.
 - **Resources and async (Phase 6 / E-05)** — use deterministic clocks and controlled wakeups. Force collection across suspension, cancellation, timeouts, late callbacks and shutdown (E-05). Verify cooperative execution budgets and scheduler yield vs GC safepoint separation (KRM-010), task-group error selection determinism/policy (KRM-011), deadlock-free unregister/drain and late/duplicate completion handling (KRM-013), exactly-once close, no stale generation reuse, no orphan tasks and bounded queues. Inject blocked workers, failed cleanup and simultaneous child errors.

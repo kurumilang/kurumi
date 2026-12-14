@@ -1,4 +1,5 @@
 use crate::{Analysis, Span};
+use std::borrow::Cow;
 
 const MAX_REPORTS: usize = 100;
 const WIDTH: usize = 120;
@@ -12,18 +13,22 @@ pub enum Severity {
 pub struct Diagnostic {
     pub severity: Severity,
     pub code: &'static str,
-    pub message: &'static str,
+    pub message: Cow<'static, str>,
     pub span: Span,
     pub related: Option<(Span, &'static str)>,
     pub help: Option<&'static str>,
 }
 
 impl Diagnostic {
-    pub(crate) fn error(code: &'static str, span: Span, message: &'static str) -> Self {
+    pub(crate) fn error(
+        code: &'static str,
+        span: Span,
+        message: impl Into<Cow<'static, str>>,
+    ) -> Self {
         Self {
             severity: Severity::Error,
             code,
-            message,
+            message: message.into(),
             span,
             related: None,
             help: None,

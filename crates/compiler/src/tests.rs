@@ -1,7 +1,7 @@
 use super::*;
 
 fn analyze(text: &str) -> Analysis<'_> {
-    check("test.krm", text.as_bytes())
+    parse("test.krm", text.as_bytes())
 }
 
 fn valid(text: &str) -> Analysis<'_> {
@@ -47,7 +47,7 @@ fn invalid_input_locations() {
         (&b"\xe2\x82"[..], 0),
         (&b"//\xc0\x80"[..], 2),
     ] {
-        let a = check("test", bytes);
+        let a = parse("test", bytes);
         assert!(a.tokens.is_empty());
         assert_eq!(a.diagnostics[0].code, "K0001");
         assert_eq!(
@@ -272,7 +272,7 @@ fn file_and_token_limits() {
         if len > MAX_BYTES {
             bytes[0] = 0xff;
         }
-        let a = check("test", &bytes);
+        let a = parse("test", &bytes);
         assert_eq!(limit(&a), len > MAX_BYTES);
         if len > MAX_BYTES {
             assert_eq!(a.diagnostics[0].span, Span::default());
@@ -384,7 +384,7 @@ fn rendered_width_escape_and_columns() {
             Some(n.min(120) + 4)
         );
     }
-    let a = check(
+    let a = parse(
         "\x1b\u{202e}",
         "\t// x\n\t@ // 🦀\x1b\u{2066}\u{7f}".as_bytes(),
     );
@@ -413,8 +413,8 @@ fn deterministic_malformed_corpus() {
                 alphabet[next() % alphabet.len()]
             };
         }
-        let a = check("seed", &bytes);
-        let b = check("seed", &bytes);
+        let a = parse("seed", &bytes);
+        let b = parse("seed", &bytes);
         assert_eq!(a.ast, b.ast);
         assert_eq!(a.diagnostics, b.diagnostics);
         assert!(a.diagnostics.len() <= 100);

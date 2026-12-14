@@ -3,4 +3,4 @@ error[K0102]: unclosed '('
  2 |     print("oops"
    |          ^
    = stopped here at 2:17
-Phase 1: syntax only
+Phase 2: syntax and semantics

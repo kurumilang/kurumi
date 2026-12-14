@@ -9,7 +9,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: kurumi version | kurumi check FILE.krm\nPhase 1 checks syntax only. No type checking or execution.";
+const USAGE: &str = "Usage: kurumi version | kurumi check FILE.krm\nPhase 2 checks syntax and semantics. No code generation or execution.";
 
 fn run() -> io::Result<u8> {
     let mut args = env::args_os().skip(1);
@@ -21,7 +21,7 @@ fn run() -> io::Result<u8> {
         Some("version") if arg.is_none() => {
             writeln!(
                 stdout,
-                "kurumi {} (Phase 1, syntax only)",
+                "kurumi {} (Phase 2, syntax and semantics)",
                 env!("CARGO_PKG_VERSION")
             )?;
             return Ok(0);
@@ -45,13 +45,13 @@ fn run() -> io::Result<u8> {
                     }
                     let result = check(&display, &bytes);
                     if result.diagnostics.is_empty() {
-                        writeln!(stdout, "{}: OK (syntax only)", escape(&display))?;
+                        writeln!(stdout, "{}: OK (syntax and semantics)", escape(&display))?;
                         return Ok(0);
                     }
                     for diagnostic in &result.diagnostics {
                         stderr.write_all(result.render(diagnostic).as_bytes())?;
                     }
-                    writeln!(stderr, "Phase 1: syntax only")?;
+                    writeln!(stderr, "Phase 2: syntax and semantics")?;
                     return Ok(1);
                 }
                 "expected a .krm source file"

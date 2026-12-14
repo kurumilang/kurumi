@@ -30,6 +30,11 @@ AI-generated specifications, analysis, documentation and future code must not be
 | 2026-12-14 | Targeted corrections authorized by Niri (@notniri) | Astra role via OpenAI Codex | Corrected excerpt boundaries, BOM validation, fatal recovery handling, arrow lookahead and attribution (KRM-020–024). Five regressions reproduced before correction. Both profiles passed 24 compiler and 3 CLI tests each. Eight independent CLI comparisons matched. See [verification evidence](HANDOFF.md). Submitted for targeted verification. |
 | 2026-12-14 | Final Phase 1 verification | Neon (review role), reported by Niri (@notniri) | Phase 1 APPROVED after targeted verification. Phase 2 READY FOR OWNER AUTHORIZATION. |
 | 2026-12-14 | Baseline and Phase 2 approval | Niri (@notniri) | Authorized the first local frontend commit and semantic implementation. Phase 2 changes must remain uncommitted pending review. |
+| 2026-12-14 | Local Phase 1 baseline | Niri (@notniri) authorized, Codex executed | Commit `902c65c` records the approved 35-file frontend tree. The owner authorized correction of the local commit identity. The tree and message were preserved. Git metadata does not establish manual authorship. |
+| 2026-12-14 | Integer semantics | Niri (@notniri) | Confirmed that double negation of the minimum magnitude is well-typed and the outer overflow check belongs to Phase 3. |
+| 2026-12-14 | Phase 2 implementation | Astra role via OpenAI Codex | Implemented semantic tables, type and control-flow checks, diagnostics, CLI integration and tests. [Verification](HANDOFF.md) passed 42 tests per profile and 16 cross-profile CLI comparisons. Uncommitted pending independent review. |
+| 2026-12-14 | Phase 2 final review | Neon, reported by Niri (@notniri) | APPROVED. Phase 3 READY FOR OWNER AUTHORIZATION. Niri (@notniri) authorized the Phase 2 commit and Phase 3A only. |
+| 2026-12-14 | KRM-025 | Astra role via Codex | Corrected README.md to require both syntax and semantic success for exit 0. |
 
 ## Experimental evidence
 
