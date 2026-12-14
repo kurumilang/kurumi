@@ -1,0 +1,9 @@
+[package]
+name = "kurumi"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+kurumi-compiler = { path = "../compiler" }

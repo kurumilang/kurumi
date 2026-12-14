@@ -1,0 +1,8 @@
+fn broken() {
+    print("oops"
+    let a = 1
+}
+fn valid() {
+    let b = 2
+    let c = b
+}

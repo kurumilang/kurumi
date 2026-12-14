@@ -1,0 +1,33 @@
+# Threat model and release controls
+
+Treat source files, manifests, paths, dependency archives, editor requests and remote input as untrusted. Protect host files, credentials, build integrity and process availability. Checking a source file must never execute its code, fetch packages or invoke a linker.
+
+## Phase 1 frontend budgets
+
+These limits were approved for Phase 1 (KRM-017). All byte offsets, counts and depth counters must use checked or saturating arithmetic.
+
+| Resource | Limit | Accounting rule | Boundary behavior at `limit + 1` |
+|---|---|---|---|
+| Source file size | `4 MiB` (`4,194,304` bytes) | Bounded read of at most `4,194,305` bytes before UTF-8 decoding | Abort reading immediately; emit a single `K0199` at byte span `0..0`; exit `1`. |
+| Token count | `250,000` tokens | Counts all emitted tokens including every `NL`, excluding terminal `EOF` | Stop lexing immediately on the `250,001`st token; emit `K0199` at its start offset; skip parsing. |
+| AST node count | `250,000` nodes | Counts functions, parameters, types, blocks, statements, expressions and error nodes | Stop parsing immediately on the `250,001`st node; emit `K0199` at the current token span; return partial AST. |
+| Syntax nesting depth | `128` levels | Counts active nesting of blocks, `if`/`else`, parenthesized expressions, calls, unary chains and binary-operator AST spine depth (each flat binary operator adds 1). Iterative sibling statements and top-level functions do not increment depth. | Depth `128` succeeds; attempting `129` stops parsing immediately and emits `K0199` at the offending token span. AST destruction must use `O(1)` stack (iterative drop or arena). |
+| Per-site recovery skips | `64` tokens | Tokens skipped in one parser recovery invocation | Stop parsing at the 65th token with terminal `K0199`. Allocate no error node, even if arena capacity remains. |
+| Per-file recovery skips | `2,048` tokens | Cumulative tokens skipped across all recovery invocations in one file | Stop parsing immediately; emit `K0199` at the current token span. |
+| Per-file recovery events | `100` events | Total parser recovery invocations in one file | Stop parsing immediately; emit `K0199` at the current token span. |
+| Diagnostics | `100` reports | Total diagnostics emitted per file, including any terminal `K0199` | Up to `100` normal diagnostics are emitted if no `101`st arises. On a `101`st diagnostic (or budget exhaustion with `99+` diagnostics recorded), stop immediately, retain the first `99` diagnostics and emit `K0199` as the `100`th (terminal) report. |
+| Diagnostic excerpt width | `120` Unicode scalars | Per rendered source line; expand tabs to `4` spaces consistently | Truncate rendered line to `120` scalars with `...` and align carets to the rendered window; preserve exact byte spans and 1-based scalar columns in headers. |
+
+Sort retained non-limit diagnostics deterministically by `(normalized source path, primary start byte, code, emission ordinal)` and place any terminal `K0199` report last. Escape ASCII control characters (`U+0000..U+001F`, `U+007F`), ANSI escape sequences, Unicode bidirectional controls (`U+202A..U+202E`, `U+2066..U+2069`, `U+200E`, `U+200F`, `U+061C`) and hostile paths in rendered diagnostics. Cancel obsolete editor requests in later LSP phases. Every limit above must remain deterministic across repeated runs with no panics or hangs.
+
+## Build and distribution
+
+- Never interpolate filenames into a shell. Use trusted absolute tools and paths, filter environment overrides, reject path escapes and avoid symlink races with private directories and exclusive creation. Require explicit execution for future run and test commands. Never run a stale output following a failed build.
+- Pin the compiler workspace with Cargo.lock. Review feature graphs, build scripts, procedural macros, native build steps, licenses and [RustSec advisories](https://rustsec.org/advisories/) on each update. Run builds of untrusted dependencies in isolated infrastructure without credentials.
+- Later, kurumi.lock records canonical sources, precise versions or Git revisions, content digests and graph edges. Authenticate registry metadata and publisher identity separately from checksum verification. Reject mismatches, conflicting sources, unsafe archive paths and decompression bombs. Separate cache entries by verified identity. Offline mode must fail on missing entries. Signing, key rotation and revocation need an ADR before registry publication.
+
+## Runtime
+
+Verify checked arithmetic, allocation sizes, native stack exhaustion, root coverage, handle generations, callback races and synchronization. For Phase 3 native codegen (KRM-008), rely on OS stack guard pages combined with explicit stack probing for frames exceeding one OS page (4 KiB on Linux x86-64) so large stack frames cannot skip past the guard page; treat native stack overflow as an unrecoverable process-fatal fault without unwinding through generated code. Bound heap growth, queued work and open resources. Keep private values out of diagnostics and telemetry. Audit every unsafe boundary independently. A native library can corrupt the process regardless of API restrictions.
+
+Evaluate opt-in capabilities for directory-relative file access, network destinations, selected environment keys, child processes and native libraries. Deny absent permissions in restricted mode and prevent implicit delegation. Address symlink traversal, DNS changes and inherited descriptors before enabling it. This policy cannot isolate arbitrary native code. Running hostile binaries requires separate OS isolation and resource limits.

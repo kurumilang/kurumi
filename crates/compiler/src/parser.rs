@@ -1,0 +1,588 @@
+use crate::{Diagnostic, Kind, Kind::*, Span, Token, diagnostic::Reports};
+
+const MAX_NODES: usize = 250_000;
+const MAX_DEPTH: usize = 128;
+
+pub type NodeId = usize;
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Ast {
+    pub roots: Vec<NodeId>,
+    pub nodes: Vec<Node>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Node {
+    pub span: Span,
+    pub syntax: Syntax,
+    // Height of the expression subtree, including the left spine of a flat chain.
+    height: usize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Syntax {
+    Function {
+        name: Span,
+        params: Vec<NodeId>,
+        result: Option<NodeId>,
+        body: NodeId,
+    },
+    Parameter {
+        name: Span,
+        ty: NodeId,
+    },
+    Type,
+    Block(Vec<NodeId>),
+    Binding {
+        mutable: bool,
+        name: Span,
+        ty: Option<NodeId>,
+        value: NodeId,
+    },
+    Assignment {
+        name: Span,
+        op: Token,
+        value: NodeId,
+    },
+    Conditional {
+        condition: NodeId,
+        then_block: NodeId,
+        else_block: Option<NodeId>,
+    },
+    Return(Option<NodeId>),
+    CallStatement(NodeId),
+    Call {
+        name: Span,
+        args: Vec<NodeId>,
+    },
+    Group(NodeId),
+    Unary {
+        op: Token,
+        operand: NodeId,
+    },
+    Binary {
+        left: NodeId,
+        op: Token,
+        right: NodeId,
+    },
+    Integer,
+    String,
+    Boolean(bool),
+    Name,
+    Error,
+}
+
+#[derive(Clone, Copy)]
+enum Context {
+    File,
+    Block,
+    Params,
+    CallArgs,
+    Paren,
+}
+
+type Parsed<T> = Result<T, ()>;
+
+struct Parser<'a> {
+    tokens: &'a [Token],
+    pos: usize,
+    ast: &'a mut Ast,
+    reports: &'a mut Reports,
+    events: usize,
+    skips: usize,
+}
+
+pub(crate) fn parse(tokens: &[Token], ast: &mut Ast, reports: &mut Reports) {
+    let mut p = Parser {
+        tokens,
+        pos: 0,
+        ast,
+        reports,
+        events: 0,
+        skips: 0,
+    };
+    p.lines();
+    while !p.at(Eof) && !p.reports.stopped() {
+        let start = p.token().span.start;
+        let item = if p.eat(Fn) {
+            p.function(start)
+        } else {
+            p.unexpected("expected a function declaration")
+        };
+        match item.or_else(|_| p.recover(Context::File, start)) {
+            Ok(id) => p.ast.roots.push(id),
+            Err(()) => break,
+        }
+        p.lines();
+    }
+}
+
+impl Parser<'_> {
+    fn token(&self) -> Token {
+        self.tokens[self.pos]
+    }
+    fn at(&self, kind: Kind) -> bool {
+        self.token().kind == kind
+    }
+    fn bump(&mut self) -> Token {
+        let t = self.token();
+        if t.kind != Eof {
+            self.pos = self.pos.saturating_add(1);
+        }
+        t
+    }
+    fn eat(&mut self, kind: Kind) -> bool {
+        if !self.at(kind) {
+            return false;
+        }
+        self.bump();
+        true
+    }
+    fn need(&mut self, kind: Kind, message: &'static str) -> Parsed<Span> {
+        if self.at(kind) {
+            Ok(self.bump().span)
+        } else {
+            self.unexpected(message)
+        }
+    }
+    fn unexpected<T>(&mut self, message: &'static str) -> Parsed<T> {
+        self.reports
+            .push(Diagnostic::error("K0101", self.token().span, message));
+        Err(())
+    }
+    fn limit<T>(&mut self, span: Span, message: &'static str) -> Parsed<T> {
+        self.reports.push(Diagnostic::limit(span, message));
+        Err(())
+    }
+    fn missing(&mut self, open: Span, message: &'static str) {
+        let mut d = Diagnostic::error("K0102", open, message);
+        d.related = Some((self.token().span, "stopped here"));
+        self.reports.push(d);
+    }
+    fn node(&mut self, start: usize, syntax: Syntax, height: usize) -> Parsed<NodeId> {
+        if self.reports.stopped() {
+            return Err(());
+        }
+        let id = self.ast.nodes.len();
+        if id == MAX_NODES {
+            return self.limit(self.token().span, "AST node limit exceeded");
+        }
+        let end = self.tokens[self.pos.saturating_sub(1)].span.end.max(start);
+        self.ast.nodes.push(Node {
+            span: Span { start, end },
+            syntax,
+            height,
+        });
+        Ok(id)
+    }
+    fn deeper(&mut self, depth: usize) -> Parsed<usize> {
+        if depth >= MAX_DEPTH {
+            self.limit(self.token().span, "syntax depth exceeded")
+        } else {
+            Ok(depth.saturating_add(1))
+        }
+    }
+    fn lines(&mut self) {
+        while self.eat(Nl) {}
+    }
+    fn after_lines(&self) -> usize {
+        let mut i = self.pos;
+        while self.tokens[i].kind == Nl {
+            i = i.saturating_add(1);
+        }
+        i
+    }
+    fn boundary(&self) -> bool {
+        if matches!(self.token().kind, RBrace | Fn | Eof) {
+            return true;
+        }
+        if !self.at(Nl) {
+            return false;
+        }
+        let i = self.after_lines();
+        match self.tokens[i].kind {
+            Let | Var | If | Return | Fn | RBrace | Eof => true,
+            Ident => matches!(self.tokens[i.saturating_add(1)].kind, Assign | AddAssign),
+            _ => false,
+        }
+    }
+    fn continuation(&mut self) {
+        if !self.boundary() {
+            self.lines();
+        }
+    }
+
+    fn recover(&mut self, ctx: Context, start: usize) -> Parsed<NodeId> {
+        if self.reports.stopped() {
+            return Err(());
+        }
+        if self.events == 100 {
+            return self.limit(self.token().span, "too many recovery events");
+        }
+        self.events = self.events.saturating_add(1);
+        let mut skipped = 0usize;
+        loop {
+            let stop = match ctx {
+                Context::File => matches!(self.token().kind, Fn | Eof),
+                Context::Block => matches!(self.token().kind, Nl | RBrace | Fn | Eof),
+                _ => self.at(RParen) || self.boundary(),
+            };
+            if stop {
+                break;
+            }
+            if self.skips == 2048 {
+                return self.limit(self.token().span, "file recovery limit exceeded");
+            }
+            if skipped == 64 {
+                return self.limit(self.token().span, "recovery site limit exceeded");
+            }
+            self.bump();
+            skipped = skipped.saturating_add(1);
+            self.skips = self.skips.saturating_add(1);
+        }
+        self.node(start, Syntax::Error, 0)
+    }
+
+    fn function(&mut self, start: usize) -> Parsed<NodeId> {
+        let name = self.need(Ident, "expected function name")?;
+        let params = self.list(Context::Params, 0)?;
+        let result = if self.eat(Arrow) {
+            self.continuation();
+            Some(self.ty()?)
+        } else {
+            None
+        };
+        let body = self.block(0)?;
+        self.node(
+            start,
+            Syntax::Function {
+                name,
+                params,
+                result,
+                body,
+            },
+            0,
+        )
+    }
+    fn ty(&mut self) -> Parsed<NodeId> {
+        let span = self.need(Type, "expected a type")?;
+        self.node(span.start, Syntax::Type, 0)
+    }
+    fn parameter(&mut self) -> Parsed<NodeId> {
+        let name = self.need(Ident, "expected parameter name")?;
+        self.need(Colon, "expected ':' after parameter name")?;
+        self.continuation();
+        let ty = self.ty()?;
+        self.node(name.start, Syntax::Parameter { name, ty }, 0)
+    }
+
+    // Commit whitespace before ')' only after confirming that it belongs to this list.
+    fn close(&mut self) -> bool {
+        let i = self.after_lines();
+        if self.tokens[i].kind != RParen {
+            return false;
+        }
+        self.pos = i;
+        self.bump();
+        true
+    }
+    fn list(&mut self, ctx: Context, depth: usize) -> Parsed<Vec<NodeId>> {
+        let open = self.need(LParen, "expected '('")?;
+        let mut items = Vec::new();
+        let group = matches!(ctx, Context::Paren);
+        if !group && self.close() {
+            return Ok(items);
+        }
+        loop {
+            let start = self.token().span.start;
+            if self.boundary() {
+                self.missing(open, "unclosed '('");
+                items.push(self.recover(ctx, start)?);
+                break;
+            }
+            self.lines();
+            let item = if matches!(ctx, Context::Params) {
+                self.parameter()
+            } else {
+                self.expr(depth, 1)
+            };
+            if let Ok(id) = item {
+                items.push(id);
+                if self.close() {
+                    break;
+                }
+                if !group && self.eat(Comma) {
+                    continue;
+                }
+                if !self.boundary() {
+                    self.reports.push(Diagnostic::error(
+                        "K0101",
+                        self.token().span,
+                        if group {
+                            "expected ')'"
+                        } else {
+                            "expected ',' or ')'"
+                        },
+                    ));
+                }
+            }
+            items.push(self.recover(ctx, self.token().span.start)?);
+            if !self.eat(RParen) {
+                self.missing(open, "unclosed '('");
+            }
+            break;
+        }
+        Ok(items)
+    }
+
+    fn block(&mut self, depth: usize) -> Parsed<NodeId> {
+        let depth = self.deeper(depth)?;
+        let open = self.need(LBrace, "expected '{' on the header line")?;
+        let mut statements = Vec::new();
+        self.lines();
+        while !self.eat(RBrace) {
+            if self.at(Fn) || self.at(Eof) {
+                self.missing(open, "unclosed '{'");
+                statements.push(self.recover(Context::Block, self.token().span.start)?);
+                break;
+            }
+            let start = self.token().span.start;
+            let result = self.statement(depth).and_then(|id| {
+                if matches!(self.token().kind, Nl | RBrace | Fn | Eof) {
+                    Ok(id)
+                } else {
+                    self.unexpected("expected a newline or '}' after statement")
+                }
+            });
+            statements.push(result.or_else(|_| self.recover(Context::Block, start))?);
+            self.lines();
+        }
+        self.node(open.start, Syntax::Block(statements), 0)
+    }
+    fn statement(&mut self, depth: usize) -> Parsed<NodeId> {
+        let t = self.token();
+        let start = t.span.start;
+        let kind = match t.kind {
+            Let | Var => {
+                self.bump();
+                let name = self.need(Ident, "expected binding name")?;
+                let ty = if self.eat(Colon) {
+                    self.continuation();
+                    Some(self.ty()?)
+                } else {
+                    None
+                };
+                self.need(Assign, "expected '=' in binding")?;
+                self.continuation();
+                let value = self.expr(depth, 1)?;
+                Syntax::Binding {
+                    mutable: t.kind == Var,
+                    name,
+                    ty,
+                    value,
+                }
+            }
+            Ident => {
+                let name = self.bump().span;
+                if self.at(LParen) {
+                    Syntax::CallStatement(self.call(name, depth)?)
+                } else {
+                    if !matches!(self.token().kind, Assign | AddAssign) {
+                        return self.unexpected("expected a call or assignment");
+                    }
+                    let op = self.bump();
+                    self.continuation();
+                    let value = self.expr(depth, 1)?;
+                    Syntax::Assignment { name, op, value }
+                }
+            }
+            If => {
+                let nested = self.deeper(depth)?;
+                self.bump();
+                let condition = self.expr(nested, 1)?;
+                let then_block = self.block(nested)?;
+                let else_block = if self.eat(Else) {
+                    Some(self.block(nested)?)
+                } else {
+                    None
+                };
+                Syntax::Conditional {
+                    condition,
+                    then_block,
+                    else_block,
+                }
+            }
+            Return => {
+                self.bump();
+                let value = if matches!(self.token().kind, Nl | RBrace | Fn | Eof) {
+                    None
+                } else {
+                    Some(self.expr(depth, 1)?)
+                };
+                Syntax::Return(value)
+            }
+            _ => return self.unexpected("expected a statement"),
+        };
+        self.node(start, kind, 0)
+    }
+
+    fn call(&mut self, name: Span, depth: usize) -> Parsed<NodeId> {
+        let nested = self.deeper(depth)?;
+        let args = self.list(Context::CallArgs, nested)?;
+        let height = args
+            .iter()
+            .map(|&id| self.ast.nodes[id].height)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        self.node(name.start, Syntax::Call { name, args }, height)
+    }
+    fn expr(&mut self, depth: usize, min: u8) -> Parsed<NodeId> {
+        let t = self.token();
+        let start = t.span.start;
+        let mut left = match t.kind {
+            Minus | Bang => {
+                let nested = self.deeper(depth)?;
+                let op = self.bump();
+                self.continuation();
+                let operand = self.expr(nested, 6)?;
+                let h = self.ast.nodes[operand].height.saturating_add(1);
+                self.node(start, Syntax::Unary { op, operand }, h)?
+            }
+            LParen => {
+                let nested = self.deeper(depth)?;
+                let group = self.list(Context::Paren, nested)?;
+                let inner = group[0];
+                let h = self.ast.nodes[inner].height.saturating_add(1);
+                self.node(start, Syntax::Group(inner), h)?
+            }
+            Ident | Integer | String | True | False => {
+                self.bump();
+                if t.kind == Ident && self.at(LParen) {
+                    self.call(t.span, depth)?
+                } else {
+                    let kind = match t.kind {
+                        Ident => Syntax::Name,
+                        Integer => Syntax::Integer,
+                        String => Syntax::String,
+                        _ => Syntax::Boolean(t.kind == True),
+                    };
+                    self.node(start, kind, 0)?
+                }
+            }
+            _ => return self.unexpected("expected an expression"),
+        };
+        let mut compared = false;
+        loop {
+            let precedence = match self.token().kind {
+                Or => 1,
+                And => 2,
+                Eq | Ne | Lt | Le | Gt | Ge => 3,
+                Plus | Minus => 4,
+                Star | Slash | Percent => 5,
+                _ => break,
+            };
+            if precedence < min {
+                break;
+            }
+            if precedence == 3 && compared {
+                return self.unexpected("comparisons cannot be chained");
+            }
+            compared = precedence == 3;
+            self.deeper(depth.saturating_add(self.ast.nodes[left].height))?;
+            let op = self.bump();
+            self.continuation();
+            let right = self.expr(depth.saturating_add(1), precedence + 1)?;
+            let h = self.ast.nodes[left]
+                .height
+                .max(self.ast.nodes[right].height)
+                .saturating_add(1);
+            left = self.node(start, Syntax::Binary { left, op, right }, h)?;
+        }
+        Ok(left)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Isolate counters that can otherwise be masked by token and diagnostic limits.
+    #[test]
+    fn arena_limit_preserves_partial_tree() {
+        let eof = Token {
+            kind: Eof,
+            span: Span { start: 12, end: 12 },
+        };
+        let mut ast = Ast::default();
+        let mut reports = Reports::default();
+        let mut p = Parser {
+            tokens: &[eof],
+            pos: 0,
+            ast: &mut ast,
+            reports: &mut reports,
+            events: 0,
+            skips: 0,
+        };
+        for i in 0..250_000 {
+            assert_eq!(p.node(12, Syntax::Error, 0), Ok(i));
+        }
+        assert!(!p.reports.stopped());
+        assert!(p.node(12, Syntax::Error, 0).is_err());
+        assert_eq!(ast.nodes.len(), 250_000);
+        let d = reports.finish();
+        assert_eq!(d[0].code, "K0199");
+        assert_eq!(d[0].span, eof.span);
+    }
+
+    #[test]
+    fn regression_recovery_limit_precedes_full_arena() {
+        let mut tokens = [Token {
+            kind: RParen,
+            span: Span { start: 0, end: 1 },
+        }; 66];
+        tokens[65].kind = Eof;
+        let mut ast = Ast::default();
+        let mut reports = Reports::default();
+        let mut p = Parser {
+            tokens: &tokens,
+            pos: 0,
+            ast: &mut ast,
+            reports: &mut reports,
+            events: 0,
+            skips: 0,
+        };
+        for _ in 0..MAX_NODES {
+            p.node(0, Syntax::Error, 0).unwrap();
+        }
+        assert!(p.recover(Context::File, 0).is_err());
+        let diagnostics = reports.finish();
+        assert_eq!(diagnostics[0].code, "K0199");
+        assert_eq!(diagnostics[0].message, "recovery site limit exceeded");
+    }
+
+    #[test]
+    fn recovery_event_limit_is_independent_of_skip_count() {
+        let eof = Token {
+            kind: Eof,
+            span: Span::default(),
+        };
+        let mut ast = Ast::default();
+        let mut reports = Reports::default();
+        let mut p = Parser {
+            tokens: &[eof],
+            pos: 0,
+            ast: &mut ast,
+            reports: &mut reports,
+            events: 0,
+            skips: 0,
+        };
+        for i in 0..100 {
+            assert_eq!(p.recover(Context::Block, 0), Ok(i));
+        }
+        assert!(!p.reports.stopped());
+        assert!(p.recover(Context::Block, 0).is_err());
+        assert_eq!(p.skips, 0);
+        assert_eq!(reports.finish()[0].message, "too many recovery events");
+    }
+}

@@ -1,0 +1,46 @@
+# Project Provenance and Contribution Record
+
+This file records actual evidenced human and AI contributions, technical decisions, independent reviews, experimental evidence and owner approvals for academic integrity and traceability (`KRM-019`). Never fabricate human authorship or conceal AI involvement. Update this record at each phase boundary and approval milestone.
+
+## Roles
+
+| Role | Contributor | Scope of evidenced involvement |
+|---|---|---|
+| Project Owner | Niri (@notniri) | Initiated the Kurumi project, selected its name, defined its intended direction, selected architectural preferences through AI-assisted discussions and holds sole approval authority over architecture, semantics, experiments and phase transitions. |
+| Principal Implementation Engineer | Astra (AI implementation role) | Authored the initial Phase 0 specification, grammar, architecture, runtime, ABI, memory-model, security, testing, feasibility, roadmap, ADR and handoff documentation, and executed the Phase 0 revision addressing Neon 4's audit findings. |
+| Independent Technical Reviewer | Neon 4 (AI) | Conducted the independent Phase 0 audit across all 16 documents, producing 19 findings (`KRM-001`–`KRM-019`), the `APPROVED WITH REQUIRED CHANGES` architecture verdict and the `NOT READY` Phase 1 readiness verdict. |
+| Technical Planning and Advisory Support | ChatGPT (AI) | Assisted the project owner with technical planning, architectural trade-off discussions and advisory framing. |
+
+Astra and Neon are project roles. The historical labels “Astra 6.3” and “Neon 4” do not verify model versions. OpenAI Codex is the implementation tool recorded for Phase 1. The current correction session identifies Codex as GPT-6-based. Exact model build identifiers and the models behind earlier implementation and review sessions are unverified. The ChatGPT entry records an advisory tool, not a model identifier.
+
+AI-generated specifications, analysis, documentation and future code must not be attributed to the project owner as manually authored work.
+
+## Milestones and evidence
+
+| Date | Milestone | Contributor(s) | Evidence / Status |
+|---|---|---|---|
+| 2026-12-14 | Project initiation and initial direction | Niri (@notniri) (with ChatGPT advisory discussions) | Direction captured in [ADR 001](adr/001-foundation.md) and [README](../README.md). |
+| 2026-12-14 | Phase 0 initial specification suite | Astra (AI implementation role) | 16 Markdown/EBNF documents drafted in `~/kurumi` (documentation only; no compiler code or Git repo). |
+| 2026-12-14 | Independent Phase 0 technical audit | Neon 4 (AI) | 16 documents reviewed; 19 findings (`0` Critical, `9` High, `8` Medium, `2` Low); 4 Phase 1 blockers (`KRM-001`, `KRM-002`, `KRM-003`, `KRM-017`); verdict: Architecture `APPROVED WITH REQUIRED CHANGES`, Phase 1 `NOT READY`. |
+| 2026-12-14 | Phase 0 documentation revision | Astra (AI implementation role) | Resolved Phase 1 blockers in docs, recorded `KRM-004`–`KRM-019` with phase gates, reconciled experiments `E-01`–`E-06`, added deferred [ADR 003](adr/003-multicore-heaps.md) and this provenance ledger. Submitted for targeted re-audit. |
+| 2026-12-14 | Phase 0 final re-audit | Neon 4 (AI), reported by Niri (@notniri) | Architecture APPROVED and Phase 1 READY FOR OWNER AUTHORIZATION. |
+| 2026-12-14 | Phase 1 authorization | Niri (@notniri) | Approved the revised architecture, pending Phase 1 decisions and local Git initialization. Runtime and collector choices remain conditional. |
+| 2026-12-14 | Phase 1 implementation | Astra role via OpenAI Codex | Created the local workspace, frontend, CLI, fixtures and tests. Updated the review documents and executed the [verification commands](HANDOFF.md). Both profiles passed 19 compiler tests and 3 CLI tests each. Submitted for independent review. |
+| 2026-12-14 | Phase 1 independent audit | Neon 4 (review role), reported by Niri (@notniri) | APPROVED WITH REQUIRED CHANGES. Phase 2 NOT READY. One MEDIUM and four LOW findings. |
+| 2026-12-14 | Targeted corrections authorized by Niri (@notniri) | Astra role via OpenAI Codex | Corrected excerpt boundaries, BOM validation, fatal recovery handling, arrow lookahead and attribution (KRM-020–024). Five regressions reproduced before correction. Both profiles passed 24 compiler and 3 CLI tests each. Eight independent CLI comparisons matched. See [verification evidence](HANDOFF.md). Submitted for targeted verification. |
+| 2026-12-14 | Final Phase 1 verification | Neon (review role), reported by Niri (@notniri) | Phase 1 APPROVED after targeted verification. Phase 2 READY FOR OWNER AUTHORIZATION. |
+| 2026-12-14 | Baseline and Phase 2 approval | Niri (@notniri) | Authorized the first local frontend commit and semantic implementation. Phase 2 changes must remain uncommitted pending review. |
+
+## Experimental evidence
+
+All six feasibility experiments ([E-01 through E-06](FEASIBILITY.md)) are **UNRUN**. No Kurumi native linking, GC stress test, ABI fixture, async cancellation race or multicore benchmark has been executed.
+
+## Owner approval log
+
+| Item | Status | Notes |
+|---|---|---|
+| Initial project direction ([ADR 001](adr/001-foundation.md)) | Approved by Niri (@notniri) | The 10-point slate retains its experiment gates. |
+| Frontend and semantic decisions (`KRM-001`–`KRM-004`, `KRM-017`) | **Approved by Niri (@notniri)** | Includes consistent `i64::MIN` semantics regardless of redundant parentheses, `+=` integer-only Alpha restriction, multiline/recovery rules and Phase 1 frontend budget defaults. |
+| Feasibility experiments `E-01`–`E-06` | **Pending separate authorization** | None authorized or executed yet. |
+| Phase 1 implementation start | **Authorized by Niri (@notniri)** | Completed and approved after targeted review. |
+| Phase 2 implementation | **Authorized by Niri (@notniri)** | Semantic analysis and static typing only. Phase 3 remains gated. |

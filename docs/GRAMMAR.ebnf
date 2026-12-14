@@ -1,0 +1,32 @@
+(* Alpha core grammar (Phase 1 parse target).
+   Terminals are quoted. [] denotes optional syntax and {} denotes zero or
+   more repetitions. The scanner preserves every physical logical line break
+   outside strings as an NL token and terminates the stream with EOF, as
+   defined in SPEC.md. Identifier, integer and string are lexical tokens.
+   Parametric type syntax (e.g. T?, Option<T>, Result<T, E>) is outside the
+   Phase 1 core and reserved for post-Alpha expansion (KRM-005). *)
+file        = { NL }, { function, { NL } }, EOF ;
+function    = "fn", identifier, "(", { NL }, [ parameters ], { NL }, ")",
+              [ "->", { NL }, type ], block ;
+parameters  = parameter, { ",", { NL }, parameter } ;
+parameter   = identifier, ":", { NL }, type ;
+type        = "int" | "i64" | "bool" | "str" | "unit" ;
+block       = "{", { NL }, [ statements ], "}" ;
+statements  = statement, { NL, { NL }, statement }, { NL } ;
+statement   = binding | assignment | call | conditional
+            | "return", [ expression ] ;
+binding     = ( "let" | "var" ), identifier, [ ":", { NL }, type ],
+              "=", { NL }, expression ;
+assignment  = identifier, ( "=" | "+=" ), { NL }, expression ;
+conditional = "if", expression, block, [ "else", block ] ;
+expression  = disjunction ;
+disjunction = conjunction, { "||", { NL }, conjunction } ;
+conjunction = comparison, { "&&", { NL }, comparison } ;
+comparison  = sum, [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ), { NL }, sum ] ;
+sum         = product, { ( "+" | "-" ), { NL }, product } ;
+product     = unary, { ( "*" | "/" | "%" ), { NL }, unary } ;
+unary       = ( "!" | "-" ), { NL }, unary | primary ;
+primary     = integer | string | "true" | "false" | identifier | call
+            | "(", { NL }, expression, { NL }, ")" ;
+call        = identifier, "(", { NL }, [ arguments ], { NL }, ")" ;
+arguments   = expression, { ",", { NL }, expression } ;

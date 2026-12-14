@@ -1,0 +1,7 @@
+fn main() {
+    var n = 40
+    n += 2
+    if n == 42 {
+        print("Kurumi")
+    }
+}

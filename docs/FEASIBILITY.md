@@ -1,0 +1,46 @@
+# Feasibility and compatibility · 2026-12-14
+
+Evidence consists of local discovery and primary documentation. No dependency was resolved, built, audited or installed. Version numbers are review candidates from retrieved pages. Revalidate releases and advisories against the actual lockfile before adoption.
+
+## Host and dependencies
+
+Arch Linux x86-64, glibc 2.44, Rust and Cargo 1.100.1, rustfmt 1.11.0, Clippy 0.1.100, GCC 16.2.1, GNU ld/readelf/objdump 2.47, LLD 23.1.5, Git 2.56.1 and pkg-config 3.0.11 were visible. rustc reports x86_64-unknown-linux-gnu. cc resolves Scrt1.o. rustup, cargo-audit, cargo-deny, cargo-fuzz and cargo-miri were absent from PATH. They are unnecessary for the initial documentation or standard-library-only frontend. No native link was attempted.
+
+| Stage | Recommendation and evidence | Remaining validation |
+|---|---|---|
+| 1 | Use the installed Rust and Cargo pair, edition 2024 and no third-party dependencies. [Cargo workspaces](https://doc.rust-lang.org/cargo/reference/workspaces.html) share a lockfile and target directory. | Set the project's minimum Rust version only after CI tests. |
+| 3 | Evaluate matching 0.138.1 releases of cranelift-codegen, cranelift-frontend, cranelift-module and cranelift-object. [Codegen](https://docs.rs/crate/cranelift-codegen/latest/source/Cargo.toml), [frontend](https://docs.rs/crate/cranelift-frontend/latest/source/Cargo.toml) and [module](https://docs.rs/crate/cranelift-module/latest/source/Cargo.toml) manifests showed Rust 1.97.0 and Apache-2.0 WITH LLVM-exception. | **Phase 3 gate (KRM-015):** [Object API](https://docs.rs/cranelift-object/latest/cranelift_object/struct.ObjectModule.html) showed 0.138.1 while its [manifest](https://docs.rs/crate/cranelift-object/latest/source/Cargo.toml) showed 0.137.0 (same license). Pinned pages were unavailable. Before Phase 3 codegen, resolve exact matching versions for all four crates in `Cargo.lock`, audit the transitive feature graph, x86 features, host tools, notices and [upstream advisories](https://github.com/bytecodealliance/wasmtime/security/advisories), and verify a minimal native build compiles and links (paired with E-01). |
+| 6 | [Tokio manifest](https://docs.rs/crate/tokio/latest/source/Cargo.toml) showed 1.54.2, MIT, Rust 1.85. [Releases](https://github.com/tokio-rs/tokio/releases) include that version. Select only needed runtime, time, I/O, synchronization and network features. | Verify shutdown, target support and feature closure with the runtime. |
+| 8 | [Twilight HTTP](https://docs.rs/crate/twilight-http/latest/source/Cargo.toml) showed 0.18.0, ISC and Rust 1.89. [Gateway](https://docs.rs/twilight-gateway/latest/twilight_gateway/) and [model](https://docs.rs/twilight-model/latest/twilight_model/) showed 0.18.0. | Recheck release activity, licenses of all components, Discord coverage and TLS dependencies at selection. No voice engine assumed. |
+
+The installed compiler exceeds the observed version floors. That comparison cannot establish build compatibility. [Wasmtime releases](https://github.com/bytecodealliance/wasmtime/releases) and Tokio release history provide maintenance signals. They do not establish continuing support for an exact version. Keep dependency notices distinct from Kurumi's own dual license.
+
+## Technical evidence and six feasibility experiments
+
+None of the six experiments below have been executed; all remain **UNRUN** and require separate owner authorization before execution. Earlier draft Probe A–D requirements are reconciled directly into E-01, E-02, E-04 and E-05 without duplication.
+
+| ID | Experiment | Phase gate | Status | Acceptance criterion |
+|---|---|---|---|---|
+| E-01 | Native ELF (reconciles Probe A) | Before Phase 3 | Unrun | Emit a two-function PIC object via Cranelift, link via `cc -pie`, inspect relocations/headers and execute the standalone ELF without requiring the compiler at runtime. |
+| E-02 | Shadow stack (reconciles Probe B) | Before Phase 4 | Unrun | Compare optimized shadow-frame spills against an independent live set across nested allocating calls; missing stores or unrooted return values block GC adoption (KRM-006). |
+| E-03 | GC stress | Phase 4 | Unrun | Force collection before every allocation and at every legal transition, comparing collector survivors against an independent reachability oracle including cycles, dead roots and result slots (KRM-006, KRM-007). |
+| E-04 | Native ABI (reconciles Probe D) | Phase 4–7 | Unrun | Compile C and Rust fixtures to verify layout/alignment, `(null, 0)` empty buffers before slice construction (KRM-012), result slot states (KRM-007), panic/exception containment (KRM-014) and deallocation/cleanup. |
+| E-05 | Async GC (reconciles Probe C) | Before Phase 6 | Unrun | Race task completion, cancellation, late/duplicate callbacks (KRM-013) and GC across suspension points, verifying root lifetime and exact root release counts. |
+| E-06 | Multicore | Before finalizing runtime architecture | Unrun | Evaluate and measure migration, transfer and synchronization costs associated with independent per-core heaps to inform [ADR 003](adr/003-multicore-heaps.md) (KRM-009). |
+
+Supporting documentation evidence (unverified by execution):
+
+1. [Rust target support](https://doc.rust-lang.org/rustc/platform-support.html) includes the GNU Linux host. Cranelift's [Module](https://docs.rs/cranelift-module/latest/cranelift_module/trait.Module.html) defines functions. ObjectModule finishes into an [ObjectProduct](https://docs.rs/cranelift-object/latest/cranelift_object/struct.ObjectProduct.html) that emits bytes. [GCC linking](https://gcc.gnu.org/onlinedocs/gcc/Link-Options.html) supports PIE with compatible inputs. Build distributions on a chosen minimum glibc sysroot and verify symbol versions there. Local glibc and Rust's target floor cannot establish the generated binary's minimum. Bundle the matching runtime archive for builds. Dynamic libc and loader remain host dependencies. (Gated by **E-01** and **KRM-015**.)
+2. [FunctionBuilder](https://docs.rs/cranelift-frontend/latest/cranelift_frontend/struct.FunctionBuilder.html) exposes live reference stack-map requests. [UserStackMap](https://docs.rs/cranelift-codegen/latest/cranelift_codegen/ir/struct.UserStackMap.html) described safepoint offsets in a 0.137.1 snapshot. This establishes an API concept only. (Gated by **E-02** and **E-03**.)
+3. [LocalSet](https://docs.rs/tokio/latest/tokio/task/struct.LocalSet.html) supports same-thread tasks. Ordinary [spawn](https://docs.rs/tokio/latest/tokio/task/fn.spawn.html) requires Send and static lifetimes. [JoinSet](https://docs.rs/tokio/latest/tokio/task/struct.JoinSet.html) supports abort and drain. Started [blocking tasks](https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html) resist abort. (Gated by **E-05**.)
+4. [Rust external blocks](https://doc.rust-lang.org/reference/items/external-blocks.html), [layout](https://doc.rust-lang.org/reference/type-layout.html), [FFI unwinding](https://doc.rust-lang.org/nomicon/ffi.html) and the [AMD64 psABI project](https://gitlab.com/x86-psABIs/x86-64-ABI) frame the contract. Compatibility remains untested. (Gated by **E-04**.)
+5. [LSP 3.17 position definitions](https://github.com/microsoft/language-server-protocol/blob/gh-pages/_specifications/lsp/3.17/types/position.md) define UTF-16 units. Use that baseline and test negotiated encodings with supplementary characters. Incremental reuse remains contingent on clean-build equivalence.
+6. Multicore heap isolation versus shared-heap GC migration trade-offs are deferred to [ADR 003](adr/003-multicore-heaps.md). (Gated by **E-06**.)
+
+All experiments require separate owner approval. No tooling or infrastructure is scheduled.
+
+## Upstream review
+
+Consider [Reqwest](https://docs.rs/reqwest/latest/reqwest/) for clients, [Axum](https://docs.rs/axum/latest/axum/) for services, [Serde](https://serde.rs/) for binding serialization, [SQLx](https://docs.rs/sqlx/latest/sqlx/), [MongoDB](https://docs.rs/mongodb/latest/mongodb/) and [Redis](https://docs.rs/redis/latest/redis/) for storage, [Rustls](https://docs.rs/rustls/latest/rustls/) for TLS, [Tungstenite](https://docs.rs/tungstenite/latest/tungstenite/) for WebSocket protocol handling and individual [RustCrypto](https://github.com/RustCrypto) crates for reviewed primitives. This is a shortlist only. Compare runtime coupling, certificate providers, protocol limits, unsafe code, license graph, recent fixes, platform CI and security response before selecting any. Defer TOML, YAML, regex and image library choice to concrete requirements.
+
+For Discord, periodically snapshot the [official API reference](https://docs.discord.com/developers/reference) and Twilight release metadata in a future approved workflow. Compare normalized routes, permissions, intents, payload fields, optionality and enum variants against a reviewed baseline. Flag removals, new requirements and changed behavior. Generate candidate models only from sufficiently precise schemas. Test recorded synthetic payloads, unknown variants, rate limits and reconnect behavior. Report source revisions, impact and diffs for human review. Keep a raw request path under the same authorization, redaction and rate limits. Require approval before external issue creation or publication.
