@@ -82,3 +82,20 @@ done
 Direct Miri invocation builds the standard Rust test harness for the dependency-free runtime. The pinned build defaults to Stacked Borrows. The second invocation selects Tree Borrows. Both models are experimental. This does not execute Cranelift code, C helpers or the panic-abort subprocess. Keep those checks separate.
 
 On 2026-12-15 each model passed all 13 distinct runtime tests without reported violations. The original 11 ran while the additional checks were being written. A second run selected `seeded_graph last_slot header_and_payload`, covering the two new tests and the updated header assertions. The commands above reproduce the combined coverage in one run per model. The sysroot occupied 93 MiB locally.
+
+## Alpha candidate
+
+The Phase 5 run on the development host passed formatting, locked offline check, all-target Clippy with warnings denied, debug and release tests (82 each, none failed or ignored), release build, metadata, feature tree and checksum verification of 45 cached registry archives. Formatter tests compare checked token kinds and original lexemes, comments, mixed LF/CRLF, byte output and idempotence. They check failure without replacement for invalid encoding, syntax, types, output over 4 MiB, locks and links.
+
+Use a new directory under target for a fresh build and installation on the current host.
+
+```sh
+d=$(mktemp -d "$PWD/target/alpha.XXXXXX")
+cargo install --path crates/cli --locked --offline --root "$d/install" --target-dir "$d/build"
+k="$d/install/bin/kurumi"
+"$k" version
+```
+
+The installed binary reported 0.1.0-alpha.1. Copies of both examples passed check, fmt --check, run, build and build --release. An unformatted fixture passed fmt followed by fmt --check. All four ELF files ran individually in an otherwise empty directory with `env -i PATH=/nonexistent ./program`. Each exited 0 with empty stderr and stdout identical to run and the expected bytes, including the NUL in answer.krm. The release factorial ELF was PIE and required libc.so.6 and ld-linux-x86-64.so.2.
+
+This used the existing compiler toolchain, libc and registry cache. Before release, repeat README installation and example checks on a fresh Linux x86-64 GNU host with documented prerequisites only. Record toolchain versions and test generated executables on the oldest intended glibc host without the compiler. Run a current RustSec audit against the lockfile in an approved environment and review findings. Neither cargo-audit nor a local advisory database was available here.

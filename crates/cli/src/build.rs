@@ -1,49 +1,9 @@
+use crate::staging::{Staging, output_parent};
 use kurumi_compiler::{Analysis, CompileError, escape, mir};
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-    process::{self, Command},
-};
+use std::{fs, io, path::Path, process::Command};
 
 #[cfg(unix)]
-use std::os::unix::{fs::DirBuilderExt, process::ExitStatusExt};
-
-struct Staging(PathBuf);
-
-impl Staging {
-    fn new(parent: &Path) -> io::Result<Self> {
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        builder.mode(0o700);
-        for attempt in 0..64 {
-            let path = parent.join(format!(".kurumi-{}-{attempt}", process::id()));
-            match builder.create(&path) {
-                Ok(()) => return Ok(Self(path)),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(e),
-            }
-        }
-        Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "cannot reserve private build directory",
-        ))
-    }
-}
-
-impl Drop for Staging {
-    fn drop(&mut self) {
-        if let Err(error) = fs::remove_dir_all(&self.0) {
-            eprintln!("warning: could not remove temporary build files: {error}");
-        }
-    }
-}
-
-fn output_parent(target: &Path) -> &Path {
-    target
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."))
-}
+use std::os::unix::process::ExitStatusExt;
 
 fn report(error: CompileError, mut stderr: impl io::Write) -> io::Result<u8> {
     let (label, code) = match error {

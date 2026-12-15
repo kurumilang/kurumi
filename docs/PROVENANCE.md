@@ -53,6 +53,7 @@ AI-generated specifications, analysis, documentation and future code must not be
 | 2026-12-15 | Phase 4C | OpenAI Codex | Closed approved Phase 4B in 028f920. Implemented marking, sweep, MIR root plans, native string handling and E-03. Adapted pressure and probe fixtures, corrected the caller-root count and ran both [75-test suites](HANDOFF.md). Neon verified E-03 and approved Phase 4C, with 75 tests passing in each profile. |
 | 2026-12-15 | Isolated nightly | Niri (@notniri) | Installed nightly-2026-12-10, Miri and rust-src outside the sandbox after the distribution DNS failure. |
 | 2026-12-15 | Phase 4D | OpenAI Codex | Closed approved Phase 4C, corrected KRM-031, built a local Miri sysroot from bundled sources, added seeded GC, boundary and internal E-04 tests. Reproduced E-02 and E-03. System Cargo passed 79 tests per profile. [Miri](TESTING.md#isolated-miri) passed 13 distinct tests each under Stacked Borrows and Tree Borrows. Neon approved Phase 4D, including Miri, E-02, E-03 and the internal subset of E-04. |
+| 2026-12-15 | Phase 5 candidate | OpenAI Codex | Recorded Neon approval, corrected KRM-032 and closed Phase 4D in a2282d2. Implemented formatting and file safety checks, prepared version metadata, documentation and examples. [Local verification](TESTING.md#alpha-candidate) passed 82 tests per profile. Neon independently approved the local candidate without new functional findings. Public release gates remain open. |
 
 ## Experimental evidence
 
@@ -72,3 +73,4 @@ AI-generated specifications, analysis, documentation and future code must not be
 | Phase 4B | **Approved by Neon** | Runtime and heap foundation only. No tracing or E-03 through E-06. |
 | Phase 4C | **Authorized by Niri (@notniri)** | Single-owner tracing collector, E-03 and managed UTF-8 strings. Explicitly approved `str + str`, no conversions, integer-only `+=`. |
 | Phase 4D | **Authorized by Niri (@notniri)** | Runtime hardening, isolated Miri, E-02 and E-03 reproduction, internal E-04 subset only. |
+| Phase 5 | **Authorized by Niri (@notniri)** | Prepare 0.1.0-alpha.1 only. No publication, tag or Phase 5.5 work. |

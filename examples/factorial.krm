@@ -1,0 +1,19 @@
+// Use a recursive function and check its result.
+fn factorial(n: int) -> int {
+    if n <= 1 {
+        return 1
+    }
+    return n * factorial(n - 1)
+}
+
+fn main() {
+    var n = 4
+    n += 1
+    let result = factorial(n)
+    if result == 120 {
+        let greeting = "Merhaba, " + "dünya!"
+        print(greeting)
+    } else {
+        print("Unexpected result")
+    }
+}

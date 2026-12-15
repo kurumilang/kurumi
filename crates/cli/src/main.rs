@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
 mod build;
+mod format;
+mod staging;
 
 use kurumi_compiler::{MAX_BYTES, check, escape};
 use std::{
@@ -11,8 +13,8 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE:&str="Usage: kurumi version | kurumi check FILE.krm | kurumi build [--release] FILE.krm | kurumi run FILE.krm
-check validates syntax and semantics. build writes a new sibling executable. run builds and runs a temporary executable.";
+const USAGE:&str="Usage: kurumi version | kurumi check FILE.krm | kurumi fmt [--check] FILE.krm | kurumi build [--release] FILE.krm | kurumi run FILE.krm
+check validates syntax and semantics. fmt formats in place unless --check is set. build writes a new sibling executable. run builds and runs a temporary executable.";
 
 fn usage(message: &str) -> io::Result<u8> {
     writeln!(io::stderr(), "error: {message}\n{USAGE}")?;
@@ -29,7 +31,7 @@ fn run() -> io::Result<u8> {
         Some("version") if file.is_none() => {
             writeln!(
                 io::stdout(),
-                "kurumi {} (Phase 4C, native Linux x86-64)",
+                "kurumi {} (native Linux x86-64)",
                 env!("CARGO_PKG_VERSION")
             )?;
             return Ok(0);
@@ -39,11 +41,12 @@ fn run() -> io::Result<u8> {
             return Ok(0);
         }
         Some("version" | "-h" | "--help") => return usage("unexpected arguments"),
-        Some(c @ ("check" | "build" | "run")) => c,
+        Some(c @ ("check" | "build" | "run" | "fmt")) => c,
         _ => return usage("unknown command"),
     };
     let release = command == "build" && file.as_ref().is_some_and(|f| f == "--release");
-    if release {
+    let check_only = command == "fmt" && file.as_ref().is_some_and(|f| f == "--check");
+    if release || check_only {
         file = args.next();
     }
     if args.next().is_some() {
@@ -57,6 +60,9 @@ fn run() -> io::Result<u8> {
         return usage("expected a .krm source file");
     }
     let display = path.to_string_lossy();
+    if command == "fmt" && !path.symlink_metadata()?.is_file() {
+        return usage("fmt requires a regular file, not a symlink");
+    }
     let mut bytes = Vec::new();
     File::open(path)
         .and_then(|file| {
@@ -71,6 +77,9 @@ fn run() -> io::Result<u8> {
             stderr.write_all(result.render(diagnostic).as_bytes())?;
         }
         return Ok(1);
+    }
+    if command == "fmt" {
+        return format::run(&result, path, check_only);
     }
     if command == "check" {
         writeln!(

@@ -45,3 +45,9 @@ Native generation accepts at most 256 source parameters, 16,384 MIR locals inclu
 Verify checked arithmetic, allocation sizes, native stack exhaustion, root coverage, handle generations, callback races and synchronization. For Phase 3 native codegen (KRM-008), rely on OS stack guard pages combined with explicit stack probing for frames exceeding one OS page (4 KiB on Linux x86-64) so large stack frames cannot skip past the guard page; treat native stack overflow as an unrecoverable process-fatal fault without unwinding through generated code. Bound heap growth, queued work and open resources. Keep private values out of diagnostics and telemetry. Audit every unsafe boundary independently. A native library can corrupt the process regardless of API restrictions.
 
 Evaluate opt-in capabilities for directory-relative file access, network destinations, selected environment keys, child processes and native libraries. Deny absent permissions in restricted mode and prevent implicit delegation. Address symlink traversal, DNS changes and inherited descriptors before enabling it. This policy cannot isolate arbitrary native code. Running hostile binaries requires separate OS isolation and resource limits.
+
+## Formatting
+
+The formatter accepts checked programs up to the source size limit, including after formatting. It rejects symlinks and nonregular inputs. To change a file it requires a single link, writable ordinary mode, matching owner and group on the replacement, and an exclusive advisory lock. It stages a synchronized sibling replacement in a private directory, checks content and path identity again and uses same-filesystem rename. Unchanged files are left intact.
+
+Use a trusted parent directory and avoid concurrent edits. Advisory locks cannot prevent an uncooperative writer racing the final rename. Replacement preserves ordinary mode bits, not extended attributes, ACLs or inode identity. Directory durability after power loss is not guaranteed.

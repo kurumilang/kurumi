@@ -336,3 +336,93 @@ fn native_heap_pressure_and_live_input_exhaustion() {
         &format!("runtime error at byte {offset}: heap exhausted\n"),
     );
 }
+
+#[test]
+fn formatting_preserves_tokens_comments_and_execution() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let project = Project::new("format");
+    let file = project.0.join("main.krm");
+    let input = concat!(
+        " // İstanbul  \r\nfn main( ){\r\n\tvar n:int= - 2\n",
+        "n+=3- -1 // value\n if ! (n!=2)&&true{\n",
+        "print(\n\"//  🦀\\0\"+ // keep\r\n\"!\"\n)\n}else{print(\"bad\")}\n}//end"
+    );
+    let expected = concat!(
+        "// İstanbul  \r\nfn main() {\r\n    var n: int = -2\n",
+        "    n += 3 - -1 // value\n    if !(n != 2) && true {\n",
+        "        print(\n            \"//  🦀\\0\" + // keep\r\n                \"!\"\n",
+        "        )\n    } else { print(\"bad\") }\n} //end"
+    );
+    fs::write(&file, input).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+    let before = project.cli(&["run", "main.krm"]);
+    assert!(before.status.success(), "{before:?}");
+    assert_eq!(before.stdout, "//  🦀\0!\n".as_bytes());
+    assert_eq!(
+        project.cli(&["fmt", "--check", "main.krm"]).status.code(),
+        Some(1)
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), input);
+    assert!(project.cli(&["fmt", "main.krm"]).status.success());
+    assert_eq!(fs::read_to_string(&file).unwrap(), expected);
+    let tokens = |s: &str| {
+        let checked = kurumi_compiler::check("main.krm", s.as_bytes());
+        assert!(checked.diagnostics.is_empty());
+        checked
+            .tokens
+            .iter()
+            .map(|t| (t.kind, s[t.span.start..t.span.end].to_owned()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(tokens(input), tokens(expected));
+    let metadata = file.metadata().unwrap();
+    assert_eq!(metadata.mode() & 0o777, 0o640);
+    assert!(
+        project
+            .cli(&["fmt", "--check", "main.krm"])
+            .status
+            .success()
+    );
+    assert!(project.cli(&["fmt", "main.krm"]).status.success());
+    assert_eq!(metadata.ino(), file.metadata().unwrap().ino());
+    assert_eq!(before, project.cli(&["run", "main.krm"]));
+}
+
+#[test]
+fn formatter_refuses_invalid_or_unsafe_replacement() {
+    let p = Project::new("fmt-errors");
+    let path = p.0.join("a.krm");
+    for src in [b"fn main( {".as_slice(), b"fn main(){print(1)}", b"\xff"] {
+        fs::write(&path, src).unwrap();
+        assert_eq!(p.cli(&["fmt", "a.krm"]).status.code(), Some(1));
+        assert_eq!(fs::read(&path).unwrap(), src);
+    }
+    let text = "fn main(){}";
+    fs::write(&path, text).unwrap();
+    let locked = fs::File::open(&path).unwrap();
+    locked.lock().unwrap();
+    assert_eq!(p.cli(&["fmt", "a.krm"]).status.code(), Some(2));
+    drop(locked);
+    symlink("a.krm", p.0.join("b.krm")).unwrap();
+    assert_eq!(p.cli(&["fmt", "b.krm"]).status.code(), Some(2));
+    fs::hard_link(&path, p.0.join("c.krm")).unwrap();
+    assert_eq!(p.cli(&["fmt", "a.krm"]).status.code(), Some(2));
+    assert_eq!(fs::read_to_string(path).unwrap(), text);
+    assert_eq!(fs::read_dir(&p.0).unwrap().count(), 3);
+}
+
+#[test]
+fn formatting_respects_source_size_limit() {
+    let p = Project::new("format-limit");
+    let path = p.0.join("main.krm");
+    let prefix = "fn main(){//";
+    let source = format!(
+        "{prefix}{}\n}}",
+        "a".repeat(kurumi_compiler::MAX_BYTES - prefix.len() - 2)
+    );
+    fs::write(&path, &source).unwrap();
+    let result = p.cli(&["fmt", "main.krm"]);
+    assert_eq!(result.status.code(), Some(1));
+    assert_eq!(result.stderr, b"error: formatted source exceeds 4 MiB\n");
+    assert_eq!(fs::read_to_string(path).unwrap(), source);
+}

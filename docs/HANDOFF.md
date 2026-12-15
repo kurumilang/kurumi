@@ -1,4 +1,12 @@
-# Phase 4D · Approved by Neon
+# Phase 5 · 0.1.0-alpha.1 local candidate approved by Neon
+
+Phase 4D closed locally in `a2282d2` with KRM-032 correcting the KRM-016 review status. Neon independently verified the local candidate without new functional findings. No tag or publication.
+
+- Inspect the CLI formatter, shared private staging directory and file tests in crates/cli. Check line comments before EOF, prefix minus, operator continuation, byte limits, lock failures and replacement races. Formatting requires a semantically valid single-file program. See [file safety limits](SECURITY.md#formatting).
+- Cargo.toml and the four workspace lock entries carry 0.1.0-alpha.1. No registry changes. Review README, CHANGELOG and examples/factorial.krm. [Verification](TESTING.md#alpha-candidate) passed 82 tests in each profile and a fresh local install.
+- Clean-host installation, a supported glibc baseline, automated RustSec auditing and final binary notice review remain open. KRM-006 and KRM-007 remain HIGH for the scopes below. No Phase 5.5 implementation, E-05, E-06 or release authorization.
+
+## Phase 4D · Approved by Neon (historical)
 
 Phase 4C closed in `a320401` after Neon verified E-03. Neon approved Phase 4D including Miri, E-02, E-03 and the internal E-04 subset. No dependency changes.
 

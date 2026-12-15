@@ -21,11 +21,7 @@ fn invoke(args: &[&str], status: i32) -> Output {
 fn syntax_and_semantics() {
     let version = invoke(&["version"], 0);
     assert!(version.stdout.starts_with(b"kurumi "));
-    assert!(
-        version
-            .stdout
-            .ends_with(b"(Phase 4C, native Linux x86-64)\n")
-    );
+    assert!(version.stdout.ends_with(b"(native Linux x86-64)\n"));
     assert!(
         String::from_utf8(version.stdout)
             .unwrap()

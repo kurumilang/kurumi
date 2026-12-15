@@ -11,6 +11,8 @@ Use the included [Apache 2.0 text](../LICENSE-APACHE) for the dual-license Apach
 - **Unlicense OR MIT** — memchr 2.8.4.
 - **Zlib** — foldhash 0.2.0.
 
+The 0.1.0-alpha.1 source inventory matches all 45 locked package names and versions. The cached LLVM exception, foldhash, memchr and Unicode notices were checked against the texts below. The libm section retains the upstream notices and references LICENSE-APACHE for the common license body. Include this file and both project licenses with distribution materials. Review the Rust runtime and linked system components for the exact binary before shipping.
+
 ## LLVM exception
 
 ~~~text
