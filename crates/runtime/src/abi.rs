@@ -1,0 +1,334 @@
+//! Private Linux x86-64 ABI. All kr_*_v1 exports are reserved to this runtime.
+//! The embedded archive is compiled with panic=abort. No unwinding crosses C.
+use crate::heap::{AllocationError, Header, Heap};
+use std::{cell::Cell, ffi::c_void, ptr};
+
+const INVALID: i32 = 71;
+const EXHAUSTED: i32 = 70;
+const MAX_SLOTS: usize = 16384;
+
+struct RuntimeContext {
+    heap: Heap,
+    top: *mut Frame,
+}
+
+impl Drop for RuntimeContext {
+    fn drop(&mut self) {
+        // Revoke access before the allocation records are destroyed.
+        OWNER.with(|owner| owner.set(ptr::null_mut()));
+    }
+}
+
+#[repr(C)]
+struct Frame {
+    previous: *mut Frame,
+    count: usize,
+    // Followed in the same allocation by count pointer-sized slots.
+}
+
+thread_local! {
+    // Identity check only. Never dereference a pointer supplied as a context.
+    static OWNER: Cell<*mut RuntimeContext> = const { Cell::new(ptr::null_mut()) };
+}
+
+fn on_owner(ctx: *mut RuntimeContext, f: impl FnOnce(&mut RuntimeContext) -> i32) -> i32 {
+    OWNER.with(|owner| {
+        let active = owner.get();
+        if active.is_null() || active != ctx {
+            return INVALID;
+        }
+        owner.set(ptr::null_mut());
+        // SAFETY: kr_runtime_v1 keeps this stack object alive throughout entry.
+        // Runtime operations are synchronous and do not call back into user code.
+        let status = unsafe { f(&mut *active) };
+        owner.set(active);
+        status
+    })
+}
+
+type Entry = extern "C" fn(*mut RuntimeContext, *mut c_void) -> i32;
+
+#[unsafe(no_mangle)]
+extern "C" fn kr_runtime_v1(limit: usize, entry: Option<Entry>) -> i32 {
+    let Some(entry) = entry else { return INVALID };
+    with_runtime(limit, |ctx| entry(ctx, ptr::null_mut()))
+}
+
+fn with_runtime(limit: usize, entry: impl FnOnce(*mut RuntimeContext) -> i32) -> i32 {
+    OWNER.with(|owner| {
+        if !owner.get().is_null() {
+            return INVALID;
+        }
+        let mut runtime = RuntimeContext {
+            heap: Heap::new(limit),
+            top: ptr::null_mut(),
+        };
+        let ctx = &raw mut runtime;
+        owner.set(ctx);
+        let status = entry(ctx);
+        // Do not walk a missing pop after the native activation has returned.
+        if runtime.top.is_null() {
+            status
+        } else {
+            INVALID
+        }
+    })
+}
+
+// SAFETY: native code supplies disjoint writable storage for the header plus
+// count pointers. It must remain pinned and exclusively registered until leave.
+// While registered, inspect only through raw reads derived from frame between
+// calls. Direct access through the original storage can invalidate later writes.
+// Only the runtime may modify the header. No frame may outlive its activation.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn kr_enter_v1(ctx: *mut RuntimeContext, frame: *mut Frame, count: usize) -> i32 {
+    if frame.is_null() || !frame.is_aligned() || count > MAX_SLOTS {
+        return INVALID;
+    }
+    on_owner(ctx, |runtime| {
+        let mut current = runtime.top;
+        while !current.is_null() {
+            if current == frame {
+                return INVALID;
+            }
+            // SAFETY: linked headers are initialized, pinned and runtime-owned.
+            current = unsafe { (*current).previous };
+        }
+        // SAFETY: the caller supplies the above storage. The slot bound keeps
+        // the entire frame below isize::MAX. Publish only after initialization.
+        unsafe {
+            frame.write(Frame {
+                previous: runtime.top,
+                count,
+            });
+            frame.add(1).cast::<*mut Header>().write_bytes(0, count);
+        }
+        runtime.top = frame;
+        0
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn kr_leave_v1(ctx: *mut RuntimeContext, frame: *mut Frame) -> i32 {
+    on_owner(ctx, |runtime| {
+        let top = runtime.top;
+        if top.is_null() || top != frame {
+            return INVALID;
+        }
+        // SAFETY: only the currently registered frame is accessed, before
+        // returning ownership to its caller.
+        unsafe {
+            runtime.top = (*top).previous;
+            top.add(1)
+                .cast::<*mut Header>()
+                .write_bytes(0, (*top).count);
+            (*top).previous = ptr::null_mut();
+        }
+        0
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn kr_alloc_v1(
+    ctx: *mut RuntimeContext,
+    frame: *mut Frame,
+    index: usize,
+    bytes: usize,
+    align: usize,
+) -> i32 {
+    on_owner(ctx, |runtime| {
+        let top = runtime.top;
+        if top.is_null() || top != frame {
+            return INVALID;
+        }
+        // SAFETY: enter initialized all slots in this live, exclusive frame.
+        // The header stays immutable while registered. No caller borrows the
+        // destination during the operation.
+        let slot = unsafe {
+            if index >= (*top).count {
+                return INVALID;
+            }
+            &mut *top.add(1).cast::<*mut Header>().add(index)
+        };
+        if !slot.is_null() {
+            return INVALID;
+        }
+        match runtime.heap.allocate(bytes, align) {
+            Ok(address) => {
+                *slot = address.as_ptr();
+                0
+            }
+            Err(AllocationError::InvalidLayout) => INVALID,
+            Err(AllocationError::Exhausted) => EXHAUSTED,
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[repr(C)]
+    struct Storage {
+        frame: Frame,
+        slots: [*mut Header; 2],
+    }
+
+    impl Storage {
+        fn dirty() -> Self {
+            Self {
+                frame: Frame {
+                    previous: ptr::dangling_mut(),
+                    count: usize::MAX,
+                },
+                slots: [ptr::dangling_mut(); 2],
+            }
+        }
+    }
+
+    // SAFETY: frame must come from a live, registered two-slot Storage.
+    // Read only between ABI calls, when both slots are initialized.
+    unsafe fn read_slots(frame: *mut Frame) -> [*mut Header; 2] {
+        // SAFETY: repr(C) places the aligned array immediately after Frame.
+        // Copy the pointer values without borrowing the backing storage.
+        unsafe { frame.add(1).cast::<[*mut Header; 2]>().read() }
+    }
+
+    #[test]
+    fn nested_frames_restore_and_clear_roots() {
+        let status = with_runtime(40, |ctx| {
+            // Keep storage local. Capturing its slots by shared reference
+            // would alias the ABI writes through the frame pointers.
+            let mut outer = Storage::dirty();
+            let mut inner = Storage::dirty();
+            let a = (&raw mut outer).cast::<Frame>();
+            let b = (&raw mut inner).cast::<Frame>();
+            // SAFETY: both allocations hold two slots and stay live through their matching leave.
+            assert_eq!(unsafe { kr_enter_v1(ctx, a, 2) }, 0);
+            // SAFETY: a covers both initialized slots until the successful leave.
+            let roots = || unsafe { read_slots(a) };
+            assert_eq!(roots(), [ptr::null_mut(); 2]);
+            assert_eq!(kr_alloc_v1(ctx, a, 0, 1, 8), 0);
+            let saved = roots()[0];
+            assert!(!saved.is_null());
+            // SAFETY: b points to separate, live two-slot storage.
+            assert_eq!(unsafe { kr_enter_v1(ctx, b, 2) }, 0);
+            // SAFETY: enter initialized the aligned header at b. Copy its link
+            // through b before any further runtime operation.
+            let previous = unsafe { (&raw const (*b).previous).read() };
+            assert_eq!(previous, a);
+            assert_eq!(kr_leave_v1(ctx, a), INVALID);
+            // SAFETY: a remains live. Duplicate entry is rejected before writing.
+            assert_eq!(unsafe { kr_enter_v1(ctx, a, 2) }, INVALID);
+            assert_eq!(kr_alloc_v1(ctx, a, 1, 0, 8), INVALID);
+            assert_eq!(kr_alloc_v1(ctx, b, 0, 0, 8), 0);
+            assert_eq!(kr_leave_v1(ctx, b), 0);
+            assert!(inner.slots[0].is_null());
+            assert!(inner.frame.previous.is_null());
+            assert_eq!(kr_leave_v1(ctx, b), INVALID);
+            assert_eq!(kr_alloc_v1(ctx, a, 0, 1, 8), INVALID);
+            assert_eq!(roots()[0], saved);
+            let failure = kr_alloc_v1(ctx, a, 1, 0, 8);
+            assert_eq!(failure, EXHAUSTED);
+            assert!(roots()[1].is_null());
+            assert_eq!(kr_leave_v1(ctx, a), 0);
+            assert!(outer.slots[0].is_null());
+            failure
+        });
+        assert_eq!(status, EXHAUSTED);
+    }
+
+    #[test]
+    fn simulated_oom_keeps_output_null_and_budget_available() {
+        let status = with_runtime(24, |ctx| {
+            let mut storage = Storage::dirty();
+            let frame = (&raw mut storage).cast::<Frame>();
+            // SAFETY: storage holds two slots and stays live until leave.
+            assert_eq!(unsafe { kr_enter_v1(ctx, frame, 2) }, 0);
+            // SAFETY: frame remains registered with two initialized slots until leave.
+            let roots = || unsafe { read_slots(frame) };
+            on_owner(ctx, |runtime| {
+                runtime.heap.fail_next = true;
+                0
+            });
+            assert_eq!(kr_alloc_v1(ctx, frame, 0, 8, 8), EXHAUSTED);
+            assert!(roots()[0].is_null());
+            assert_eq!(kr_alloc_v1(ctx, frame, 2, 8, 8), INVALID);
+            assert_eq!(kr_alloc_v1(ctx, frame, 1, 8, 3), INVALID);
+            assert!(roots()[1].is_null());
+            assert_eq!(kr_alloc_v1(ctx, frame, 0, 8, 8), 0);
+            assert!(!roots()[0].is_null());
+            kr_leave_v1(ctx, frame)
+        });
+        assert_eq!(status, 0);
+    }
+
+    #[test]
+    fn slot_snapshots_survive_writes_and_cleanup() {
+        let status = with_runtime(32, |ctx| {
+            let mut storage = Storage::dirty();
+            let frame = (&raw mut storage).cast::<Frame>();
+            // SAFETY: storage stays aligned and stationary through leave. Only
+            // frame is used to access its two initialized slots between calls.
+            assert_eq!(unsafe { kr_enter_v1(ctx, frame, 2) }, 0);
+            let roots = || unsafe { read_slots(frame) };
+            assert_eq!(kr_alloc_v1(ctx, frame, 1, 0, 1), 0);
+            let before = roots();
+            assert!(before[0].is_null());
+            assert!(!before[1].is_null());
+            assert_eq!(kr_alloc_v1(ctx, frame, 0, 0, 1), 0);
+            let after = roots();
+            assert!(!after[0].is_null());
+            assert_ne!(after[0], after[1]);
+            assert_eq!(after[1], before[1]);
+            assert_eq!(kr_leave_v1(ctx, frame), 0);
+            assert_eq!(storage.slots, [ptr::null_mut(); 2]);
+            0
+        });
+        assert_eq!(status, 0);
+    }
+
+    #[test]
+    fn invalid_entry_reentry_and_wrong_thread_are_rejected() {
+        assert_eq!(kr_runtime_v1(0, None), INVALID);
+        assert_eq!(
+            kr_alloc_v1(ptr::null_mut(), ptr::null_mut(), 0, 0, 1),
+            INVALID
+        );
+        let status = with_runtime(0, |ctx| {
+            let address = ctx.addr();
+            let other =
+                std::thread::spawn(move || on_owner(ptr::without_provenance_mut(address), |_| 0));
+            assert_eq!(other.join().unwrap(), INVALID);
+            assert_eq!(with_runtime(0, |_| 0), INVALID);
+            // SAFETY: null and excessive counts are rejected before access.
+            assert_eq!(unsafe { kr_enter_v1(ctx, ptr::null_mut(), 1) }, INVALID);
+            assert_eq!(
+                unsafe { kr_enter_v1(ctx, ptr::dangling_mut(), MAX_SLOTS + 1) },
+                INVALID
+            );
+            assert_eq!(kr_leave_v1(ctx, ptr::null_mut()), INVALID);
+            0
+        });
+        assert_eq!(status, 0);
+    }
+
+    #[test]
+    fn unbalanced_exit_is_fatal_and_does_not_poison_next_run() {
+        let mut storage = Storage::dirty();
+        let frame = (&raw mut storage).cast::<Frame>();
+        // SAFETY: storage survives the entire context even on the unbalanced exit.
+        let status = with_runtime(0, |ctx| unsafe { kr_enter_v1(ctx, frame, 2) });
+        assert_eq!(status, INVALID);
+        assert!(OWNER.with(Cell::get).is_null());
+        for _ in 0..128 {
+            let status = with_runtime(16, |ctx| {
+                // SAFETY: storage is reused only after the previous runtime exited.
+                assert_eq!(unsafe { kr_enter_v1(ctx, frame, 2) }, 0);
+                assert_eq!(kr_alloc_v1(ctx, frame, 0, 0, 1), 0);
+                kr_leave_v1(ctx, frame)
+            });
+            assert_eq!(status, 0);
+        }
+    }
+}

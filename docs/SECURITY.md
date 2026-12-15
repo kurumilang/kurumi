@@ -26,6 +26,10 @@ Reuse the frontend ceilings. Each of the two semantic tables contains one slot p
 
 Semantic recursion follows syntax bounded by the 128-level parser check. Literal validation uses checked u64 accumulation and can stop at overflow. Semantic errors share the 100-report cap with terminal K0199. No semantic work runs after frontend errors.
 
+## Phase 4B runtime limits
+
+See [object accounting](MEMORY-MODEL.md) and [frame obligations](ABI.md). The heap budget is not a process memory bound. Registration checks for duplicate frame addresses by walking the active chain, so its cost is linear in depth. Only the empty entry frame is required by current generated programs. Audit raw storage operations and thread confinement before adding managed lowering.
+
 ## Phase 3B native limits
 
 Native generation accepts at most 256 source parameters, 16,384 MIR locals including temporaries and 4,096 blocks per function. These ceilings bound stack offsets and the size of definite-initialization sets. They apply after source checking. The verifier rejects excess sizes before Cranelift emission. Large frames use inline probes at 4,096-byte intervals. Stack exhaustion terminates the process. Build requires hard link support and run requires an executable temporary filesystem. Neither command isolates hostile native programs.

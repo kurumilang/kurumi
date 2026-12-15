@@ -79,6 +79,7 @@ pub fn native(analysis: &Analysis<'_>, path: &Path, release: bool, run: bool) ->
     let dir = Staging::new(&parent)?;
     fs::write(dir.0.join("program.o"), bytes)?;
     fs::write(dir.0.join("support.c"), kurumi_native::SUPPORT)?;
+    fs::write(dir.0.join("libkurumi.a"), kurumi_native::RUNTIME)?;
     // Only the fixed support source reaches the C compiler. Linker inputs
     // have constant names relative to a private, freshly created directory.
     let link = Command::new("/usr/bin/cc")
@@ -93,9 +94,11 @@ pub fn native(analysis: &Analysis<'_>, path: &Path, release: bool, run: bool) ->
             "-Werror",
             "-fPIE",
             "-pie",
-            "-Wl,-z,text,-z,noexecstack",
+            "-Wl,--gc-sections,-u,kr_alloc_v1,-z,text,-z,noexecstack",
             "support.c",
             "program.o",
+            "libkurumi.a",
+            "-static-libgcc",
             "-o",
             "program",
         ])

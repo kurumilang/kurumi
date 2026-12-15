@@ -2,7 +2,13 @@
 
 [ADR 002](adr/002-roots.md) conditionally selects a single mutator and precise non-moving mark-and-sweep. These are proof obligations. No collector has been tested.
 
-## Layout and lifetime
+## Implemented in Phase 4B
+
+The [runtime ABI](ABI.md) registers explicit shadow frames. The heap supports a single reference-free byte layout. Each stable allocation starts with an 8-byte aligned, 16-byte header containing a pointer to the static byte descriptor and a zero flags word. Payload starts at offset 16 and is zeroed. Allowed alignments are 1, 2, 4 and 8. Checked Rust Layout construction, extension, padding and checked cumulative accounting precede fallible metadata reservation and allocation.
+
+The entry limit covers padded object bytes including headers. Allocator overhead, the allocation record vector and native stack storage are outside this budget. Each record owns its original allocation and layout. Removing a root never frees an object. All objects persist until context teardown, including unreachable objects. Allocation failure neither charges the budget nor publishes a pointer. There is no collection or retry yet.
+
+## Proposed collector layout and lifetime
 
 For Linux x86-64 propose an 8-byte aligned allocation with a 16-byte prefix (descriptor pointer and mark/flags word). References point at the header. Payload follows at offset 16. Reject larger alignments until supported. Keep allocation size and heap membership in allocator records. Check addition, multiplication and rounding before reservation. Descriptors are immutable runtime-owned tables with fixed pointer offsets or a bounded array visitor. Strings store a u64 byte count and UTF-8 bytes with no traced fields. No interior pointer survives a safepoint.
 

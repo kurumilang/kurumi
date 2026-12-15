@@ -24,7 +24,7 @@ fn syntax_and_semantics() {
     assert!(
         version
             .stdout
-            .ends_with(b"(Phase 3B, native Linux x86-64)\n")
+            .ends_with(b"(Phase 4B, native Linux x86-64)\n")
     );
     assert!(
         String::from_utf8(version.stdout)

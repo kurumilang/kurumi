@@ -1,6 +1,6 @@
 # Compiler boundaries
 
-Phase 1 implements the frontend of the [approved pipeline](adr/001-foundation.md). The project uses a virtual Cargo workspace, explicit resolver 3, Rust 2024, a compiler library and a thin kurumi binary. Share Cargo.lock and build profiles. Add a backend crate when its dependencies become necessary and a separately linkable runtime when generated programs call it.
+Phase 1 implements the frontend of the [approved pipeline](adr/001-foundation.md). The project uses a virtual Cargo workspace, explicit resolver 3, Rust 2024, a compiler library and a thin kurumi binary. Share Cargo.lock and build profiles. The native backend owns Cranelift dependencies. The [runtime](RUNTIME.md) builds separately without registry dependencies.
 
 ## Frontend
 

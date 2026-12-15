@@ -24,6 +24,7 @@ fn object_relocations_pie_and_sysv_stack_alignment() {
         }"#;
     let program = mir::lower(&check("abi.krm", src)).unwrap();
     fs::write(root.join("support.c"), kurumi_native::SUPPORT).unwrap();
+    fs::write(root.join("libkurumi.a"), kurumi_native::RUNTIME).unwrap();
     // Observe the stack before any C prologue. A System V call pushes an
     // eight-byte return address onto a 16-byte aligned stack.
     fs::write(
@@ -66,10 +67,12 @@ bad:
             &[
                 "-fPIE",
                 "-pie",
-                "-Wl,-z,text,-z,noexecstack,--wrap=kr_print_v1",
+                "-Wl,--gc-sections,-u,kr_alloc_v1,-z,text,-z,noexecstack,--wrap=kr_print_v1",
                 "test.o",
                 "support.c",
                 "align.S",
+                "libkurumi.a",
+                "-static-libgcc",
                 "-o",
                 "app",
             ],
@@ -82,6 +85,10 @@ bad:
                 .any(|l| l.contains("GNU_STACK") && l.contains(" RW "))
         );
         assert!(elf.contains("libc.so.6") && elf.contains("ld-linux-x86-64.so.2"));
+        let symbols = tool(&root, "nm", &["--defined-only", "app"]);
+        for name in ["kr_runtime_v1", "kr_enter_v1", "kr_leave_v1", "kr_alloc_v1"] {
+            assert!(symbols.lines().any(|line| line.ends_with(name)), "{name}");
+        }
         let out = Command::new(root.join("app")).env_clear().output().unwrap();
         assert!(out.status.success(), "{out:?}");
         assert_eq!(out.stdout, b"ok\n");

@@ -8,6 +8,23 @@ The fixed C entry wrapper calls kr_main_v1 using System V AMD64. Private functio
 
 kr_print_v1 accepts the context, pointer, length and source byte offset. It writes exactly the specified bytes, LF and a flush. kr_equal_v1 compares equal-length byte sequences. kr_fail_v1 reports a failure once. No managed references, safepoints or public foreign bindings are present. These temporary symbols are internal.
 
+## Phase 4B private runtime additions
+
+The C wrapper now passes an opaque, thread-bound context through generated calls. System V AMD64 uses 64-bit counts, sizes and pointers, and signed 32-bit status. These symbols are private to the linked executable.
+
+| Symbol and arguments | Contract |
+|---|---|
+| kr_runtime_v1(limit, entry) | Call a valid non-unwinding entry(context, null) synchronously. Return its status unless frames remain registered. Context and object addresses expire on exit. |
+| kr_enter_v1(context, frame, count) | Supply distinct, writable, 8-byte aligned storage of 16 + 8 × count bytes, stable until leave. The runtime writes previous pointer and count, clears all slots, then links the frame. Maximum 16,384 slots. |
+| kr_alloc_v1(context, frame, index, bytes, alignment) | Require a null slot in the top frame. Publish a header pointer there only after successful allocation. Exhaustion returns 70 with the slot still null. |
+| kr_leave_v1(context, frame) | Pop exactly the current frame, restore its predecessor and clear the slots and link before releasing storage. |
+
+Successful frame and allocation operations return 0. Detected invalid inputs return 71. A rejected occupied output is unchanged. Callers must stop on failure and unwind registered frames explicitly. Native callers guarantee valid storage capacity, provenance, lifetime, header integrity and non-aliasing during mutation. Address and count checks cannot establish those properties. The entry callback must never transfer context ownership or retain pointers. No public FFI or managed source calls are enabled.
+
+Rust callers derive the frame pointer with `&raw mut` from the entire aligned allocation containing the header and all slots. Keep that allocation live and stationary through successful leave. While registered, including after a rejected leave, never access fields through the original storage, capture them by reference or create references to them for assertions. Even a read between calls through a separate access path can invalidate later raw writes.
+
+Between synchronous ABI calls, inspect initialized fields only by copying values with raw reads derived from the registered pointer. Preserve pointer provenance, alignment and allocation bounds. The two-slot test reader requires exactly the test layout and cannot inspect a header-only frame. Resume ordinary field access only after successful removal. Copied pointers do not extend object lifetimes or register additional roots.
+
 ## Future managed contract on Linux x86-64
 
 Use the platform C calling convention (System V AMD64). For private calls pass an explicit `RuntimeContext` pointer first and a caller-provided rooted result pointer last. Return a signed 32-bit status. Result slot lifecycle (KRM-007, Phase 3–4 gate): the caller must zero-initialize the rooted result slot to `null` before the call; status `0` writes a valid initialized result; any nonzero status leaves the result slot `null` (or explicitly cleared to `null`) and unreadable; caller cleanup clears dead slots or pops the frame. At every safepoint GC must observe only valid heap pointers or `null`. A language Result is a successful value even when its variant is Err. Root result storage as specified in the [memory model](MEMORY-MODEL.md). Require a versioned runtime symbol at link time.

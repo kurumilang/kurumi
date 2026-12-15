@@ -1,8 +1,12 @@
 # Runtime design
 
-## Phase 3B execution
+## Phase 4B execution
 
-The native entry installs a stdout context and ignores SIGPIPE so write failures can be reported. Successful execution returns 0. Checked arithmetic and output failures report a source byte offset on stderr and propagate 70. SIGPIPE setup failure returns 71. Stack exhaustion is a fatal signal. There is no collector or managed runtime.
+The native build script invokes Cargo's rustc for the target to produce a PIC static archive with optimization level 2 and panic abort. Both compiler profiles embed the same runtime configuration. The CLI stages the archive with the object and fixed C wrapper. The linker discards unused sections and retains the private allocation entry. The archive adds storage and staging I/O to each build. Programs still use the host dynamic loader and libc.
+
+The C wrapper ignores SIGPIPE, starts the [private runtime](ABI.md) with a 64 MiB object budget and registers an empty entry frame around kr_main_v1. Existing scalar programs and literal strings require no managed slots or allocations. The context owns its heap and is confined to one thread. A thread-local identity guard rejects foreign and nested entry before accessing context state. Runtime operations take the context explicitly. No callbacks occur during heap or frame mutation.
+
+Success returns 0. Arithmetic and output failures report a byte offset and propagate 70. SIGPIPE setup or a detected frame invariant failure returns 71. Normal and controlled error returns revoke access and destroy the heap. Unexpected Rust panics abort. Stack exhaustion remains fatal. No cleanup is promised on process termination.
 
 ## Future managed execution
 

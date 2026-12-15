@@ -47,6 +47,9 @@ AI-generated specifications, analysis, documentation and future code must not be
 | 2026-12-14 | Phase 3B approval | Neon, reported by Niri (@notniri) | APPROVED after verification of KRM-026 through KRM-028. Niri (@notniri) authorized local closure and isolated E-02 only. |
 | 2026-12-14 | Phase 4A feasibility | OpenAI Codex | Closed Phase 3B locally in e8d138a. Built the isolated E-02 generator, independent C oracle and controls, inspected disassembly and reran the 59 workspace tests in each profile. Neon review pending. |
 | 2026-12-15 | Phase 4A approval | Neon, reported by Niri (@notniri) | Independently verified E-02 and approved Phase 4A. Niri (@notniri) authorized local closure and the Phase 4B runtime foundation. |
+| 2026-12-15 | Phase 4A closure | OpenAI Codex, authorized by Niri (@notniri) | Commit 80d8f53 preserves E-02, independent approval and both KRM-029 documentation corrections. |
+| 2026-12-15 | Phase 4B implementation | OpenAI Codex | Implemented the private runtime, heap, frame operations, native linkage and tests. The simulated OOM test failed only under optimization. Moved frame storage inside the test closures to prevent shared captures across raw ABI writes. Preserved assertions and reran the targeted release test and both full suites. See [frame access requirements](ABI.md#phase-4b-private-runtime-additions). Initial verification passed 66 tests per profile. Neon identified residual aliasing risk in KRM-030. |
+| 2026-12-15 | KRM-030 correction | OpenAI Codex | Replaced direct reads of registered test storage with raw snapshots derived from the registered pointer. Reviewed runtime tests and native callers, tightened the ABI contract and added a two-slot regression. [Verification](HANDOFF.md) passed 67 tests per profile. Miri unavailable. Neon verified KRM-030 by manual aliasing analysis and approved Phase 4B. Both profiles passed 67 tests. |
 
 ## Experimental evidence
 
@@ -63,4 +66,4 @@ AI-generated specifications, analysis, documentation and future code must not be
 | Phase 2 implementation | **Authorized by Niri (@notniri)** | Approved after independent review. |
 | Phase 3B | **Authorized by Niri (@notniri)** | Approved after targeted review. Phase 4A subsequently approved. |
 | Phase 4A | **Authorized by Niri (@notniri)** | Isolated E-02 approved after review. |
-| Phase 4B | **Authorized by Niri (@notniri)** | Runtime and heap foundation only. No tracing or E-03 through E-06. |
+| Phase 4B | **Approved by Neon** | Runtime and heap foundation only. No tracing or E-03 through E-06. |

@@ -23,6 +23,7 @@ use kurumi_compiler::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 pub const SUPPORT: &[u8] = include_bytes!("support.c");
+pub const RUNTIME: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/libkurumi.a"));
 
 struct Symbols {
     functions: Vec<FuncId>,

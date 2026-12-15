@@ -1,9 +1,29 @@
-# Phase 4A · Approved
+# Phase 4B · Approved by Neon
+
+Phase 4A closed in `80d8f53`. KRM-029 (LOW) corrected the E-01/E-02 evidence heading and the duplicated offline flag. Neon approved Phase 4B following manual aliasing review. The owner authorized Phase 4C and E-03 only.
+
+- Inspect crates/runtime/src/heap.rs for checked layouts, allocation ownership and failure atomicity. Inspect abi.rs for thread identity, raw frame storage, initialized slots, stack restoration and panic boundaries. See [memory](MEMORY-MODEL.md), [ABI](ABI.md) and [runtime](RUNTIME.md).
+- The build script produces a target archive for the CLI. Review native support.c, native/src/lib.rs, cli/src/build.rs and native/tests/elf.rs for entry cleanup and linkage. Only an empty frame is currently needed in native programs. Allocation is exercised through internal Rust tests.
+- KRM-006 and KRM-007 remain HIGH and open. No managed MIR liveness checks, production compound results, tracing, collection or graph verification. Reassess root budgets and registration cost before managed lowering. RustSec automation and cross-host portability remain pending. E-03 through E-06 are unrun. Phase 4D is unauthorized.
+
+### KRM-030 · HIGH · verified by Neon manually
+
+Neon approved Phase 4B with required changes. Review the raw slot snapshots and previous-link read in `crates/runtime/src/abi.rs` against the [caller contract](ABI.md#phase-4b-private-runtime-additions). Tests retain every assertion and access storage directly only after successful leave. The remaining runtime tests do not inspect registered storage. The native caller in `support.c` passes the same zero-slot frame address to enter and leave without reading fields.
+
+The focused release ABI suite passed 5 tests. The new regression observes both slots across successive writes and verifies clearing after leave. All locked offline gates below passed again, including 67 tests per profile (zero failed or ignored) and 45 archive checksums. Miri was unavailable (`cargo miri --version` reported no such command). Neither Stacked Borrows nor Tree Borrows was run. Ordinary test success cannot exclude undefined behavior.
+
+### Verification · 2026-12-15
+
+Repeated the locked offline commands in the Phase 3B verification block below, including feature tree, metadata and checksums of 45 registry archives. Only the local runtime package was added to the lockfile. Debug and release each passed 66 tests (59 existing plus 7 runtime), zero failed or ignored. The initial release run failed the simulated OOM assertion. Its test closure held a shared capture across raw slot writes. Moving storage inside the closure removed the shared capture but left direct field accesses during registration (KRM-030). Targeted release and full suites then passed.
+
+Built examples/answer.krm under separate names with the release CLI in both native profiles. Both ran with `env -i PATH=/nonexistent`, exit 0 and empty stderr. Output matched the Phase 3B SHA-256 below. nm showed kr_runtime_v1, kr_enter_v1, kr_leave_v1 and kr_alloc_v1. readelf -d listed libc.so.6 and ld-linux-x86-64.so.2 on this host.
+
+## Phase 4A · Approved
 
 Phase 3B closed locally in `e8d138a`. Neon independently verified E-02 and approved Phase 4A. The owner authorized local closure and Phase 4B only. See [reproduction, machine code and Phase 4B proposal](FEASIBILITY.md#phase-4a--e-02-shadow-frames).
 
 - Run `experiments/e02/verify.sh`. Both profiles passed 55 snapshot checks each and rejected all five mutations. Review oracle.c independently against src/main.rs, especially the caller slots at polls 13–14, ancestor coverage and failure cleanup. Compare target/e02/speed-valid.asm with speed-temporary.asm.
-- Repeated the six workspace quality gates (fmt through build) below after E-02. Debug and release each passed 59 tests, zero failed or ignored. No production or dependency changes since closure.
+- Repeated the six workspace quality gates (fmt through build) below after E-02. Debug and release each passed 59 tests, zero failed or ignored. E-02 introduced no production or dependency changes.
 - KRM-006 and KRM-007 remain HIGH and open. No production tracing or MIR liveness proof. E-03 through E-06, automated RustSec and cross-host verification remain pending. Phase 4C remains unauthorized.
 
 ## Phase 3B · Approved

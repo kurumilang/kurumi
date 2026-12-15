@@ -27,6 +27,10 @@ Run `cargo test --locked -p kurumi-compiler --test semantics`. Test scope exit, 
 
 Exercise the 4 MiB decimal boundary, 249,999–250,001 tokens, syntax depth 127–129, 99–101 diagnostics, 40,000 local bindings and 10,000 mutually reachable functions. Validate the approved distinction between out-of-range magnitudes and well-typed expressions such as double negation of the minimum magnitude. Runtime overflow and short-circuit execution remain Phase 3 checks.
 
+## Phase 4B
+
+Run `cargo test -p kurumi-runtime --locked --offline` in debug and release. Check zeroed and stable storage, invalid layouts, padding and budget boundaries, simulated failure after record reservation, nested restoration, wrong-thread rejection and repeated teardown. Keep frame storage local to the test callback to avoid overlapping shared captures with ABI writes. The native ELF test also checks the linked runtime symbols. These checks do not replace E-03 or E-04.
+
 ## Phase 3B
 
 Run the full suite with and without Cargo --release. Native process tests independently request both Cranelift profiles. Use Linux x86-64 with GNU binutils, cc, timeout, prlimit and /dev/full. The tests compare stdout bytes, failure offsets and exit codes, check recursion, string contents including NUL, argument order, branch effects and arithmetic extremes, and force output failure. The ELF test links a test-only assembly wrapper around print to check entry stack alignment before a C prologue. It compares repeated object bytes, headers, relocations and executable behavior.

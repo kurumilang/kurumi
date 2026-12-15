@@ -2,7 +2,7 @@
 
 Kurumi is a statically typed, general-purpose language targeting native Linux x86-64 executables. The implementation plan uses Rust, Cranelift and a tracing runtime. The first release target is v0.1.0 Alpha under MIT OR Apache-2.0.
 
-**Phase 3B · Native development build.** The CLI accepts one UTF-8 file with a parameterless, unit-returning main function. It compiles integers, booleans, immutable string literals, functions and control flow to dynamically linked Linux x86-64 PIE executables. No release has been published.
+**Phase 4B · Native development build.** The CLI accepts one UTF-8 file with a parameterless, unit-returning main function. It compiles integers, booleans, immutable string literals, functions and control flow to dynamically linked Linux x86-64 PIE executables. The CLI embeds the private Rust runtime archive. Programs use scalar values and immutable literal strings. No tracing collector or dynamic strings are available. No release has been published.
 
 Build on x86_64-unknown-linux-gnu with Rust 2024 (tested with Rust 1.100.1), the locked [dependencies](docs/DEPENDENCIES.md), /usr/bin/cc, libc development files and a system linker.
 
