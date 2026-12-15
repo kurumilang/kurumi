@@ -382,6 +382,38 @@ mod tests {
     }
 
     #[test]
+    fn last_slot_and_invalid_allocation_requests() {
+        assert_eq!(size_of::<Frame>(), 16);
+        assert_eq!(align_of::<Frame>(), 8);
+        assert_eq!(std::mem::offset_of!(Frame, previous), 0);
+        assert_eq!(std::mem::offset_of!(Frame, count), 8);
+        assert_eq!(
+            with_runtime(16, |ctx| {
+                let mut words = vec![ptr::null_mut::<Header>(); MAX_SLOTS + 2];
+                let frame = words.as_mut_ptr().cast::<Frame>();
+                // SAFETY: rejection precedes header access for misaligned addresses.
+                let unaligned = frame.cast::<u8>().wrapping_add(1).cast::<Frame>();
+                assert_eq!(unsafe { kr_enter_v1(ctx, unaligned, 0) }, INVALID);
+                // SAFETY: two aligned header words and MAX_SLOTS initialized slots.
+                // No vector access or reallocation until successful removal.
+                assert_eq!(unsafe { kr_enter_v1(ctx, frame, MAX_SLOTS) }, 0);
+                let last = MAX_SLOTS - 1;
+                assert_eq!(kr_alloc_v1(ctx, frame, MAX_SLOTS, 0, 8), INVALID);
+                for (size, align) in [(0, 0), (0, 16), (usize::MAX, 1), (isize::MAX as usize, 8)] {
+                    assert_eq!(kr_alloc_v1(ctx, frame, last, size, align), INVALID);
+                }
+                assert_eq!(kr_alloc_v1(ctx, frame, last, 0, 8), 0);
+                assert_eq!(kr_collect_v1(ctx), 0);
+                assert_eq!(kr_alloc_v1(ctx, frame, 0, 0, 8), EXHAUSTED);
+                assert_eq!(kr_leave_v1(ctx, frame), 0);
+                assert!(words[MAX_SLOTS + 1].is_null());
+                0
+            }),
+            0
+        );
+    }
+
+    #[test]
     fn unbalanced_exit_is_fatal_and_does_not_poison_next_run() {
         let mut storage = Storage::dirty();
         let frame = (&raw mut storage).cast::<Frame>();

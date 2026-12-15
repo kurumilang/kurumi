@@ -49,22 +49,36 @@ Large-frame tests inspect a 750-binding prologue for probe steps, stores and a l
 
 Run [E-03](FEASIBILITY.md#phase-4c--e-03) and both full suites. The CLI pressure case doubles a string to 32 MiB, forcing reclamation under the 64 MiB default. The next doubling must return 70 with its byte offset. The runtime also traces a 16,384-node chain on a 128 KiB thread stack. Inspect frame slots only as specified by [the private ABI](ABI.md).
 
-### Miri proposal · owner approval required
+## Phase 4D · Memory checks
 
-Neither rustup nor cargo-miri is installed. No setup commands below have been executed. Allow roughly 3–5 GiB for a minimal nightly, components, downloads, sysroot and test artifacts as a planning allowance, not a measured minimum (664 GiB free locally). Use a separate shell from the repository root and a verified Linux x86-64 [rustup-init](https://rust-lang.github.io/rustup/installation/other.html) binary. Use an empty directory for [isolated toolchain state](https://rust-lang.github.io/rustup/environment-variables.html).
+Run the locked offline workspace gates with system Cargo. Run `experiments/e02/verify.sh`, the [E-03 commands](FEASIBILITY.md#phase-4c--e-03) and `cargo test --locked --offline -p kurumi-native --test e04` in both profiles. The E-04 test invokes system rustc and cc and requires Linux prlimit. The length regression in native/tests/elf.rs substitutes two synthetic headers outside the runtime. It expects status 70 at the plus sign, two literal allocations, no result allocation and balanced frames for `u64::MAX + 1`.
+
+The seeded E-03 test uses xorshift64 (13, 7, 17) with seeds 1, 0xc0ffee, 0xdeadbeef and 0x123456789abcdef. Each seed runs eight rounds on the same heap. Each round forces collection before each of 16 two-field allocations, generates nullable edges and transfers two roots to nested frames. Compare exact survivor identities and charged bytes with the independent fixed-point model after transfer, inner pop and final clear. Run `cargo test --locked --offline -p kurumi-runtime seeded_graph_churn -- --nocapture` to reproduce a seed and round.
+
+### Isolated Miri
+
+Niri (@notniri) installed nightly-2026-12-10 with rust-src and Miri 0.1.0 (4d56d8a174). Run the following in a subshell at the repository root. The standard setup could not resolve index.crates.io and the empty isolated Cargo index lacked cfg-if. Use the pinned rust-src vendor directory in a temporary build cache, without changing the system or toolchain configuration.
 
 ```sh
-base=$(mktemp -d "$PWD/target/miri.XXXXXX")
-export RUSTUP_HOME="$base/rustup" CARGO_HOME="$base/cargo"
-export CARGO_TARGET_DIR="$base/build" XDG_CACHE_HOME="$base/cache"
-./rustup-init -y --no-modify-path --default-toolchain none
+(
+set -eu
+export RUSTUP_HOME="$HOME/.local/share/kurumi-tools/rustup"
+export CARGO_HOME="$HOME/.local/share/kurumi-tools/cargo"
 export PATH="$CARGO_HOME/bin:$PATH"
-rustup toolchain install nightly --profile minimal --component miri,rust-src
-rustc +nightly -Vv
-cargo +nightly miri setup
-MIRIFLAGS='' cargo +nightly miri test --locked -p kurumi-runtime --lib
-MIRIFLAGS='-Zmiri-tree-borrows' cargo +nightly miri test --locked -p kurumi-runtime --lib
-du -sh "$base"
+nightly=nightly-2026-12-10
+base="$PWD/target/miri-4d"
+export MIRI_SYSROOT="$base/local-sysroot"
+vendor="$(rustc +"$nightly" --print sysroot)/lib/rustlib/src/rust/library/vendor"
+mkdir -p "$base/build-cache"
+printf '[source.crates-io]\nreplace-with="bundled"\n[source.bundled]\ndirectory="%s"\n' "$vendor" > "$base/build-cache/config.toml"
+CARGO_HOME="$base/build-cache" CARGO_NET_OFFLINE=true cargo +"$nightly" miri setup --print-sysroot
+for model in '' '-Zmiri-tree-borrows'; do
+    rustup run "$nightly" miri --sysroot "$MIRI_SYSROOT" --test --edition=2024 \
+        --crate-name kurumi_runtime $model crates/runtime/src/lib.rs -- --test-threads=1
+done
+)
 ```
 
-Initial setup and Cargo resolution in a fresh home may require network access. Record the working nightly date and pin it for repeat runs. If the nightly lacks Miri, select a dated nightly providing both components. Confirm the default alias model and flags against that build's [Miri documentation](https://github.com/rust-lang/miri). Stacked Borrows and Tree Borrows are experimental. Runtime tests exercise Rust paths only. Generated code, native C and arbitrary caller behavior remain outside this check.
+Direct Miri invocation builds the standard Rust test harness for the dependency-free runtime. The pinned build defaults to Stacked Borrows. The second invocation selects Tree Borrows. Both models are experimental. This does not execute Cranelift code, C helpers or the panic-abort subprocess. Keep those checks separate.
+
+On 2026-12-15 each model passed all 13 distinct runtime tests without reported violations. The original 11 ran while the additional checks were being written. A second run selected `seeded_graph last_slot header_and_payload`, covering the two new tests and the updated header assertions. The commands above reproduce the combined coverage in one run per model. The sysroot occupied 93 MiB locally.

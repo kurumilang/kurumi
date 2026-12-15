@@ -142,6 +142,8 @@ mod tests {
     fn header_and_payload_are_initialized_and_stable() {
         assert_eq!(size_of::<Header>(), 16);
         assert_eq!(align_of::<Header>(), 8);
+        assert_eq!(std::mem::offset_of!(Header, descriptor), 0);
+        assert_eq!(std::mem::offset_of!(Header, bytes), 8);
         let mut heap = Heap::new(4096);
         let first = heap.allocate(9, 1).unwrap();
         assert_eq!(heap.used, 32);

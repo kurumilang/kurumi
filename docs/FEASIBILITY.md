@@ -112,16 +112,26 @@ cargo test --locked --offline -p kurumi-native --release --test e03
 
 The graph test compares identities. Native counts alone cannot rule out substitution of a different object. No proof covers all programs, future aggregate layouts or foreign calls. KRM-006 and KRM-007 remain open.
 
+## Phase 4D · Verification and internal E-04
+
+E-02 reproduced both object hashes and the expected exit sequence 0, 42, 42, 42, 43, 43 in both modes. E-03 passed again including both negative controls and [32 seeded rounds](TESTING.md#phase-4d--memory-checks), 512 forced pre-allocation collections and 96 exact survivor and accounting checks. The 16,384-slot boundary test protects the last slot across collection and OOM. The prior 16,384-node chain test separately covers nonrecursive marking.
+
+KRM-031 uses Cranelift uadd_overflow for byte lengths. In local builds of experiments/e03/native.krm, objdump showed add followed by jb in kr_fn_1 at 0xb194/0xb197 (none) and 0xb0f7/0xb0fa (speed). Both x86-64 PIEs ran alone with `env -i PATH=/nonexistent ./program`, exited 0 and produced identical stdout (`ABbb!\n`, SHA-256 b4591317ace0ded10313655b1dc25c2d8f21278f3a7bcb3fe92ea4f491e2ba00), empty stderr and DT_NEEDED entries libc.so.6 and ld-linux-x86-64.so.2.
+
+**E-04 internal subset.** E-03 passed independent review. The versioned Linux ABI, explicit owner context, rooted allocator and panic-abort archive are available. The [test](../crates/native/tests/e04.rs) links the embedded production archive and C helpers with [isolated fixtures](../experiments/e04/). Rust and C independently check 16-byte, eight-aligned headers and frames and field offsets 0/8. Each C build (-O0 and -O2) passed 64 lifecycle iterations, including nested registration, rejected out-of-order pop, null output on OOM, clearing and complete reuse of the 24-byte budget after collection. Zero-length null buffers passed copy, equality and print. A deliberate Rust entry callback panic with panic=abort produced SIGABRT in each separate process with core dumps disabled.
+
+No exception was thrown across a C boundary. Such a crossing violates the current contract. Future public bindings must separately test containment inside the foreign adapter, borrowed Rust slice conversion, malformed inputs, ownership transfer and callback draining. The private byte helpers do not construct Rust slices. Full E-04 remains open.
+
 ## Technical evidence and six feasibility experiments
 
-E-01 through E-03 passed locally. E-04 through E-06 remain unrun and require separate authorization.
+E-01 through E-03 passed locally. The internal E-04 subset passed locally. Public binding verification is deferred. E-05 and E-06 remain unrun.
 
 | ID | Experiment | Phase gate | Status | Acceptance criterion |
 |---|---|---|---|---|
 | E-01 | Native ELF (reconciles Probe A) | Before Phase 3B | Passed locally | Emit a two-function PIC object via Cranelift, link via `cc -pie`, inspect relocations/headers and execute the standalone ELF without requiring the compiler at runtime. |
 | E-02 | Shadow stack (reconciles Probe B) | Before Phase 4B | Passed independent review | Compare optimized shadow-frame spills against an independent live set across nested allocating calls; missing stores or unrooted return values block GC adoption (KRM-006). |
 | E-03 | GC stress | Phase 4 | Passed independent review | Force collection before every allocation and at every legal transition, comparing collector survivors against an independent reachability oracle including cycles, dead roots and result slots (KRM-006, KRM-007). |
-| E-04 | Native ABI (reconciles Probe D) | Phase 4–7 | Unrun | Compile C and Rust fixtures to verify layout/alignment, `(null, 0)` empty buffers before slice construction (KRM-012), result slot states (KRM-007), panic/exception containment (KRM-014) and deallocation/cleanup. |
+| E-04 | Native ABI (reconciles Probe D) | Phase 4–7 | Private subset passed, full gate open | Compile C and Rust fixtures to verify layout/alignment, `(null, 0)` empty buffers before slice construction (KRM-012), result slot states (KRM-007), panic/exception containment (KRM-014) and deallocation/cleanup. |
 | E-05 | Async GC (reconciles Probe C) | Before Phase 6 | Unrun | Race task completion, cancellation, late/duplicate callbacks (KRM-013) and GC across suspension points, verifying root lifetime and exact root release counts. |
 | E-06 | Multicore | Before finalizing runtime architecture | Unrun | Evaluate and measure migration, transfer and synchronization costs associated with independent per-core heaps to inform [ADR 003](adr/003-multicore-heaps.md) (KRM-009). |
 
@@ -130,7 +140,7 @@ Supporting documentation (local execution evidence for E-01 through E-03)
 1. [Rust target support](https://doc.rust-lang.org/rustc/platform-support.html) includes the GNU Linux host. Cranelift's [Module](https://docs.rs/cranelift-module/latest/cranelift_module/trait.Module.html) defines functions. ObjectModule finishes into an [ObjectProduct](https://docs.rs/cranelift-object/latest/cranelift_object/struct.ObjectProduct.html) that emits bytes. [GCC linking](https://gcc.gnu.org/onlinedocs/gcc/Link-Options.html) supports PIE with compatible inputs. Build distributions on a chosen minimum glibc sysroot and verify symbol versions there. Local glibc and Rust's target floor cannot establish the generated binary's minimum. Bundle the matching runtime archive for builds. Dynamic libc and loader remain host dependencies.
 2. [FunctionBuilder](https://docs.rs/cranelift-frontend/latest/cranelift_frontend/struct.FunctionBuilder.html) exposes live reference stack-map requests. [UserStackMap](https://docs.rs/cranelift-codegen/latest/cranelift_codegen/ir/struct.UserStackMap.html) described safepoint offsets in a 0.137.1 snapshot. This establishes an API concept only. (Gated by **E-02** and **E-03**.)
 3. [LocalSet](https://docs.rs/tokio/latest/tokio/task/struct.LocalSet.html) supports same-thread tasks. Ordinary [spawn](https://docs.rs/tokio/latest/tokio/task/fn.spawn.html) requires Send and static lifetimes. [JoinSet](https://docs.rs/tokio/latest/tokio/task/struct.JoinSet.html) supports abort and drain. Started [blocking tasks](https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html) resist abort. (Gated by **E-05**.)
-4. [Rust external blocks](https://doc.rust-lang.org/reference/items/external-blocks.html), [layout](https://doc.rust-lang.org/reference/type-layout.html), [FFI unwinding](https://doc.rust-lang.org/nomicon/ffi.html) and the [AMD64 psABI project](https://gitlab.com/x86-psABIs/x86-64-ABI) frame the contract. Compatibility remains untested. (Gated by **E-04**.)
+4. [Rust external blocks](https://doc.rust-lang.org/reference/items/external-blocks.html), [layout](https://doc.rust-lang.org/reference/type-layout.html), [FFI unwinding](https://doc.rust-lang.org/nomicon/ffi.html) and the [AMD64 psABI project](https://gitlab.com/x86-psABIs/x86-64-ABI) frame the contract. See the internal E-04 evidence above. Cross-host compatibility remains untested.
 5. [LSP 3.17 position definitions](https://github.com/microsoft/language-server-protocol/blob/gh-pages/_specifications/lsp/3.17/types/position.md) define UTF-16 units. Use that baseline and test negotiated encodings with supplementary characters. Incremental reuse remains contingent on clean-build equivalence.
 6. Multicore heap isolation versus shared-heap GC migration trade-offs are deferred to [ADR 003](adr/003-multicore-heaps.md). (Gated by **E-06**.)
 

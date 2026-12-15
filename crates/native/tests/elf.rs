@@ -96,3 +96,69 @@ bad:
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn unsigned_string_length_overflow_precedes_allocation() {
+    let root =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("length-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let src = r#"fn main(){print("a" + "b")}"#;
+    let program = mir::lower(&check("length.krm", src.as_bytes())).unwrap();
+    fs::write(root.join("support.c"), kurumi_native::SUPPORT).unwrap();
+    // Synthetic lengths are impossible on the real heap. Keep these headers
+    // entirely outside the runtime and reject any third allocation.
+    fs::write(
+        root.join("length.c"),
+        r#"
+#include "support.c"
+static struct { uint64_t descriptor, length; unsigned char data[1]; }
+    inputs[] = {{0, UINT64_MAX, {0}}, {0, 1, {0}}};
+static unsigned calls, depth;
+int32_t kr_runtime_v1(uint64_t limit, int32_t (*entry)(struct Context *, void *)) {
+    int32_t status = entry(NULL, NULL);
+    return calls == 2 && depth == 0 ? status : 71;
+}
+int32_t kr_enter_v1(struct Context *ctx, struct Frame *frame, uint64_t count) {
+    memset(frame, 0, sizeof *frame + count * sizeof(void *));
+    ++depth;
+    return 0;
+}
+int32_t kr_leave_v1(struct Context *ctx, struct Frame *frame) {
+    --depth;
+    return 0;
+}
+int32_t kr_alloc_v1(struct Context *ctx, struct Frame *frame, uint64_t i,
+                    uint64_t bytes, uint64_t align) {
+    if (++calls > 2 || bytes != 1) return 71;
+    void *p = &inputs[calls - 1];
+    memcpy((unsigned char *)frame + sizeof *frame + i * sizeof p, &p, sizeof p);
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    for release in [false, true] {
+        fs::write(
+            root.join("test.o"),
+            kurumi_native::object(&program, release).unwrap(),
+        )
+        .unwrap();
+        tool(
+            &root,
+            "/usr/bin/cc",
+            &["-O2", "-pie", "test.o", "length.c", "-o", "app"],
+        );
+        let out = Command::new(root.join("app")).env_clear().output().unwrap();
+        assert_eq!(out.status.code(), Some(70), "{out:?}");
+        assert!(out.stdout.is_empty());
+        assert_eq!(
+            out.stderr,
+            format!(
+                "runtime error at byte {}: heap exhausted\n",
+                src.find('+').unwrap()
+            )
+            .as_bytes()
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}

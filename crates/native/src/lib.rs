@@ -388,11 +388,11 @@ impl Emitter<'_, '_> {
             Op::Binary(op, x, y) => {
                 if self.f.locals[*x] == Type::Str {
                     if *op == Kind::Plus {
-                        // Both lengths fit the 64 MiB heap. Reload the rooted
-                        // operands after allocation before deriving byte pointers.
                         let (_, n) = self.string(*x);
                         let (_, m) = self.string(*y);
-                        let len = self.b.ins().iadd(n, m);
+                        let (len, overflow) = self.b.ins().uadd_overflow(n, m);
+                        let exhausted = self.b.ins().iconst(I32, 70);
+                        self.guard(overflow, Failure::Allocation(exhausted, at));
                         let out = self.allocate(dest, len, at);
                         let (a, n) = self.string(*x);
                         let (b, m) = self.string(*y);

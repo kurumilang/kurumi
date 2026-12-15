@@ -170,3 +170,84 @@ fn pressure_and_mark_failure_are_atomic() {
     });
     assert_eq!(status, 0);
 }
+
+#[test]
+fn seeded_graph_churn() {
+    const N: usize = 16;
+    const COST: usize = 32;
+    for seed in [1_u64, 0xc0ffee, 0xdeadbeef, 0x123456789abcdef] {
+        let mut state = seed;
+        let mut pick = |bound| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as usize % bound
+        };
+        let status = with_runtime(N * COST, |ctx| {
+            let mut outer = [ptr::null_mut::<Header>(); N + 2];
+            let mut inner = [ptr::null_mut::<Header>(); 3];
+            let frame = (&raw mut outer).cast::<Frame>();
+            let temp = (&raw mut inner).cast::<Frame>();
+            // SAFETY: each stationary array contains an aligned header and
+            // the registered number of slots. Never borrow either while linked.
+            assert_eq!(unsafe { kr_enter_v1(ctx, frame, N) }, 0);
+            // SAFETY: slot base follows the two-word initialized frame header.
+            let slots = unsafe { frame.add(1).cast::<*mut Header>() };
+            for round in 0..8 {
+                let case = format!("seed={seed:#x} round={round}");
+                let mut nodes = Vec::new();
+                let mut edges = Vec::new();
+                for i in 0..N {
+                    assert_eq!(kr_collect_v1(ctx), 0, "{case} before {i}");
+                    assert_eq!(snapshot(ctx).0, i * COST, "{case}");
+                    assert_eq!(kr_alloc_refs_v1(ctx, frame, i, 2), 0, "{case}");
+                    // SAFETY: successful allocation initialized this registered slot.
+                    nodes.push(unsafe { slots.add(i).read() });
+                }
+                let ids: Vec<_> = nodes.iter().map(|p| p.addr()).collect();
+                for (i, &node) in nodes.iter().enumerate() {
+                    for field in 0..2 {
+                        if pick(4) == 0 {
+                            continue;
+                        }
+                        let j = pick(N);
+                        edges.push((i, j));
+                        // SAFETY: all nodes remain rooted with two aligned
+                        // reference slots, and no collection occurs mid-store.
+                        unsafe { node.add(1).cast::<*mut Header>().add(field).write(nodes[j]) };
+                    }
+                }
+                // SAFETY: the previous round popped this one-slot frame.
+                assert_eq!(unsafe { kr_enter_v1(ctx, temp, 1) }, 0, "{case}");
+                let a = pick(N);
+                let b = pick(N);
+                // SAFETY: transfer both live roots using only registered
+                // pointers. The outer array contains exactly N slots.
+                unsafe {
+                    temp.add(1).cast::<*mut Header>().write(nodes[b]);
+                    slots.write(nodes[a]);
+                    slots.add(1).write_bytes(0, N - 1);
+                }
+                let check = |roots: &[usize]| {
+                    let expected = reachable(&ids, &edges, roots);
+                    assert_eq!(kr_collect_v1(ctx), 0, "{case}");
+                    let (bytes, actual) = snapshot(ctx);
+                    assert_eq!(bytes, expected.len() * COST, "{case} roots={roots:?}");
+                    assert_eq!(
+                        actual.into_iter().collect::<BTreeSet<_>>(),
+                        expected,
+                        "{case} roots={roots:?}"
+                    );
+                };
+                check(&[a, b]);
+                assert_eq!(kr_leave_v1(ctx, temp), 0, "{case}");
+                check(&[a]);
+                // SAFETY: clear the last outer slot before discarding the graph.
+                unsafe { slots.write(ptr::null_mut()) };
+                check(&[]);
+            }
+            kr_leave_v1(ctx, frame)
+        });
+        assert_eq!(status, 0, "seed={seed:#x}");
+    }
+}
