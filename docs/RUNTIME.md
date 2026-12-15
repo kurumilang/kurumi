@@ -1,14 +1,14 @@
 # Runtime design
 
-## Phase 4B execution
+## Phase 4C execution
 
 The native build script invokes Cargo's rustc for the target to produce a PIC static archive with optimization level 2 and panic abort. Both compiler profiles embed the same runtime configuration. The CLI stages the archive with the object and fixed C wrapper. The linker discards unused sections and retains the private allocation entry. The archive adds storage and staging I/O to each build. Programs still use the host dynamic loader and libc.
 
-The C wrapper ignores SIGPIPE, starts the [private runtime](ABI.md) with a 64 MiB object budget and registers an empty entry frame around kr_main_v1. Existing scalar programs and literal strings require no managed slots or allocations. The context owns its heap and is confined to one thread. A thread-local identity guard rejects foreign and nested entry before accessing context state. Runtime operations take the context explicitly. No callbacks occur during heap or frame mutation.
+The C wrapper ignores SIGPIPE, starts the [private runtime](ABI.md) with a 64 MiB object budget and registers an empty entry frame around kr_main_v1. Generated functions with string locals or arguments register their own frames. Strings allocate on the [tracing heap](MEMORY-MODEL.md). The context owns its heap and is confined to one thread. A thread-local identity guard rejects foreign and nested entry before accessing context state. Runtime operations take the context explicitly. No callbacks occur during heap or frame mutation.
 
-Success returns 0. Arithmetic and output failures report a byte offset and propagate 70. SIGPIPE setup or a detected frame invariant failure returns 71. Normal and controlled error returns revoke access and destroy the heap. Unexpected Rust panics abort. Stack exhaustion remains fatal. No cleanup is promised on process termination.
+Success returns 0. Arithmetic, heap exhaustion and output failures report a byte offset and propagate 70. SIGPIPE setup or a detected frame invariant failure returns 71. Normal and controlled error returns revoke access and destroy the heap. Unexpected Rust panics abort. Stack exhaustion remains fatal. No cleanup is promised on process termination.
 
-## Future managed execution
+## Execution contract and future extensions
 
 Initialize one explicit `RuntimeContext` in the native entry wrapper and pass it explicitly to runtime calls rather than relying on process-global mutable heap state (single-heap-owner for Alpha only; KRM-009, deferred multicore path in [ADR 003](adr/003-multicore-heaps.md)). Register roots before calling user code. Link a matching runtime into the executable when required. Treat checked arithmetic failures, output failures and runtime limits as terminal program failures with a source location where available. Proposed exit codes are 0 for success, 1 for a future unhandled application Err, 70 for runtime failure and 71 for fatal runtime invariant failure when reporting is possible.
 

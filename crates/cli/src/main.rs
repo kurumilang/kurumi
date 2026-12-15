@@ -29,7 +29,7 @@ fn run() -> io::Result<u8> {
         Some("version") if file.is_none() => {
             writeln!(
                 io::stdout(),
-                "kurumi {} (Phase 4B, native Linux x86-64)",
+                "kurumi {} (Phase 4C, native Linux x86-64)",
                 env!("CARGO_PKG_VERSION")
             )?;
             return Ok(0);

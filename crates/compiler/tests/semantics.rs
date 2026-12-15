@@ -371,3 +371,10 @@ fn exact_token_ceiling_applies_before_semantic_analysis() {
         }
     }
 }
+
+#[test]
+fn concatenation_requires_two_strings() {
+    valid(r#"fn main(){let x:str = "a" + "b" + "c"}"#);
+    error(r#"fn main(){let x = "a" + 1}"#, "K1001", "1");
+    error(r#"fn main(){let x = 1 + "a"}"#, "K1001", r#""a""#);
+}

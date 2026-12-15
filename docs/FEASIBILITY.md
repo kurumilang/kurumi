@@ -95,20 +95,37 @@ Keep one explicit, thread-confined context and the [conditional memory model](ME
 - **KRM-007 remains open.** The fixture verifies null caller slots, private partial construction, publication without an intervening safepoint and cleanup on success and one controlled failure. Require a versioned private context/status/output ABI, rooted allocation results, no reads on failure, reverse cleanup with failure-only roots preserved, and one pop per exit. The mock allocator returns a pointer directly with no poll before its store. It does not exercise allocator failure, panic containment or unwinding.
 - Before adoption decide production frame and root budgets, descriptor validation and allocation failure reporting. Require production MIR verification, E-03 reachability stress and E-04 ABI evidence. Async and multicore roots remain deferred. E-02 establishes feasibility only.
 
+## Phase 4C · E-03
+
+Run from the repository root with the production lockfile. The [fixture sources](../experiments/e03/) are compiled only by tests.
+
+```sh
+cargo test --locked --offline -p kurumi-runtime abi::graph
+cargo test --locked --offline -p kurumi-runtime --release abi::graph
+cargo test --locked --offline -p kurumi-native --test e03
+cargo test --locked --offline -p kurumi-native --release --test e03
+```
+
+- The independent fixed-point oracle uses integer node IDs and a separate edge list. Each allocation in the five-node graph is preceded by collection. Compare exact surviving addresses and charged sizes. With root 0 the 1↔2 cycle and node 3 survive, while a self-cycle dies. Reassigning to 2 keeps three objects. Popping the nested frame releases all. Omitting the root leaves zero instead of four. Giving node 1 a byte descriptor while retaining its physical edge leaves two instead of four. Both controls triggered the expected discrepancy. Additional checks inject mark reservation failure and a nonmember edge before a successful retry.
+- The [native test](../crates/native/tests/e03.rs) links production objects in both Cranelift modes with test-only interposition. Force collection at every allocation, after entry and before removal, never inside the non-collecting handoff. Check null output before allocation and publication status afterwards. The hand-derived counts of non-null slots before allocation were `0 0 1 3 4 4 5 4 1 2`. The initial estimate of two at join omitted the two arguments retained in its caller. The 128-byte run printed `ABbb!` and exited 0. With 72 bytes the first recursive concatenation exhausted the budget, printed no stdout and propagated 70 through nested frames.
+- Unwrapped CLI builds of native.krm also printed `ABbb!` in both profiles with an empty environment. In the local optimized `objdump -d --disassemble=kr_main_v1` output, 0xabaf zeroed rsp+0x30 before repeat at 0xabbb. 0xabe3 zeroed rsp+0x38 before join at 0xabef. 0xabff and 0xac08 cleared its arguments. Addresses depend on the linker and build.
+
+The graph test compares identities. Native counts alone cannot rule out substitution of a different object. No proof covers all programs, future aggregate layouts or foreign calls. KRM-006 and KRM-007 remain open.
+
 ## Technical evidence and six feasibility experiments
 
-E-01 and E-02 passed locally. E-03 through E-06 remain unrun and require separate authorization.
+E-01 through E-03 passed locally. E-04 through E-06 remain unrun and require separate authorization.
 
 | ID | Experiment | Phase gate | Status | Acceptance criterion |
 |---|---|---|---|---|
 | E-01 | Native ELF (reconciles Probe A) | Before Phase 3B | Passed locally | Emit a two-function PIC object via Cranelift, link via `cc -pie`, inspect relocations/headers and execute the standalone ELF without requiring the compiler at runtime. |
 | E-02 | Shadow stack (reconciles Probe B) | Before Phase 4B | Passed independent review | Compare optimized shadow-frame spills against an independent live set across nested allocating calls; missing stores or unrooted return values block GC adoption (KRM-006). |
-| E-03 | GC stress | Phase 4 | Unrun | Force collection before every allocation and at every legal transition, comparing collector survivors against an independent reachability oracle including cycles, dead roots and result slots (KRM-006, KRM-007). |
+| E-03 | GC stress | Phase 4 | Passed independent review | Force collection before every allocation and at every legal transition, comparing collector survivors against an independent reachability oracle including cycles, dead roots and result slots (KRM-006, KRM-007). |
 | E-04 | Native ABI (reconciles Probe D) | Phase 4–7 | Unrun | Compile C and Rust fixtures to verify layout/alignment, `(null, 0)` empty buffers before slice construction (KRM-012), result slot states (KRM-007), panic/exception containment (KRM-014) and deallocation/cleanup. |
 | E-05 | Async GC (reconciles Probe C) | Before Phase 6 | Unrun | Race task completion, cancellation, late/duplicate callbacks (KRM-013) and GC across suspension points, verifying root lifetime and exact root release counts. |
 | E-06 | Multicore | Before finalizing runtime architecture | Unrun | Evaluate and measure migration, transfer and synchronization costs associated with independent per-core heaps to inform [ADR 003](adr/003-multicore-heaps.md) (KRM-009). |
 
-Supporting documentation (E-01 and E-02 have verified execution evidence)
+Supporting documentation (local execution evidence for E-01 through E-03)
 
 1. [Rust target support](https://doc.rust-lang.org/rustc/platform-support.html) includes the GNU Linux host. Cranelift's [Module](https://docs.rs/cranelift-module/latest/cranelift_module/trait.Module.html) defines functions. ObjectModule finishes into an [ObjectProduct](https://docs.rs/cranelift-object/latest/cranelift_object/struct.ObjectProduct.html) that emits bytes. [GCC linking](https://gcc.gnu.org/onlinedocs/gcc/Link-Options.html) supports PIE with compatible inputs. Build distributions on a chosen minimum glibc sysroot and verify symbol versions there. Local glibc and Rust's target floor cannot establish the generated binary's minimum. Bundle the matching runtime archive for builds. Dynamic libc and loader remain host dependencies.
 2. [FunctionBuilder](https://docs.rs/cranelift-frontend/latest/cranelift_frontend/struct.FunctionBuilder.html) exposes live reference stack-map requests. [UserStackMap](https://docs.rs/cranelift-codegen/latest/cranelift_codegen/ir/struct.UserStackMap.html) described safepoint offsets in a 0.137.1 snapshot. This establishes an API concept only. (Gated by **E-02** and **E-03**.)

@@ -364,6 +364,7 @@ impl Function {
                     Op::Unary(Kind::Minus, x) if ty(*x)? == Type::Int => Type::Int,
                     Op::Unary(Kind::Bang, x) if ty(*x)? == Type::Bool => Type::Bool,
                     Op::Binary(op, a, b) if ty(*a)? == ty(*b)? => match (op, ty(*a)?) {
+                        (Kind::Plus, Type::Str) => Type::Str,
                         (Kind::Eq | Kind::Ne, Type::Int | Type::Str | Type::Bool) => Type::Bool,
                         (Kind::Lt | Kind::Le | Kind::Gt | Kind::Ge, Type::Int) => Type::Bool,
                         (
@@ -421,5 +422,146 @@ impl Function {
             }
         }
         Ok(())
+    }
+}
+
+/// String locals live directly in registered slots. Clear a slot at its last
+/// use, or on entry to a successor that does not need the value.
+#[derive(Default)]
+pub struct RootPlan {
+    pub entry: Vec<Local>,
+    pub after: Vec<Vec<Local>>,
+}
+
+impl Instruction {
+    fn inputs(&self, mut visit: impl FnMut(Local)) {
+        match &self.op {
+            Op::Int(_) | Op::Bool(_) | Op::Str(_) => {}
+            Op::Copy(x) | Op::Print(x) | Op::Unary(_, x) => visit(*x),
+            Op::Binary(_, x, y) => {
+                visit(*x);
+                visit(*y);
+            }
+            Op::Call(_, args) => args.iter().copied().for_each(visit),
+        }
+    }
+
+    pub fn may_collect(&self, f: &Function) -> bool {
+        match self.op {
+            Op::Call(..) | Op::Str(_) => true,
+            Op::Binary(Kind::Plus, ..) => f.locals[self.dest] == Type::Str,
+            // Equality and print are synchronous leaves without heap access.
+            Op::Int(_)
+            | Op::Bool(_)
+            | Op::Copy(_)
+            | Op::Print(_)
+            | Op::Unary(..)
+            | Op::Binary(..) => false,
+        }
+    }
+}
+
+impl Function {
+    /// Requires validated forward-only MIR. Failure edges only pop the frame.
+    pub fn root_plan(&self) -> Result<Vec<RootPlan>, CompileError> {
+        let mut plans: Vec<_> = self.blocks.iter().map(|_| RootPlan::default()).collect();
+        let mut incoming = vec![Vec::new(); self.blocks.len()];
+        let mut clears = 0;
+        for (i, block) in self.blocks.iter().enumerate().rev() {
+            let mut live = vec![false; self.locals.len()];
+            match block.exit {
+                Some(Exit::Return(value)) => {
+                    if let Some(x) = value {
+                        live[x] = self.locals[x] == Type::Str;
+                    }
+                }
+                Some(Exit::Jump(to)) => live.clone_from(&incoming[to]),
+                Some(Exit::Branch(_, yes, no)) => {
+                    for (x, bit) in live.iter_mut().enumerate() {
+                        let (a, b) = (incoming[yes][x], incoming[no][x]);
+                        *bit = a || b;
+                        if a != b {
+                            clears += 1;
+                            if clears > 65536 {
+                                return Err(CompileError::Limit(
+                                    "native function exceeds 65536 branch root clears",
+                                ));
+                            }
+                            plans[if a { no } else { yes }].entry.push(x);
+                        }
+                    }
+                }
+                None => return Err(CompileError::Internal("missing MIR terminator".into())),
+            }
+            let plan = &mut plans[i];
+            for inst in block.instructions.iter().rev() {
+                let dest = inst.dest;
+                let mut dead = Vec::new();
+                let mut alias = false;
+                inst.inputs(|x| {
+                    alias |= x == dest;
+                    if self.locals[x] == Type::Str && x != dest && !live[x] {
+                        dead.push(x);
+                        live[x] = true;
+                    }
+                });
+                if alias && inst.may_collect(self) {
+                    return Err(CompileError::Internal(
+                        "collecting result aliases an input".into(),
+                    ));
+                }
+                if self.locals[dest] == Type::Str {
+                    if !live[dest] {
+                        dead.push(dest);
+                    }
+                    live[dest] = alias;
+                }
+                plan.after.push(dead);
+            }
+            plan.after.reverse();
+            incoming[i] = live;
+        }
+        for x in 0..self.arity {
+            if self.locals[x] == Type::Str && !incoming[0][x] {
+                plans[0].entry.push(x);
+            }
+        }
+        // Independently replay the stores forward. A slot read must have a
+        // value on every edge. Dead branch-specific values are cleared before
+        // the first instruction in the successor. Failure has no managed uses.
+        for (i, block) in self.blocks.iter().enumerate() {
+            let mut filled = incoming[i].clone();
+            for (inst, dead) in block.instructions.iter().zip(&plans[i].after) {
+                let mut missing = false;
+                inst.inputs(|x| missing |= self.locals[x] == Type::Str && !filled[x]);
+                if missing {
+                    return Err(CompileError::Internal("unrooted MIR operand".into()));
+                }
+                filled[inst.dest] = self.locals[inst.dest] == Type::Str;
+                for &x in dead {
+                    filled[x] = false;
+                }
+            }
+            let edge = |to: usize| {
+                let mut sent = filled.clone();
+                for &x in &plans[to].entry {
+                    sent[x] = false;
+                }
+                sent == incoming[to]
+            };
+            let valid = match block.exit {
+                Some(Exit::Branch(_, a, b)) => edge(a) && edge(b),
+                Some(Exit::Jump(to)) => edge(to),
+                Some(Exit::Return(value)) => filled
+                    .iter()
+                    .enumerate()
+                    .all(|(x, &rooted)| rooted == (value == Some(x) && self.result == Type::Str)),
+                None => false,
+            };
+            if !valid {
+                return Err(CompileError::Internal("invalid MIR root transition".into()));
+            }
+        }
+        Ok(plans)
     }
 }

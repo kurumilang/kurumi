@@ -3,22 +3,28 @@ use std::{
     ptr::NonNull,
 };
 
-struct Descriptor {
-    alignment: usize,
+#[path = "trace.rs"]
+mod trace;
+
+enum Descriptor {
+    Bytes,
+    References,
 }
 
-// Only opaque byte payloads without reference fields are supported.
-static BYTES: Descriptor = Descriptor { alignment: 8 };
+static REFERENCES: Descriptor = Descriptor::References;
+static BYTES: Descriptor = Descriptor::Bytes;
 
 #[repr(C, align(8))]
 pub(crate) struct Header {
     descriptor: &'static Descriptor,
-    flags: u64,
+    bytes: usize,
 }
 
 struct Object {
     address: NonNull<Header>,
     layout: Layout,
+    references: usize,
+    marked: bool,
 }
 
 impl Drop for Object {
@@ -37,6 +43,8 @@ pub(crate) enum AllocationError {
 
 pub(crate) struct Heap {
     #[cfg(test)]
+    pub(crate) fail_mark: bool,
+    #[cfg(test)]
     pub(crate) fail_next: bool,
     objects: Vec<Object>,
     used: usize,
@@ -47,6 +55,8 @@ impl Heap {
     pub(crate) fn new(limit: usize) -> Self {
         Self {
             #[cfg(test)]
+            fail_mark: false,
+            #[cfg(test)]
             fail_next: false,
             objects: Vec::new(),
             used: 0,
@@ -54,13 +64,35 @@ impl Heap {
         }
     }
 
-    pub(crate) fn allocate(
+    #[cfg(test)]
+    pub(crate) fn snapshot(&self) -> (usize, Vec<usize>) {
+        (
+            self.used,
+            self.objects
+                .iter()
+                .map(|o| o.address.addr().get())
+                .collect(),
+        )
+    }
+
+    #[cfg(test)]
+    fn allocate(&mut self, bytes: usize, align: usize) -> Result<NonNull<Header>, AllocationError> {
+        self.reserve_object(bytes, align, 0, std::iter::empty())
+    }
+
+    pub(crate) fn reserve_object(
         &mut self,
         bytes: usize,
         align: usize,
+        references: usize,
+        roots: impl Iterator<Item = *mut Header>,
     ) -> Result<NonNull<Header>, AllocationError> {
         use AllocationError::{Exhausted, InvalidLayout};
-        if align > BYTES.alignment {
+        if align > align_of::<Header>()
+            || (references != 0
+                && (align != align_of::<*mut Header>()
+                    || references.checked_mul(size_of::<*mut Header>()) != Some(bytes)))
+        {
             return Err(InvalidLayout);
         }
         let payload = Layout::from_size_align(bytes, align).map_err(|_| InvalidLayout)?;
@@ -68,6 +100,9 @@ impl Heap {
             .extend(payload)
             .map_err(|_| InvalidLayout)?;
         let layout = layout.pad_to_align();
+        if layout.size() > self.limit - self.used {
+            self.collect(roots)?;
+        }
         let total = self
             .used
             .checked_add(layout.size())
@@ -83,12 +118,17 @@ impl Heap {
         let address = unsafe {
             let ptr = NonNull::new(alloc_zeroed(layout).cast::<Header>()).ok_or(Exhausted)?;
             ptr.write(Header {
-                descriptor: &BYTES,
-                flags: 0,
+                descriptor: if references == 0 { &BYTES } else { &REFERENCES },
+                bytes,
             });
             ptr
         };
-        self.objects.push(Object { address, layout });
+        self.objects.push(Object {
+            address,
+            layout,
+            references,
+            marked: false,
+        });
         self.used = total;
         Ok(address)
     }
@@ -113,7 +153,7 @@ mod tests {
         // SAFETY: the first record still owns this header and nine payload bytes.
         unsafe {
             assert!(std::ptr::eq(first.as_ref().descriptor, &BYTES));
-            assert_eq!(first.as_ref().flags, 0);
+            assert_eq!(first.as_ref().bytes, 9);
             let payload = first.as_ptr().add(1).cast::<u8>();
             assert_eq!(std::slice::from_raw_parts(payload, 9), &[0; 9]);
         }
@@ -141,11 +181,17 @@ mod tests {
     #[test]
     fn limit_charges_headers_and_padding_even_for_empty_payloads() {
         let mut heap = Heap::new(40);
-        heap.allocate(0, 8).unwrap();
-        assert_eq!(heap.allocate(9, 8), Err(AllocationError::Exhausted));
+        let a = heap.allocate(0, 8).unwrap().as_ptr();
+        assert_eq!(
+            heap.reserve_object(9, 8, 0, [a].into_iter()),
+            Err(AllocationError::Exhausted)
+        );
         assert_eq!(heap.used, 16);
-        heap.allocate(8, 8).unwrap();
-        assert_eq!(heap.allocate(0, 1), Err(AllocationError::Exhausted));
+        let b = heap.allocate(8, 8).unwrap().as_ptr();
+        assert_eq!(
+            heap.reserve_object(0, 1, 0, [a, b].into_iter()),
+            Err(AllocationError::Exhausted)
+        );
         assert_eq!(heap.used, 40);
         assert_eq!(heap.objects.len(), 2);
     }

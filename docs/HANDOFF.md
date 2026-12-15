@@ -1,4 +1,13 @@
-# Phase 4B · Approved by Neon
+# Phase 4C · Approved by Neon
+
+Phase 4B closed locally in `028f920`. Niri (@notniri) authorized Phase 4C and approved `str + str → str` without conversions or string compound assignment. No grammar change. Neon independently verified E-03 and approved Phase 4C.
+
+- Review runtime heap.rs, trace.rs and abi.rs for layout validation, slot provenance, iterative marking, no sweep on error and atomic publication. Review compiler semantic.rs and mir.rs, native lib.rs and support.c for call classification, branch kills, frame cleanup and string handoff. CLI version and tests reflect the new ABI.
+- [E-03](FEASIBILITY.md#phase-4c--e-03) passed locally. Include new experiments/e03 sources and crates/native/tests/e03.rs. Check both negative controls and the caller plus callee live counts. The 4B OOM fixtures initially allowed reclamation. They now retain live inputs or request more than the remaining budget after sweep. The probe fixture doubled its local count to preserve the loop-probe assertion with eight-byte slots.
+- Repeated the Phase 3B locked offline verification block on 2026-12-15. Formatting, check, Clippy with warnings denied, release build, tree, metadata and all 45 archive checksums passed. Both suites passed 75 tests each with zero failed or ignored. No dependency or lockfile change.
+- **HIGH, open:** KRM-006 retains future root coverage obligations. KRM-007 still needs aggregate and E-04 evidence. No Miri runs ([isolated setup proposal](TESTING.md#miri-proposal--owner-approval-required)), automated RustSec or cross-host verification. E-04 through E-06 unrun. Phase 4D authorized by Niri (@notniri).
+
+## Phase 4B · Approved by Neon (historical)
 
 Phase 4A closed in `80d8f53`. KRM-029 (LOW) corrected the E-01/E-02 evidence heading and the duplicated offline flag. Neon approved Phase 4B following manual aliasing review. The owner authorized Phase 4C and E-03 only.
 
@@ -96,8 +105,8 @@ The original review identified 19 findings (0 critical, 9 high, 8 medium, 2 low)
 | KRM-003 | HIGH | Phase 2 approved | Phase 1 / Phase 2 | `SPEC.md`, `TYPE-SYSTEM.md`, `ARCHITECTURE.md`, `TESTING.md` | Phase 1 preserves integer literals losslessly as raw digit slices/spans and preserves grouping parens; numeric range validation implemented in Phase 2. Approved consistent `i64::MIN` semantics regardless of redundant parens. Gate: Phase 1 lossless tests; Phase 2 range/MIN tests. |
 | KRM-004 | MEDIUM | Phase 2 approved | Phase 2 | `SPEC.md`, `TYPE-SYSTEM.md`, `TESTING.md` | Restrict compound assignment `+=` in Alpha to mutable (`var`) integer (`int`/`i64`) variables with integer operands. Gate: Phase 2 type checker rejects immutable or non-integer `+=`. |
 | KRM-005 | MEDIUM | Alias equality tested, Phase 5.5 open | Phase 2+ / Phase 5.5 | `GRAMMAR.ebnf`, `TYPE-SYSTEM.md`, `ROADMAP.md` | Define canonical type equality after alias expansion (`int` == `i64`) and internal parametric type-constructor representation without premature user-defined generic inference. Schedule `Option`/`T?`, `Result`, `?`, basic structs and modules in Phase 5.5 before Phase 6 async networking. Gate: Phase 2 canonical equality; Phase 5.5 end-to-end tests. |
-| KRM-006 | HIGH | Recorded as future gate | Phase 3–4 | `MEMORY-MODEL.md`, `ARCHITECTURE.md`, `adr/002-roots.md`, `TESTING.md` | Define MIR collecting-call classification, MIR root-liveness verification and independent root coverage checks on optimized native code. Gate: `E-02` before Phase 4 and `E-03` in Phase 4. |
-| KRM-007 | HIGH | Recorded as future gate | Phase 3–4 | `ABI.md`, `MEMORY-MODEL.md`, `RUNTIME.md`, `TESTING.md` | Define four-state result-slot lifecycle (pre-call `null`, valid on `status == 0`, `null`/unreadable on nonzero failure, cleared/popped on cleanup); GC must observe only valid pointers or `null`. Gate: Phase 3 MIR check, Phase 4 `E-03`/`E-04`. |
+| KRM-006 | HIGH | Open, E-03 verified by Neon | Phase 3–4 | `MEMORY-MODEL.md`, `ARCHITECTURE.md`, `adr/002-roots.md`, `TESTING.md` | Define MIR collecting-call classification, MIR root-liveness verification and independent root coverage checks on optimized native code. Gate: `E-02` before Phase 4 and `E-03` in Phase 4. |
+| KRM-007 | HIGH | Open, E-04 pending | Phase 3–4 | `ABI.md`, `MEMORY-MODEL.md`, `RUNTIME.md`, `TESTING.md` | Define four-state result-slot lifecycle (pre-call `null`, valid on `status == 0`, `null`/unreadable on nonzero failure, cleared/popped on cleanup); GC must observe only valid pointers or `null`. Gate: Phase 3 MIR check, Phase 4 `E-03`/`E-04`. |
 | KRM-008 | MEDIUM | Phase 3 tested, review pending | Phase 3 | `SECURITY.md`, `RUNTIME.md`, `TYPE-SYSTEM.md`, `ARCHITECTURE.md`, `TESTING.md` | Define native stack exhaustion using OS guard pages plus explicit stack probing for frames exceeding one OS page; overflow is unrecoverable process termination without unwinding. Gate: Phase 3 native stack-probe and overflow tests. |
 | KRM-009 | HIGH | Recorded as future gate | Phase 4 / Deferred ADR 003 | `MEMORY-MODEL.md`, `RUNTIME.md`, `adr/002-roots.md`, `adr/003-multicore-heaps.md` | Single-heap-owner runtime for Alpha only; pass explicit `RuntimeContext*` and keep managed references context-bound/non-`Send` to preserve an independent-heap migration path. Evaluate independent vs shared heaps in deferred ADR 003. Gate: Phase 4 context-API audit; `E-06` before multicore decision. |
 | KRM-010 | HIGH | Recorded as future gate | Phase 6 | `RUNTIME.md`, `TESTING.md` | Distinguish GC safepoints from cooperative scheduler yields; define bounded cooperative execution budgets, scheduler yield checkpoints and cancellation checkpoints. Gate: Phase 6 fairness and cancellation tests. |
@@ -123,7 +132,7 @@ The original review identified 19 findings (0 critical, 9 high, 8 medium, 2 low)
 
 ## Feasibility experiments
 
-All six experiments (`E-01` Native ELF, `E-02` Shadow stack, `E-03` GC stress, `E-04` Native ABI, `E-05` Async GC, `E-06` Multicore) are consolidated in [FEASIBILITY.md](FEASIBILITY.md). E-01 passed locally. E-02 passed locally. E-03 through E-06 are unrun.
+All six experiments (`E-01` Native ELF, `E-02` Shadow stack, `E-03` GC stress, `E-04` Native ABI, `E-05` Async GC, `E-06` Multicore) are consolidated in [FEASIBILITY.md](FEASIBILITY.md). E-01 through E-03 passed locally. E-04 through E-06 are unrun.
 
 ## Phase 1 verification after targeted corrections
 

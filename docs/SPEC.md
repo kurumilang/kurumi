@@ -8,7 +8,7 @@ A source file uses UTF-8 without BOM. Reject malformed bytes at the first invali
 
 Use longest matching punctuation. Identifiers match `[A-Za-z_][A-Za-z_0-9]*`, case-sensitive. Alphabetic terminals in the grammar are reserved as whole words. No other reserved words. Integer tokens consist of one or more ASCII decimal digits, including leading zeros, and are preserved losslessly in the frontend as their original digit slice and byte span without converting to a machine integer width; numeric range validation is deferred to Phase 2 ([static semantics](TYPE-SYSTEM.md)). A sign is a separate token. Adjacent digits and letters split at the first letter and require valid syntax thereafter.
 
-A string begins and ends with ASCII double quotes. Inside, allow Unicode scalar values except U+0000 through U+001F, backslash and double quote. Escapes are `\"` for quote, `\\` for backslash, `\n` for LF, `\r` for CR, `\t` for tab and `\0` for an embedded NUL byte. Report unknown escapes at the backslash and unterminated strings at the opening quote. Braces are literal. No interpolation, implicit normalization or multiline strings.
+A string begins and ends with ASCII double quotes. Inside, allow Unicode scalar values except U+0000 through U+001F, backslash and double quote. Escapes are `\"` for quote, `\\` for backslash, `\n` for LF, `\r` for CR, `\t` for tab and `\0` for an embedded NUL byte. Report unknown escapes at the backslash and unterminated strings at the opening quote. Braces are literal. No interpolation, implicit normalization or multiline strings. Binary `+` on two strings concatenates their UTF-8 bytes in operand order, preserving embedded NUL. It uses the existing additive precedence.
 
 ## Statement boundaries and multiline rules
 

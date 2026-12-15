@@ -26,9 +26,9 @@ Reuse the frontend ceilings. Each of the two semantic tables contains one slot p
 
 Semantic recursion follows syntax bounded by the 128-level parser check. Literal validation uses checked u64 accumulation and can stop at overflow. Semantic errors share the 100-report cap with terminal K0199. No semantic work runs after frontend errors.
 
-## Phase 4B runtime limits
+## Phase 4C runtime limits
 
-See [object accounting](MEMORY-MODEL.md) and [frame obligations](ABI.md). The heap budget is not a process memory bound. Registration checks for duplicate frame addresses by walking the active chain, so its cost is linear in depth. Only the empty entry frame is required by current generated programs. Audit raw storage operations and thread confinement before adding managed lowering.
+See [object accounting](MEMORY-MODEL.md) and [frame obligations](ABI.md). The heap budget is not a process memory bound. Registration checks for duplicate frame addresses by walking the active chain, so its cost is linear in depth. The root plan uses bounded block-by-local live sets. Limit branch-specific root clears to 65,536 per function to bound code expansion. Frame capacity and pointer provenance remain trusted caller obligations. Frequent collections near the heap limit may cause long pauses.
 
 ## Phase 3B native limits
 

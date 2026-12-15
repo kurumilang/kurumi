@@ -383,6 +383,7 @@ impl<'a> Checker<'a> {
                         }
                         (None, Type::Bool)
                     }
+                    Kind::Plus if lhs == Some(Type::Str) => (Some(Type::Str), Type::Str),
                     Kind::Plus | Kind::Minus | Kind::Star | Kind::Slash | Kind::Percent => {
                         (Some(Type::Int), Type::Int)
                     }

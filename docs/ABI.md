@@ -2,7 +2,15 @@
 
 The compiler and runtime share a private versioned contract. Public foreign bindings arrive later. Neither interface is frozen.
 
-## Phase 3B private ABI on Linux x86-64
+## Phase 4C managed values on Linux x86-64
+
+The compiler links a matching private runtime. Rebuild the entire executable after an ABI change. A string argument or result is one header pointer. At offset 8 is the UTF-8 byte length (u64), at 16 the bytes. Literals copy from static data. Concatenation adds two lengths bounded by the native 64 MiB heap, reserves a fresh leaf, then reloads both operand slots. The non-collecting `kr_copy_v1` copies disjoint output bytes without a callback between reservation and initialization. The two inputs may alias. Zero-length ranges need no access. Only print, copy and equality use temporary byte pointers.
+
+The caller clears the result slot before a potentially collecting operation. A string output occupies a distinct registered slot. The callee loads its return value while rooted, leaves its frame and publishes on success without an intervening safepoint. Controlled failures pop the active frame once and leave caller output null. Entry failure never pops. Scalar results use untraced words.
+
+`kr_alloc_refs_v1(context, frame, index, count)` reserves a zeroed reference array with the same publication rules as byte allocation. Each live edge must be null or a valid same-heap header pointer. `kr_collect_v1(context)` runs a synchronous collection. These internal entries support graph and stress fixtures. No source-level collections or public native bindings are exposed.
+
+## Historical Phase 3B private ABI on Linux x86-64
 
 The fixed C entry wrapper calls kr_main_v1 using System V AMD64. Private functions receive the context pointer first, flattened arguments and finally a result address. int is i64, bool is canonical 0/1 i8, unit has no payload, and str is an immutable pointer and u64 UTF-8 byte length. Literal data lasts for the life of the executable. A string result occupies two consecutive eight-byte words. All payloads are copied. The caller zeros 16 bytes for each call, checks the i32 status and reads only successful results. The C entry passes null for the unit result of main.
 

@@ -50,10 +50,11 @@ AI-generated specifications, analysis, documentation and future code must not be
 | 2026-12-15 | Phase 4A closure | OpenAI Codex, authorized by Niri (@notniri) | Commit 80d8f53 preserves E-02, independent approval and both KRM-029 documentation corrections. |
 | 2026-12-15 | Phase 4B implementation | OpenAI Codex | Implemented the private runtime, heap, frame operations, native linkage and tests. The simulated OOM test failed only under optimization. Moved frame storage inside the test closures to prevent shared captures across raw ABI writes. Preserved assertions and reran the targeted release test and both full suites. See [frame access requirements](ABI.md#phase-4b-private-runtime-additions). Initial verification passed 66 tests per profile. Neon identified residual aliasing risk in KRM-030. |
 | 2026-12-15 | KRM-030 correction | OpenAI Codex | Replaced direct reads of registered test storage with raw snapshots derived from the registered pointer. Reviewed runtime tests and native callers, tightened the ABI contract and added a two-slot regression. [Verification](HANDOFF.md) passed 67 tests per profile. Miri unavailable. Neon verified KRM-030 by manual aliasing analysis and approved Phase 4B. Both profiles passed 67 tests. |
+| 2026-12-15 | Phase 4C | OpenAI Codex | Closed approved Phase 4B in 028f920. Implemented marking, sweep, MIR root plans, native string handling and E-03. Adapted pressure and probe fixtures, corrected the caller-root count and ran both [75-test suites](HANDOFF.md). Neon verified E-03 and approved Phase 4C, with 75 tests passing in each profile. |
 
 ## Experimental evidence
 
-[E-01](FEASIBILITY.md) passed locally with the existing experiment lockfile and Cranelift 0.138.1. [E-02](FEASIBILITY.md#phase-4a--e-02-shadow-frames) passed locally. E-03 through E-06 remain unrun.
+[E-01](FEASIBILITY.md) passed locally with the existing experiment lockfile and Cranelift 0.138.1. [E-02](FEASIBILITY.md#phase-4a--e-02-shadow-frames) passed locally. [E-03](FEASIBILITY.md#phase-4c--e-03) verified by Neon. E-04 through E-06 remain unrun. Miri setup proposed only.
 
 ## Owner approval log
 
@@ -67,3 +68,4 @@ AI-generated specifications, analysis, documentation and future code must not be
 | Phase 3B | **Authorized by Niri (@notniri)** | Approved after targeted review. Phase 4A subsequently approved. |
 | Phase 4A | **Authorized by Niri (@notniri)** | Isolated E-02 approved after review. |
 | Phase 4B | **Approved by Neon** | Runtime and heap foundation only. No tracing or E-03 through E-06. |
+| Phase 4C | **Authorized by Niri (@notniri)** | Single-owner tracing collector, E-03 and managed UTF-8 strings. Explicitly approved `str + str`, no conversions, integer-only `+=`. |

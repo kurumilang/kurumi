@@ -203,10 +203,10 @@ fn stack_probes_and_exhaustion() {
     let p = Project::new("stack");
     for release in [false, true] {
         let mut src = String::from("fn main(){\n");
-        for i in 0..750 {
+        for i in 0..1500 {
             src.push_str(&format!("let v{i}={i}\n"));
         }
-        src.push_str("if v749==749 {print(\"ok\")} }");
+        src.push_str("if v1499==1499 {print(\"ok\")} }");
         let bin = p.build(&src, release);
         let out = Command::new("objdump")
             .arg("-d")
@@ -294,4 +294,45 @@ fn relative_output_survives_collision_without_staging_files() {
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(fs::read(path).unwrap(), original);
     assert_eq!(fs::read_dir(project.0.as_path()).unwrap().count(), 2);
+}
+
+#[test]
+fn managed_strings_and_branch_joins() {
+    let p = Project::new("managed");
+    p.compare(
+        r#"fn main(){
+        let x = choose(true, "İ" + "\0", "unused")
+        let y = choose(false, "", "🦀")
+        var s = x + y
+        s = s + s
+        if s == "İ\0🦀İ\0🦀" && x != y { print("" + s + "") }
+        print(x)
+    }
+    fn choose(flag:bool, a:str, b:str)->str{
+        var result = b
+        if flag { result = a + "" } else { result = "" + result }
+        return result
+    }"#,
+        0,
+        "İ\0🦀İ\0🦀\nİ\0\n".as_bytes(),
+        "",
+    );
+}
+
+#[test]
+fn native_heap_pressure_and_live_input_exhaustion() {
+    let p = Project::new("pressure");
+    let mut src = String::from("fn main(){var x=\"a\"\n");
+    // At 32 MiB, cumulative charges including headers exceed 64 MiB.
+    // Reclaiming earlier values must leave both reads of x valid.
+    src.push_str(&"x=x+x\n".repeat(25));
+    src.push_str("if x!=\"\" {print(\"collected\")}\n");
+    let offset = src.len() + 3;
+    src.push_str("x=x+x\nprint(x)}");
+    p.compare(
+        &src,
+        70,
+        b"collected\n",
+        &format!("runtime error at byte {offset}: heap exhausted\n"),
+    );
 }

@@ -44,3 +44,27 @@ Large-frame tests inspect a 750-binding prologue for probe steps, stores and a l
 - **Resources and async (Phase 6 / E-05)** — use deterministic clocks and controlled wakeups. Force collection across suspension, cancellation, timeouts, late callbacks and shutdown (E-05). Verify cooperative execution budgets and scheduler yield vs GC safepoint separation (KRM-010), task-group error selection determinism/policy (KRM-011), deadlock-free unregister/drain and late/duplicate completion handling (KRM-013), exactly-once close, no stale generation reuse, no orphan tasks and bounded queues. Inject blocked workers, failed cleanup and simultaneous child errors.
 - **FFI (Phase 4–7 / E-04)** — compile C fixtures to compare sizes, alignment, offsets and actual calls. Test `(null, 0)` empty buffers before slice construction (KRM-012), invalid lengths, alignment violations, malformed text, allocator mismatch prevention, result slot zero/failure states (KRM-007), callback draining (KRM-013) and panic/foreign-exception containment in subprocesses (KRM-014). Apply Miri to supported Rust-only pieces and sanitizers where instrumented. Neither proves correctness of arbitrary emitted machine code.
 - **Release** — audit locked dependencies, runtime linkage and licenses. Measure clean and warm compile times, startup, binary size, peak memory, allocation rate, GC pauses, CPU, task throughput and network latency under equivalent workloads. Record hardware, tools, flags, sample counts, medians and tails. No performance claims without reproducible data.
+
+## Phase 4C
+
+Run [E-03](FEASIBILITY.md#phase-4c--e-03) and both full suites. The CLI pressure case doubles a string to 32 MiB, forcing reclamation under the 64 MiB default. The next doubling must return 70 with its byte offset. The runtime also traces a 16,384-node chain on a 128 KiB thread stack. Inspect frame slots only as specified by [the private ABI](ABI.md).
+
+### Miri proposal · owner approval required
+
+Neither rustup nor cargo-miri is installed. No setup commands below have been executed. Allow roughly 3–5 GiB for a minimal nightly, components, downloads, sysroot and test artifacts as a planning allowance, not a measured minimum (664 GiB free locally). Use a separate shell from the repository root and a verified Linux x86-64 [rustup-init](https://rust-lang.github.io/rustup/installation/other.html) binary. Use an empty directory for [isolated toolchain state](https://rust-lang.github.io/rustup/environment-variables.html).
+
+```sh
+base=$(mktemp -d "$PWD/target/miri.XXXXXX")
+export RUSTUP_HOME="$base/rustup" CARGO_HOME="$base/cargo"
+export CARGO_TARGET_DIR="$base/build" XDG_CACHE_HOME="$base/cache"
+./rustup-init -y --no-modify-path --default-toolchain none
+export PATH="$CARGO_HOME/bin:$PATH"
+rustup toolchain install nightly --profile minimal --component miri,rust-src
+rustc +nightly -Vv
+cargo +nightly miri setup
+MIRIFLAGS='' cargo +nightly miri test --locked -p kurumi-runtime --lib
+MIRIFLAGS='-Zmiri-tree-borrows' cargo +nightly miri test --locked -p kurumi-runtime --lib
+du -sh "$base"
+```
+
+Initial setup and Cargo resolution in a fresh home may require network access. Record the working nightly date and pin it for repeat runs. If the nightly lacks Miri, select a dated nightly providing both components. Confirm the default alias model and flags against that build's [Miri documentation](https://github.com/rust-lang/miri). Stacked Borrows and Tree Borrows are experimental. Runtime tests exercise Rust paths only. Generated code, native C and arbitrary caller behavior remain outside this check.

@@ -18,22 +18,33 @@ extern int32_t kr_main_v1(struct Context *, void *);
 int32_t kr_fail_v1(struct Context *ctx, int64_t kind, uint64_t offset) {
     (void)ctx;
     const char *message = kind == 1 ? "integer overflow" :
-                          kind == 2 ? "zero divisor" : "output failed";
+                          kind == 2 ? "zero divisor" :
+                          kind == 4 ? "heap exhausted" :
+                          kind == 5 ? "invalid allocation" : "output failed";
     fprintf(stderr, "runtime error at byte %" PRIu64 ": %s\n", offset, message);
     return 70;
 }
 
 int32_t kr_print_v1(struct Context *ctx, const unsigned char *bytes,
                     uint64_t length, uint64_t offset) {
-    if (fwrite(bytes, 1, length, stdout) != length ||
+    if ((length && fwrite(bytes, 1, length, stdout) != length) ||
         fputc('\n', stdout) == EOF || fflush(stdout) == EOF)
         return kr_fail_v1(ctx, 3, offset);
     return 0;
 }
 
+// The output is a fresh byte allocation of exactly n + m bytes. No
+// allocation or callback may occur between reservation and this copy.
+int32_t kr_copy_v1(unsigned char *out, const unsigned char *a, uint64_t n,
+                   const unsigned char *b, uint64_t m) {
+    if (n) memcpy(out, a, n);
+    if (m) memcpy(out + n, b, m);
+    return 0;
+}
+
 int32_t kr_equal_v1(const unsigned char *a, uint64_t n,
                     const unsigned char *b, uint64_t m) {
-    return n == m && memcmp(a, b, n) == 0;
+    return n == m && (n == 0 || memcmp(a, b, n) == 0);
 }
 
 static int32_t run(struct Context *ctx, void *out) {

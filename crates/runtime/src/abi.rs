@@ -128,6 +128,47 @@ extern "C" fn kr_leave_v1(ctx: *mut RuntimeContext, frame: *mut Frame) -> i32 {
     })
 }
 
+impl RuntimeContext {
+    // Called only while on_owner excludes mutator access. The chain is acyclic
+    // because enter rejects duplicates and only leave removes a linked frame.
+    fn split(&mut self) -> (&mut Heap, impl Iterator<Item = *mut Header> + '_) {
+        let mut frame = self.top;
+        let mut index = 0;
+        let roots = std::iter::from_fn(move || {
+            while !frame.is_null() {
+                // SAFETY: registered, pinned, initialized storage. Copy slots
+                // using the registered pointer, never borrow the backing frame.
+                unsafe {
+                    if index < (*frame).count {
+                        let slot = frame.add(1).cast::<*mut Header>().add(index);
+                        index += 1;
+                        return Some(slot.read());
+                    }
+                    frame = (*frame).previous;
+                    index = 0;
+                }
+            }
+            None
+        });
+        (&mut self.heap, roots)
+    }
+}
+
+fn failure(error: AllocationError) -> i32 {
+    match error {
+        AllocationError::InvalidLayout => INVALID,
+        AllocationError::Exhausted => EXHAUSTED,
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn kr_collect_v1(ctx: *mut RuntimeContext) -> i32 {
+    on_owner(ctx, |rt| {
+        let (heap, roots) = rt.split();
+        heap.collect(roots).err().map_or(0, failure)
+    })
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn kr_alloc_v1(
     ctx: *mut RuntimeContext,
@@ -136,30 +177,56 @@ extern "C" fn kr_alloc_v1(
     bytes: usize,
     align: usize,
 ) -> i32 {
+    allocate(ctx, frame, index, bytes, align, 0)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn kr_alloc_refs_v1(
+    ctx: *mut RuntimeContext,
+    frame: *mut Frame,
+    index: usize,
+    count: usize,
+) -> i32 {
+    let Some(bytes) = count.checked_mul(size_of::<*mut Header>()) else {
+        return INVALID;
+    };
+    allocate(ctx, frame, index, bytes, align_of::<*mut Header>(), count)
+}
+
+fn allocate(
+    ctx: *mut RuntimeContext,
+    frame: *mut Frame,
+    index: usize,
+    bytes: usize,
+    align: usize,
+    references: usize,
+) -> i32 {
     on_owner(ctx, |runtime| {
         let top = runtime.top;
         if top.is_null() || top != frame {
             return INVALID;
         }
-        // SAFETY: enter initialized all slots in this live, exclusive frame.
-        // The header stays immutable while registered. No caller borrows the
-        // destination during the operation.
+        // SAFETY: the initialized top frame remains registered until leave.
+        // Keep a raw pointer, not a mutable borrow, while tracing this slot.
         let slot = unsafe {
             if index >= (*top).count {
                 return INVALID;
             }
-            &mut *top.add(1).cast::<*mut Header>().add(index)
+            let slot = top.add(1).cast::<*mut Header>().add(index);
+            if !slot.read().is_null() {
+                return INVALID;
+            }
+            slot
         };
-        if !slot.is_null() {
-            return INVALID;
-        }
-        match runtime.heap.allocate(bytes, align) {
+        let (heap, roots) = runtime.split();
+        match heap.reserve_object(bytes, align, references, roots) {
             Ok(address) => {
-                *slot = address.as_ptr();
+                // SAFETY: tracing has finished and cannot move the frame.
+                // No callback or safepoint occurs before publication.
+                unsafe { slot.write(address.as_ptr()) };
                 0
             }
-            Err(AllocationError::InvalidLayout) => INVALID,
-            Err(AllocationError::Exhausted) => EXHAUSTED,
+            Err(error) => failure(error),
         }
     })
 }
@@ -228,7 +295,8 @@ mod tests {
             assert_eq!(kr_leave_v1(ctx, b), INVALID);
             assert_eq!(kr_alloc_v1(ctx, a, 0, 1, 8), INVALID);
             assert_eq!(roots()[0], saved);
-            let failure = kr_alloc_v1(ctx, a, 1, 0, 8);
+            // Even after reclaiming the inner frame’s object, 24 + 24 exceeds 40.
+            let failure = kr_alloc_v1(ctx, a, 1, 8, 8);
             assert_eq!(failure, EXHAUSTED);
             assert!(roots()[1].is_null());
             assert_eq!(kr_leave_v1(ctx, a), 0);
@@ -332,3 +400,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../experiments/e03/graph.rs"]
+mod graph;
