@@ -1,4 +1,4 @@
-use crate::{Ast, Diagnostic, Kind, NodeId, Span, Syntax, diagnostic::Reports};
+use crate::{Ast, Diagnostic, Field, Kind, Layout, NodeId, Span, Syntax, diagnostic::Reports};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -7,17 +7,7 @@ pub enum Type {
     Bool,
     Str,
     Unit,
-}
-
-impl Type {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Int => "int",
-            Self::Bool => "bool",
-            Self::Str => "str",
-            Self::Unit => "unit",
-        }
-    }
+    Struct(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +20,9 @@ pub enum Symbol {
 /// Function nodes store their result type. Failed inference leaves a type absent.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Semantics {
+    pub layouts: Vec<Layout>,
+    pub projections: BTreeMap<NodeId, usize>,
+    pub initializers: BTreeMap<NodeId, Vec<usize>>,
     pub types: Vec<Option<Type>>,
     pub resolutions: Vec<Option<Symbol>>,
 }
@@ -49,14 +42,45 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
         ast,
         reports,
         facts: Semantics {
+            layouts: Vec::new(),
+            projections: BTreeMap::new(),
+            initializers: BTreeMap::new(),
             types: vec![None; ast.nodes.len()],
             resolutions: vec![None; ast.nodes.len()],
         },
         visible: BTreeMap::from([("print", Symbol::Print)]),
         locals: Vec::new(),
     };
+    for &id in &ast.roots {
+        let name = match ast.nodes[id].syntax {
+            Syntax::Function { name, .. } => name,
+            Syntax::Struct { name, .. } => {
+                if c.facts.layouts.len() == crate::layout::MAX_STRUCTS {
+                    c.reports
+                        .push(Diagnostic::limit(name, "canonical type limit exceeded"));
+                    return c.facts;
+                }
+                c.facts.types[id] = Some(Type::Struct(c.facts.layouts.len()));
+                c.facts.layouts.push(Layout {
+                    name,
+                    fields: Vec::new(),
+                    width: [0; 2],
+                    depth: 0,
+                });
+                name
+            }
+            _ => unreachable!("checked declaration"),
+        };
+        c.declare(name, id, false);
+        if c.reports.stopped() {
+            return c.facts;
+        }
+    }
     // Signatures refer to parameter nodes directly. Recursive calls never visit another body.
     for &id in &ast.roots {
+        if c.reports.stopped() {
+            return c.facts;
+        }
         let Syntax::Function {
             name,
             params,
@@ -64,12 +88,25 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
             ..
         } = &ast.nodes[id].syntax
         else {
-            unreachable!("syntax-checked function")
+            if let Syntax::Struct { fields, .. } = &ast.nodes[id].syntax {
+                let Some(Type::Struct(index)) = c.facts.types[id] else {
+                    unreachable!()
+                };
+                let mut names = std::collections::BTreeSet::new();
+                for &(label, t) in fields {
+                    if !names.insert(c.slice(label)) {
+                        c.error("K1102", label, "duplicate field");
+                    }
+                    let ty = c.annotation(t);
+                    c.facts.layouts[index].fields.push(Field {
+                        name: label,
+                        ty,
+                        offset: [0; 2],
+                    });
+                }
+            }
+            continue;
         };
-        c.declare(*name, id, false);
-        if c.reports.stopped() {
-            return c.facts;
-        }
         let ty = result.map_or(Type::Unit, |t| c.annotation(t));
         c.facts.types[id] = Some(ty);
         for &param in params {
@@ -86,7 +123,12 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
             );
         }
     }
-    if !c.visible.contains_key("main") {
+    if let Err(d) = crate::layout::resolve(&mut c.facts.layouts) {
+        c.reports.push(d);
+        return c.facts;
+    }
+    if !matches!(c.visible.get("main"),Some(Symbol::Declaration(id)) if matches!(ast.nodes[*id].syntax,Syntax::Function{..}))
+    {
         c.error(
             "K1008",
             Span {
@@ -104,7 +146,7 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
             name, params, body, ..
         } = &ast.nodes[id].syntax
         else {
-            unreachable!("syntax-checked function")
+            continue;
         };
         for &param in params {
             if c.reports.stopped() {
@@ -139,7 +181,17 @@ impl<'a> Checker<'a> {
             "str" => Type::Str,
             "bool" => Type::Bool,
             "unit" => Type::Unit,
-            _ => unreachable!("parser accepts only core types"),
+            name => {
+                if let Some(Symbol::Declaration(target)) = self.visible.get(name)
+                    && matches!(self.ast.nodes[*target].syntax, Syntax::Struct { .. })
+                    && let Some(ty) = self.facts.types[*target]
+                {
+                    ty
+                } else {
+                    self.error("K1003", self.ast.nodes[id].span, "unknown type");
+                    return Type::Unit;
+                }
+            }
         };
         self.facts.types[id] = Some(ty);
         ty
@@ -149,6 +201,23 @@ impl<'a> Checker<'a> {
         self.reports.push(Diagnostic::error(code, span, message));
     }
 
+    fn type_name(&self, ty: Type) -> &str {
+        match ty {
+            Type::Int => "int",
+            Type::Str => "str",
+            Type::Bool => "bool",
+            Type::Unit => "unit",
+            Type::Struct(i) => {
+                let name = self.slice(self.facts.layouts[i].name);
+                if name.len() > 120 {
+                    "struct (name omitted)"
+                } else {
+                    name
+                }
+            }
+        }
+    }
+
     fn require(&mut self, span: Span, expected: Type, actual: Option<Type>) {
         if let Some(actual) = actual
             && actual != expected
@@ -156,19 +225,28 @@ impl<'a> Checker<'a> {
             self.reports.push(Diagnostic::error(
                 "K1001",
                 span,
-                format!("expected {}, found {}", expected.name(), actual.name()),
+                format!(
+                    "expected {}, found {}",
+                    self.type_name(expected),
+                    self.type_name(actual)
+                ),
             ));
         }
     }
 
     fn declare(&mut self, name: Span, id: NodeId, local: bool) {
         let key = self.slice(name);
+        if matches!(key, "Option" | "Result" | "Some" | "None" | "Ok" | "Err") {
+            self.error("K1100", name, "cannot shadow a reserved prelude name");
+            return;
+        }
         let symbol = Symbol::Declaration(id);
         if let Some(&prior) = self.visible.get(key) {
             let mut d = Diagnostic::error("K1002", name, "name is already in scope");
             if let Symbol::Declaration(previous) = prior {
                 let span = match self.ast.nodes[previous].syntax {
                     Syntax::Function { name, .. }
+                    | Syntax::Struct { name, .. }
                     | Syntax::Parameter { name, .. }
                     | Syntax::Binding { name, .. } => name,
                     _ => unreachable!("only declarations enter scope"),
@@ -205,11 +283,14 @@ impl<'a> Checker<'a> {
 
     fn variable(&mut self, id: NodeId, name: Span) -> Option<NodeId> {
         if let Symbol::Declaration(target) = self.resolve(id, name)?
-            && !matches!(self.ast.nodes[target].syntax, Syntax::Function { .. })
+            && matches!(
+                self.ast.nodes[target].syntax,
+                Syntax::Parameter { .. } | Syntax::Binding { .. }
+            )
         {
             return Some(target);
         }
-        self.error("K1004", name, "expected a variable, found a function");
+        self.error("K1004", name, "expected a variable");
         None
     }
 
@@ -287,11 +368,77 @@ impl<'a> Checker<'a> {
         returned
     }
 
+    fn field(&mut self, ty: Type, label: Span) -> Option<(usize, Type)> {
+        if let Type::Struct(i) = ty
+            && let Some((index, field)) = self.facts.layouts[i]
+                .fields
+                .iter()
+                .enumerate()
+                .find(|(_, f)| self.slice(f.name) == self.slice(label))
+        {
+            return Some((index, field.ty));
+        }
+        self.error("K1102", label, "no such field on this type");
+        None
+    }
+
+    fn construct(&mut self, id: NodeId, name: Span, fields: &[(Span, NodeId)]) -> Option<Type> {
+        let Some(Symbol::Declaration(target)) = self.facts.resolutions[id] else {
+            self.error("K1102", name, "expected a struct constructor");
+            return None;
+        };
+        if !matches!(self.ast.nodes[target].syntax, Syntax::Struct { .. }) {
+            self.error(
+                "K1102",
+                name,
+                "only struct constructors accept labeled fields",
+            );
+            return None;
+        }
+        let ty = self.facts.types[target]?;
+        let Type::Struct(i) = ty else { unreachable!() };
+        let mut seen = [false; 64];
+        let mut order = Vec::with_capacity(fields.len());
+        for &(label, value) in fields {
+            if self.reports.stopped() {
+                return None;
+            }
+            let actual = self.expr(value, false);
+            if let Some((index, expected)) = self.field(ty, label) {
+                if seen[index] {
+                    self.error("K1102", label, "duplicate initializer");
+                }
+                seen[index] = true;
+                order.push(index);
+                self.require(self.ast.nodes[value].span, expected, actual);
+            }
+        }
+        if let Some(field) = self.facts.layouts[i]
+            .fields
+            .iter()
+            .enumerate()
+            .find(|(j, _)| !seen[*j])
+        {
+            let mut d = Diagnostic::error("K1102", name, "missing field initializer");
+            d.related = Some((field.1.name, "field declared here"));
+            self.reports.push(d);
+        }
+        self.facts.initializers.insert(id, order);
+        Some(ty)
+    }
+
     fn call(&mut self, id: NodeId, name: Span, args: &[NodeId]) -> Option<Type> {
         let ast = self.ast;
         let (params, result) = match self.resolve(id, name) {
             Some(Symbol::Print) => (None, Some(Type::Unit)),
             Some(Symbol::Declaration(function)) => match &ast.nodes[function].syntax {
+                Syntax::Struct { .. } => {
+                    if !args.is_empty() {
+                        self.error("K1102", name, "struct fields require labels");
+                        return None;
+                    }
+                    return self.construct(id, name, &[]);
+                }
                 Syntax::Function { params, .. } => {
                     (Some(params.as_slice()), self.facts.types[function])
                 }
@@ -338,6 +485,17 @@ impl<'a> Checker<'a> {
         let ast = self.ast;
         let node = &ast.nodes[id];
         let ty = match &node.syntax {
+            Syntax::Unit => Some(Type::Unit),
+            Syntax::Construct { name, fields } => {
+                self.resolve(id, *name)?;
+                self.construct(id, *name, fields)
+            }
+            Syntax::Project { base, field } => {
+                let ty = self.expr(*base, false)?;
+                let (index, ty) = self.field(ty, *field)?;
+                self.facts.projections.insert(id, index);
+                Some(ty)
+            }
             Syntax::Integer => {
                 // Only grouping may carry the extra magnitude through a unary minus.
                 let max = (i64::MAX as u64).saturating_add(u64::from(allow_min));
@@ -376,7 +534,11 @@ impl<'a> Checker<'a> {
                     Kind::Or | Kind::And => (Some(Type::Bool), Type::Bool),
                     Kind::Lt | Kind::Le | Kind::Gt | Kind::Ge => (Some(Type::Int), Type::Bool),
                     Kind::Eq | Kind::Ne => {
-                        if lhs == Some(Type::Unit) || rhs == Some(Type::Unit) {
+                        if matches!(lhs, Some(Type::Struct(_)))
+                            || matches!(rhs, Some(Type::Struct(_)))
+                        {
+                            self.error("K1011", op.span, "struct values cannot be compared");
+                        } else if lhs == Some(Type::Unit) || rhs == Some(Type::Unit) {
                             self.error("K1011", op.span, "unit values cannot be compared");
                         } else if let Some(expected) = lhs {
                             self.require(ast.nodes[*right].span, expected, rhs);

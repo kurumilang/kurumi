@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod placement;
 use cranelift_codegen::{
     CodegenError,
     ir::{
@@ -16,9 +17,10 @@ use cranelift_module::{
 };
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use kurumi_compiler::{
-    CompileError, Kind, Type,
+    CompileError, Kind, Layout, Type,
     mir::{Exit, Function, Instruction, Local, Op, Program},
 };
+use placement::Placement;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -32,6 +34,8 @@ struct Symbols {
     equal: FuncId,
     enter: FuncId,
     leave: FuncId,
+    fatal: FuncId,
+    words: FuncId,
     alloc: FuncId,
     copy: FuncId,
 }
@@ -55,6 +59,11 @@ fn classify(error: Box<dyn std::error::Error>) -> CompileError {
 }
 
 fn emit(program: &Program, release: bool) -> Result<Vec<u8>> {
+    let placements = program
+        .functions
+        .iter()
+        .map(|f| Placement::new(f, &program.layouts))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
     let mut flags = settings::builder();
     flags.set("opt_level", if release { "speed" } else { "none" })?;
     flags.set("is_pic", "true")?;
@@ -78,6 +87,8 @@ fn emit(program: &Program, release: bool) -> Result<Vec<u8>> {
         fail: import("kr_fail_v1", 3)?,
         equal: import("kr_equal_v1", 4)?,
         enter: import("kr_enter_v1", 3)?,
+        fatal: import("kr_fatal_v1", 1)?,
+        words: import("kr_words_v1", 3)?,
         leave: import("kr_leave_v1", 2)?,
         alloc: import("kr_alloc_v1", 5)?,
         copy: import("kr_copy_v1", 5)?,
@@ -92,18 +103,21 @@ fn emit(program: &Program, release: bool) -> Result<Vec<u8>> {
             }
         }
         sig.params.push(AbiParam::new(I64)); // result address
+        if matches!(f.result, Type::Struct(_)) {
+            sig.params.push(AbiParam::new(I64));
+        }
         sig.returns.push(AbiParam::new(I32));
         let id = if i == program.entry {
             module.declare_function("kr_main_v1", Linkage::Export, &sig)?
         } else {
-            module.declare_function(&format!("kr_fn_{i}"), Linkage::Local, &sig)?
+            module.declare_function(&format!("kr_fn_v2_{i}"), Linkage::Local, &sig)?
         };
         ids.functions.push(id);
     }
 
     let mut ctx = module.make_context();
     let mut builders = FunctionBuilderContext::new();
-    for (f, &id) in program.functions.iter().zip(&ids.functions) {
+    for ((f, &id), placement) in program.functions.iter().zip(&ids.functions).zip(placements) {
         ctx.func.signature = module
             .declarations()
             .get_function_decl(id)
@@ -116,29 +130,11 @@ fn emit(program: &Program, release: bool) -> Result<Vec<u8>> {
         let params = b.block_params(blocks[0]).to_vec();
         let context = params[0];
         let output = params[params.len() - 1];
-        let plans = f.root_plan()?;
-        // Registered words are contiguous. Scalar locals never appear in the
-        // traced prefix. The MIR limit bounds the whole frame to 128 KiB + 16.
-        let count = f.locals.iter().filter(|&&t| t == Type::Str).count();
-        let mut root = 0;
-        let mut scalar = count;
-        let offsets = f
-            .locals
-            .iter()
-            .map(|ty| {
-                let next = if *ty == Type::Str {
-                    &mut root
-                } else {
-                    &mut scalar
-                };
-                let offset = 16 + *next * 8;
-                *next += 1;
-                offset as i32
-            })
-            .collect();
+        let plans = f.root_plan(&program.layouts)?;
+        let count = placement.roots();
         let frame = b.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
-            (16 + f.locals.len() * 8) as u32,
+            placement.bytes(),
             3,
         ));
         let base = b.ins().stack_addr(I64, frame, 0);
@@ -149,18 +145,27 @@ fn emit(program: &Program, release: bool) -> Result<Vec<u8>> {
             frame,
             context,
             f,
-            offsets,
+            placement,
+            layouts: &program.layouts,
             base,
             has_roots: count != 0,
         };
         if count != 0 {
             let n = emitter.b.ins().iconst(I64, count as i64);
             let status = emitter.call(ids.enter, &[context, base, n]);
-            emitter.frame_status(status);
+            emitter.frame_status(status, None);
         }
         let mut arg = 1;
         for (local, &ty) in f.locals[..f.arity].iter().enumerate() {
-            if ty != Type::Unit {
+            if matches!(ty, Type::Struct(_)) {
+                for (part, n) in ty.width(&program.layouts).into_iter().enumerate() {
+                    if n != 0 {
+                        let to = emitter.addr(local, part, 0);
+                        emitter.words(to, Some(params[arg + part]), n);
+                    }
+                }
+                arg += 2;
+            } else if ty != Type::Unit {
                 emitter.store(local, params[arg]);
                 arg += 1;
             }
@@ -183,13 +188,31 @@ fn emit(program: &Program, release: bool) -> Result<Vec<u8>> {
                     emitter.b.ins().brif(v, blocks[yes], &[], blocks[no], &[]);
                 }
                 Exit::Return(result) => {
+                    if let Some(x) = result
+                        && matches!(f.result, Type::Struct(_))
+                    {
+                        let addresses = [params[params.len() - 2], output];
+                        for (part, n) in f.result.width(&program.layouts).into_iter().enumerate() {
+                            if n != 0 {
+                                let from = emitter.addr(x, part, 0);
+                                emitter.words(addresses[part], Some(from), n);
+                            }
+                        }
+                        if emitter.has_roots {
+                            let status = emitter.call(ids.leave, &[context, base]);
+                            emitter.frame_status(status, Some(addresses));
+                        }
+                        let ok = emitter.b.ins().iconst(I32, 0);
+                        emitter.b.ins().return_(&[ok]);
+                        continue;
+                    }
                     let value = result
                         .filter(|_| f.result != Type::Unit)
                         .map(|local| emitter.load(local));
                     // Leave cannot collect. Publish only after successful cleanup.
                     if emitter.has_roots {
                         let status = emitter.call(ids.leave, &[context, base]);
-                        emitter.frame_status(status);
+                        emitter.frame_status(status, None);
                     }
                     if let Some(v) = value {
                         emitter.b.ins().store(MemFlagsData::new(), v, output, 0);
@@ -210,6 +233,7 @@ fn emit(program: &Program, release: bool) -> Result<Vec<u8>> {
 fn parts(ty: Type) -> &'static [cranelift_codegen::ir::Type] {
     match ty {
         Type::Unit => &[],
+        Type::Struct(_) => &[I64, I64],
         Type::Int | Type::Str => &[I64],
         Type::Bool => &[I8],
     }
@@ -220,7 +244,6 @@ enum Failure {
     Overflow(usize),
     ZeroDivisor(usize),
     Propagate(Value),
-    Frame(Value),
 }
 
 struct Emitter<'a, 'b> {
@@ -228,7 +251,8 @@ struct Emitter<'a, 'b> {
     module: &'b mut ObjectModule,
     ids: &'b Symbols,
     frame: StackSlot,
-    offsets: Vec<i32>,
+    placement: Placement,
+    layouts: &'b [Layout],
     base: Value,
     has_roots: bool,
     context: Value,
@@ -236,21 +260,80 @@ struct Emitter<'a, 'b> {
 }
 
 impl Emitter<'_, '_> {
+    fn offset(&self, x: Local) -> i32 {
+        self.placement
+            .offset(x, usize::from(self.f.locals[x] == Type::Str))
+    }
+    fn addr(&mut self, x: Local, part: usize, word: usize) -> Value {
+        let offset = self.placement.offset(x, part) + (word * 8) as i32;
+        self.b.ins().stack_addr(I64, self.frame, offset)
+    }
+    fn words(&mut self, to: Value, from: Option<Value>, n: usize) {
+        if n == 0 {
+            return;
+        }
+        let src = from.unwrap_or_else(|| self.b.ins().iconst(I64, 0));
+        let len = self.b.ins().iconst(I64, n as i64);
+        self.call(self.ids.words, &[to, src, len]);
+    }
+    fn transfer(&mut self, src: Local, from: [usize; 2], dest: Local, to: [usize; 2], ty: Type) {
+        for (part, n) in ty.width(self.layouts).into_iter().enumerate() {
+            if n == 0 {
+                continue;
+            }
+            let source = self.addr(src, part, from[part]);
+            let target = self.addr(dest, part, to[part]);
+            if ty == Type::Bool {
+                let v = if self.f.locals[src] == Type::Bool {
+                    let b = self.load(src);
+                    self.b.ins().uextend(I64, b)
+                } else {
+                    self.b.ins().load(I64, MemFlagsData::new(), source, 0)
+                };
+                if self.f.locals[dest] == Type::Bool {
+                    let b = self.b.ins().ireduce(I8, v);
+                    self.store(dest, b);
+                } else {
+                    self.b.ins().store(MemFlagsData::new(), v, target, 0);
+                }
+            } else {
+                self.words(target, Some(source), n);
+            }
+        }
+    }
+    fn range_args(&mut self, x: Local, output: bool, values: &mut Vec<Value>) {
+        for (part, n) in self.f.locals[x].width(self.layouts).into_iter().enumerate() {
+            if n == 0 {
+                values.push(self.b.ins().iconst(I64, 0));
+            } else {
+                let addr = self.addr(x, part, 0);
+                if output {
+                    self.words(addr, None, n);
+                }
+                values.push(addr);
+            }
+        }
+    }
     fn load(&mut self, local: Local) -> Value {
         let ty = parts(self.f.locals[local])[0];
-        self.b
-            .ins()
-            .stack_load(I64, ty, self.frame, self.offsets[local])
+        let offset = self.offset(local);
+        self.b.ins().stack_load(I64, ty, self.frame, offset)
     }
     fn store(&mut self, local: Local, value: Value) {
-        self.b
-            .ins()
-            .stack_store(I64, value, self.frame, self.offsets[local]);
+        let offset = self.offset(local);
+        self.b.ins().stack_store(I64, value, self.frame, offset);
     }
     fn clear(&mut self, dead: &[Local]) {
         for &x in dead {
-            let zero = self.b.ins().iconst(I64, 0);
-            self.store(x, zero);
+            let n = self.f.locals[x].width(self.layouts)[1];
+            if n == 1 {
+                let zero = self.b.ins().iconst(I64, 0);
+                let offset = self.placement.offset(x, 1);
+                self.b.ins().stack_store(I64, zero, self.frame, offset);
+            } else if n > 1 {
+                let dest = self.addr(x, 1, 0);
+                self.words(dest, None, n);
+            }
         }
     }
     fn string(&mut self, local: Local) -> (Value, Value) {
@@ -260,10 +343,8 @@ impl Emitter<'_, '_> {
     }
     fn allocate(&mut self, dest: Local, len: Value, at: usize) -> Value {
         self.clear(&[dest]);
-        let index = self
-            .b
-            .ins()
-            .iconst(I64, i64::from((self.offsets[dest] - 16) / 8));
+        let offset = self.offset(dest);
+        let index = self.b.ins().iconst(I64, i64::from((offset - 16) / 8));
         let align = self.b.ins().iconst(I64, 1);
         let status = self.call(
             self.ids.alloc,
@@ -285,12 +366,21 @@ impl Emitter<'_, '_> {
         self.b.ins().brif(failed, fail, &[], ok, &[]);
         self.b.switch_to_block(fail);
         let code = match failure {
-            Failure::Propagate(status) | Failure::Frame(status) => status,
+            Failure::Propagate(status) => {
+                // A generated callee already detached before returning 71.
+                let fatal = self.b.ins().icmp_imm_s(IntCC::Equal, status, 71);
+                let terminal = self.b.create_block();
+                let controlled = self.b.create_block();
+                self.b.ins().brif(fatal, terminal, &[], controlled, &[]);
+                self.b.switch_to_block(terminal);
+                self.b.ins().return_(&[status]);
+                self.b.switch_to_block(controlled);
+                status
+            }
             Failure::Allocation(status, at) => {
-                let exhausted = self.b.ins().icmp_imm_s(IntCC::Equal, status, 70);
-                let oom = self.b.ins().iconst(I64, 4);
-                let invalid = self.b.ins().iconst(I64, 5);
-                let kind = self.b.ins().select(exhausted, oom, invalid);
+                let invalid = self.b.ins().icmp_imm_s(IntCC::NotEqual, status, 70);
+                self.reject_if(invalid, None);
+                let kind = self.b.ins().iconst(I64, 4);
                 let pos = self.b.ins().iconst(I64, at as i64);
                 self.call(self.ids.fail, &[self.context, kind, pos]);
                 status
@@ -306,20 +396,31 @@ impl Emitter<'_, '_> {
                 self.call(self.ids.fail, &[self.context, kind, pos])
             }
         };
-        if self.has_roots && !matches!(failure, Failure::Frame(_)) {
+        if self.has_roots {
             let cleanup = self.call(self.ids.leave, &[self.context, self.base]);
-            let failed = self.b.ins().icmp_imm_s(IntCC::NotEqual, cleanup, 0);
-            let result = self.b.ins().select(failed, cleanup, code);
-            self.b.ins().return_(&[result]);
-        } else {
-            self.b.ins().return_(&[code]);
+            self.frame_status(cleanup, None);
         }
+        self.b.ins().return_(&[code]);
         self.b.switch_to_block(ok);
     }
-    // Neither failed entry nor failed removal permits another pop.
-    fn frame_status(&mut self, status: Value) {
+    fn reject_if(&mut self, failed: Value, rollback: Option<[Value; 2]>) {
+        let fatal = self.b.create_block();
+        let ok = self.b.create_block();
+        self.b.ins().brif(failed, fatal, &[], ok, &[]);
+        self.b.switch_to_block(fatal);
+        if let Some(outputs) = rollback {
+            // The chain is suspect. Only touch the saved caller ranges before detaching.
+            for (output, count) in outputs.into_iter().zip(self.f.result.width(self.layouts)) {
+                self.words(output, None, count);
+            }
+        }
+        let status = self.call(self.ids.fatal, &[self.context]);
+        self.b.ins().return_(&[status]);
+        self.b.switch_to_block(ok);
+    }
+    fn frame_status(&mut self, status: Value, rollback: Option<[Value; 2]>) {
         let failed = self.b.ins().icmp_imm_s(IntCC::NotEqual, status, 0);
-        self.guard(failed, Failure::Frame(status));
+        self.reject_if(failed, rollback);
     }
     fn propagate(&mut self, status: Value) {
         let failed = self.b.ins().icmp_imm_s(IntCC::NotEqual, status, 0);
@@ -349,7 +450,37 @@ impl Emitter<'_, '_> {
                 self.call(self.ids.copy, &[out, src, len, src, zero]);
                 return Ok(());
             }
-            Op::Copy(src) => {
+            Op::Unit => return Ok(()),
+            Op::Construct(values) => {
+                let Type::Struct(i) = self.f.locals[dest] else {
+                    return Err("invalid constructor".into());
+                };
+                // Registered slots start null. A constructor has a fresh destination
+                // and no safepoint between the first field store and completion.
+                let scalars = self.layouts[i].width[0];
+                if scalars != 0 {
+                    let output = self.addr(dest, 0, 0);
+                    self.words(output, None, scalars);
+                }
+                for (j, &src) in values.iter().enumerate() {
+                    let field = &self.layouts[i].fields[j];
+                    self.transfer(src, [0; 2], dest, field.offset, field.ty);
+                }
+                return Ok(());
+            }
+            Op::Project(src, index) => {
+                let Type::Struct(i) = self.f.locals[*src] else {
+                    return Err("invalid projection".into());
+                };
+                let field = &self.layouts[i].fields[*index];
+                self.transfer(*src, field.offset, dest, [0; 2], field.ty);
+                return Ok(());
+            }
+            Op::Copy(src) | Op::Replace(src) => {
+                if matches!(self.f.locals[dest], Type::Struct(_)) {
+                    self.transfer(*src, [0; 2], dest, [0; 2], self.f.locals[dest]);
+                    return Ok(());
+                }
                 if self.f.locals[*src] == Type::Unit {
                     return Ok(());
                 }
@@ -358,12 +489,22 @@ impl Emitter<'_, '_> {
             Op::Call(target, args) => {
                 let mut values = vec![self.context];
                 for &arg in args {
-                    if self.f.locals[arg] != Type::Unit {
+                    if matches!(self.f.locals[arg], Type::Struct(_)) {
+                        self.range_args(arg, false, &mut values);
+                    } else if self.f.locals[arg] != Type::Unit {
                         values.push(self.load(arg));
                     }
                 }
-                self.clear(&[dest]);
-                values.push(self.b.ins().stack_addr(I64, self.frame, self.offsets[dest]));
+                match self.f.locals[dest] {
+                    Type::Struct(_) => self.range_args(dest, true, &mut values),
+                    Type::Unit => values.push(self.b.ins().iconst(I64, 0)),
+                    _ => {
+                        let offset = self.offset(dest);
+                        let zero = self.b.ins().iconst(I64, 0);
+                        self.b.ins().stack_store(I64, zero, self.frame, offset);
+                        values.push(self.b.ins().stack_addr(I64, self.frame, offset));
+                    }
+                }
                 let status = self.call(self.ids.functions[*target], &values);
                 self.propagate(status);
                 return Ok(());
@@ -458,6 +599,32 @@ impl Emitter<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn emission_checks_structure_and_collecting_aliases() {
+        use kurumi_compiler::{check, mir};
+        let mut program = mir::lower(&check("test", br#"fn main(){print("a"+"b")}"#)).unwrap();
+        let entry = program.entry;
+        let inst = &mut program.functions[entry].blocks[0].instructions;
+        // Preserve definite initialization while aliasing a concatenation operand.
+        inst[2].dest = 0;
+        inst[3].op = Op::Print(0);
+        program.validate().unwrap();
+        assert!(matches!(
+            program.functions[entry].root_plan(&program.layouts),
+            Err(CompileError::Internal(_))
+        ));
+        for release in [false, true] {
+            assert!(
+                matches!(object(&program,release),Err(CompileError::Internal(message)) if message=="collecting result aliases an input")
+            );
+        }
+        program.functions[entry].blocks[0].instructions[3].op = Op::Print(usize::MAX);
+        assert!(matches!(program.validate(), Err(CompileError::Internal(_))));
+        assert!(
+            matches!(object(&program,false),Err(CompileError::Internal(message)) if message.contains("invalid or uninitialized local"))
+        );
+    }
 
     #[test]
     fn cranelift_limits_and_verifier_failures_are_distinct() {

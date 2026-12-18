@@ -59,6 +59,8 @@ fn main() {
 - `int` is signed `i64`. Both profiles check overflow and division errors. Only mutable integers support `+=`. Conditions require `bool`. Operators `&&` and `||` short-circuit.
 - `str` holds immutable UTF-8 bytes. Use `+` to concatenate strings and `print` to write a string followed by LF. No implicit conversions.
 
+- Phase 5.5A adds nominal value structs, labeled construction, field reads and `()`. For example, `struct Item { name: str }` defines the type of `Item(name: "tea")`. Fields are immutable. Replace a whole value through `var`. See the [reserved names](docs/SPEC.md#phase-55-syntax) before migrating older sources.
+
 See the [specification](docs/SPEC.md), [grammar](docs/GRAMMAR.ebnf) and [type rules](docs/TYPE-SYSTEM.md). There are no modules, packages, async tasks, public native bindings or general-purpose standard library yet.
 
 ## Limits and review

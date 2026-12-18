@@ -18,6 +18,7 @@ fn requires_clean_semantics() {
 #[test]
 fn reads_require_initialization_on_every_predecessor() {
     let mut p = Program {
+        layouts: vec![],
         entry: 0,
         functions: vec![Function {
             arity: 0,
@@ -120,8 +121,11 @@ fn native_limits_are_enforced_before_codegen() {
 fn collecting_output_must_not_overwrite_an_argument() {
     let mut p = mir::lower(&check("a", br#"fn main(){print("a"+"b")}"#)).unwrap();
     let f = &mut p.functions[0];
-    let plan = f.root_plan().unwrap();
+    let plan = f.root_plan(&p.layouts).unwrap();
     assert_eq!(plan[0].after, [vec![], vec![], vec![0, 1], vec![2]]);
     f.blocks[0].instructions[2].dest = 0;
-    assert!(matches!(f.root_plan(), Err(CompileError::Internal(_))));
+    assert!(matches!(
+        f.root_plan(&p.layouts),
+        Err(CompileError::Internal(_))
+    ));
 }

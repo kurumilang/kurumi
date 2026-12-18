@@ -70,8 +70,8 @@ fn render(text: &str, tokens: &[kurumi_compiler::Token]) -> Option<String> {
             out.extend(std::iter::repeat_n(' ', indent));
         } else if !start {
             let tight = prefix
-                || previous == LParen
-                || matches!(kind, RParen | Comma | Colon)
+                || matches!(previous, LParen | Dot)
+                || matches!(kind, RParen | Comma | Colon | Dot)
                 || matches!((previous, kind), (Ident, LParen) | (LBrace, RBrace));
             if !gap.is_empty() || (!newline && !tight) {
                 out.push(' ');

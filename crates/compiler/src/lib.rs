@@ -1,12 +1,14 @@
 #![forbid(unsafe_code)]
 
 mod diagnostic;
+mod layout;
 mod lexer;
 pub mod mir;
 mod parser;
 mod semantic;
 
 pub use diagnostic::{Diagnostic, Severity, escape};
+pub use layout::{Field, Layout};
 pub use lexer::{Kind, Token};
 pub use parser::{Ast, Node, NodeId, Syntax};
 

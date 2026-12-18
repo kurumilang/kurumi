@@ -30,17 +30,25 @@ Collect symbols, resolve lexical scopes and check types against the [type rules]
 | K1008 | Missing or invalid entry point |
 | K1009 | Non-unit function may fall through |
 | K1010 | Unreachable statement |
-| K1011 | Unit comparison |
+| K1011 | Unit or struct comparison |
+| K1100 | Reserved identifier |
+| K1101 | Recursive aggregate |
+| K1102 | Invalid field or initializer |
+| K1110 | Explicit ABI argument word limit |
+
+Structs also synchronize recovery at the next top-level declaration. The semantic pass assigns nominal IDs before resolving field types. The [layout pass](../crates/compiler/src/layout.rs) caches direct offsets and depth per ID. MIR evaluates fields in source order and assembles in declaration order. Replacement consumes both the old and incoming values. [Placement](../crates/native/src/placement.rs) checks every occupied word against the traced prefix and adjacent allocations before creating any native function. The emitter uses that immutable plan.
 
 Introduce typed HIR and additional workspace crates only when justified by concrete engineering requirements such as desugaring, backend dependency isolation or runtime linkage separation (KRM-018). Preserve origin spans. Avoid a parallel tree with identical structure.
 
-## Phase 4C · Native pipeline
+## Phase 5.5A · Native pipeline
 
 `kurumi-compiler` lowers only clean semantic results into typed MIR locals and basic blocks. Initial parameters occupy the first locals. A binding copies its initializer so later assignments cannot modify the original. Short-circuit expressions assign a shared destination and branch around the right operand. Arguments are evaluated left to right. Calls and checked arithmetic have an implicit failure exit that propagates status before the destination can be read.
 
 The core has no loops within a function. All edges go to later blocks. The validator rejects missing terminators, bad targets, unreachable blocks, signature or operand mismatches, and reads missing a definition on any incoming edge. A forward pass intersects initialized-local sets at joins. Recursion uses function IDs without expanding the call graph.
 
-`kurumi-native` declares all functions before bodies, uses a 16-byte frame prefix followed by one eight-byte slot per MIR local (managed slots first), and emits verified Cranelift IR with PIC, inline stack probes and optimization level none or speed. Signed overflow flags and explicit division guards branch to status exits. Runtime locations are original byte offsets. See [the private ABI](ABI.md). After validation a reverse pass unions successor live sets, kills definitions and adds operands. It schedules clears for last uses, unused parameters and results, and branch-specific deaths at successor entry. A forward replay checks reads, edge sets and returns. Since all live strings already occupy exposed slots, no separate spill map is required. Literal allocation, concatenation and all user calls can collect. Equality, output, copy and frame maintenance are synchronous leaves. Failure paths propagate status without managed reads. See [remaining gates](HANDOFF.md).
+`Program::validate` checks typed control flow, definite initialization, layout consistency, budgets and aggregate operand/destination identity. Only call `root_plan` on validated MIR. For example, an in-place string concatenation can pass typing and initialization but must fail root planning because a collecting result would overwrite an input. Native `object` revalidates MIR, verifies all concrete placements, then checks each function's root plan before emitting its instructions. Logical IDs alone cannot prove physical separation. Any failed check prevents object publication.
+
+`kurumi-native` declares all functions before bodies, uses a 16-byte frame prefix followed by validated disjoint eight-byte word ranges (managed words first, unit erased), and emits verified Cranelift IR with PIC, inline stack probes and optimization level none or speed. Signed overflow flags and explicit division guards branch to status exits. Runtime locations are original byte offsets. See [the private ABI](ABI.md). After validation a reverse pass unions successor live sets, kills definitions and adds operands. It schedules clears for last uses, unused parameters and results, and branch-specific deaths at successor entry. A forward replay checks reads, edge sets and returns. Since all live strings including nested fields already occupy exposed slots, no separate spill map is required. Literal allocation, concatenation and all user calls can collect. Equality, output, copy and frame maintenance are synchronous leaves. Failure paths propagate status without managed reads. See [remaining gates](HANDOFF.md).
 
 The CLI writes the relocatable ELF and fixed C support source to an exclusively created mode-0700 directory. Only that fixed helper is compiled by the host C compiler. The CLI invokes /usr/bin/cc without a shell, clears tool overrides, requests PIE, rejects text relocations and requests a non-executable stack. Build publishes by hard link on the same filesystem only after linking succeeds. Run uses a fresh private executable and forwards its exit status. Full debug metadata and distribution testing remain future work.
 

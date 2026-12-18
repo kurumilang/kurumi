@@ -108,7 +108,7 @@ fn grammar_and_continuation_matrix() {
         "fn f(){f(a\n,b)}",
         "fn f(){return f\n(a)}",
         "fn f(){return (f\n(a))}",
-        "fn f(){return ()}",
+        "fn f(){return (,)}",
         "fn f(){let x\n= 0}",
         "fn f(){x\n+= 1}",
         "fn f(){if true\n{}}",
@@ -118,7 +118,7 @@ fn grammar_and_continuation_matrix() {
         "fn f(){f();}",
         "fn f(){return 1 < 2 == 3}",
         "fn f(){return 1abc}",
-        "fn f(){let x: T = 1}",
+        "fn f(){let x: 1 = 1}",
         "fn f(){return\n-1}",
     ] {
         assert!(!analyze(text).diagnostics.is_empty(), "{text:?}");

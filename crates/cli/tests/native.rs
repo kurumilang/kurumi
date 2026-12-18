@@ -426,3 +426,102 @@ fn formatting_respects_source_size_limit() {
     assert_eq!(result.stderr, b"error: formatted source exceeds 4 MiB\n");
     assert_eq!(fs::read_to_string(path).unwrap(), source);
 }
+
+#[test]
+fn aggregate_values_and_formatting() {
+    let p = Project::new("aggregates");
+    let src = r#"struct Empty{}
+struct Leaf{ok:bool,n:int,text:str}
+struct P{a:Leaf,b:Leaf,empty:Empty,done:unit,}
+fn side(s:str)->Leaf{
+print(s)
+return Leaf(text:s,ok:true,n:42)
+}
+fn pass(x:Empty)->Empty{return x}
+fn swap(p:P,i:int)->P{
+if i==0{return p}
+return swap(P(a:p.b,b:p.a,empty:pass(p.empty),done:p.done),i-1)
+}
+fn main(){
+var p=P(b:side("β"),a:side("A"),empty:Empty(),done:(),)
+let old=p
+p=swap(p,3)
+if p.a.ok && p.b.n==42{
+print(p.a.text+old.a.text)
+}
+return p.done
+}"#;
+    let path = p.0.join("fmt.krm");
+    fs::write(&path, src).unwrap();
+    let out = p.cli(&["fmt", "fmt.krm"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(p.cli(&["fmt", "--check", "fmt.krm"]).status.success());
+    let formatted = fs::read_to_string(path).unwrap();
+    assert!(formatted.contains("p.a.text + old.a.text"));
+    for input in [src, &formatted] {
+        p.compare(input, 0, "β\nA\nβA\n".as_bytes(), "");
+    }
+}
+
+#[test]
+fn scalar_argument_compatibility() {
+    let p = Project::new("scalar-arity");
+    let mut src = String::from("fn main(){");
+    let mut functions = String::new();
+    for n in 254..=256 {
+        let params = (0..n)
+            .map(|i| format!("v{i}:int"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let args = (0..n).map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+        functions += &format!("fn f{n}({params})->int{{return v{}}}", n - 1);
+        src += &format!("if f{n}({args})=={}{{print(\"ok\")}}\n", n - 1);
+    }
+    p.compare(&(src + "}" + &functions), 0, b"ok\nok\nok\n", "");
+}
+
+#[test]
+fn mixed_argument_word_limits() {
+    let project = Project::new("mixed-arity");
+    for words in 255..=257 {
+        // Pair occupies two ABI words, so even 257 stays within 256 source parameters.
+        let mut params = String::from("p:Pair");
+        let mut args = String::from("Pair(n:40,text:\"ok\")");
+        for i in 0..words - 2 {
+            params.push_str(&format!(",a{i}:int"));
+            args.push_str(&format!(",{i}"));
+        }
+        let last = words - 3;
+        for aggregate in [false, true] {
+            let (ty, value, projection) = if aggregate {
+                ("Pair", format!("Pair(n:p.n+a{last},text:p.text)"), ".n")
+            } else {
+                ("int", format!("p.n+a{last}"), "")
+            };
+            let src = format!(
+                "struct Pair{{n:int,text:str}} fn f({params})->{ty}{{return {value}}}
+                 fn main(){{if f({args}){projection}=={}{{print(\"ok\")}}}}",
+                40 + last
+            );
+            if words <= 256 {
+                project.compare(&src, 0, b"ok\n", "");
+                continue;
+            }
+            let path = project.0.join("limit.krm");
+            fs::write(&path, src).unwrap();
+            assert!(project.cli(&["check", "limit.krm"]).status.success());
+            for options in [
+                &["build", "limit.krm"][..],
+                &["build", "--release", "limit.krm"],
+            ] {
+                let out = project.cli(options);
+                assert_eq!(out.status.code(), Some(1));
+                assert_eq!(
+                    out.stderr,
+                    b"error: K1110: native signature exceeds 256 explicit argument words\n"
+                );
+                assert!(!path.with_extension("").exists());
+            }
+        }
+    }
+}

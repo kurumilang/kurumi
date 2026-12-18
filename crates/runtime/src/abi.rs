@@ -8,6 +8,7 @@ const EXHAUSTED: i32 = 70;
 const MAX_SLOTS: usize = 16384;
 
 struct RuntimeContext {
+    poisoned: bool,
     heap: Heap,
     top: *mut Frame,
 }
@@ -37,6 +38,11 @@ fn on_owner(ctx: *mut RuntimeContext, f: impl FnOnce(&mut RuntimeContext) -> i32
         if active.is_null() || active != ctx {
             return INVALID;
         }
+        // SAFETY: only the active thread can reach this live context, between
+        // synchronous callbacks. Read no frame memory after detachment.
+        if unsafe { (*active).poisoned } {
+            return INVALID;
+        }
         owner.set(ptr::null_mut());
         // SAFETY: kr_runtime_v1 keeps this stack object alive throughout entry.
         // Runtime operations are synchronous and do not call back into user code.
@@ -60,6 +66,7 @@ fn with_runtime(limit: usize, entry: impl FnOnce(*mut RuntimeContext) -> i32) ->
             return INVALID;
         }
         let mut runtime = RuntimeContext {
+            poisoned: false,
             heap: Heap::new(limit),
             top: ptr::null_mut(),
         };
@@ -67,7 +74,7 @@ fn with_runtime(limit: usize, entry: impl FnOnce(*mut RuntimeContext) -> i32) ->
         owner.set(ctx);
         let status = entry(ctx);
         // Do not walk a missing pop after the native activation has returned.
-        if runtime.top.is_null() {
+        if !runtime.poisoned && runtime.top.is_null() {
             status
         } else {
             INVALID
@@ -124,6 +131,17 @@ extern "C" fn kr_leave_v1(ctx: *mut RuntimeContext, frame: *mut Frame) -> i32 {
                 .write_bytes(0, (*top).count);
             (*top).previous = ptr::null_mut();
         }
+        0
+    })
+}
+
+// Called once at the origin of a fatal status, before any stack storage expires.
+// Keep OWNER occupied until teardown so even a nested runtime cannot enter.
+#[unsafe(no_mangle)]
+extern "C" fn kr_detach_v1(ctx: *mut RuntimeContext) -> i32 {
+    on_owner(ctx, |runtime| {
+        runtime.top = ptr::null_mut();
+        runtime.poisoned = true;
         0
     })
 }
@@ -304,6 +322,57 @@ mod tests {
             failure
         });
         assert_eq!(status, EXHAUSTED);
+    }
+
+    #[test]
+    fn rejected_leave_is_atomic_and_detach_is_terminal() {
+        let status = with_runtime(256, |ctx| {
+            let mut a = Storage::dirty();
+            let mut b = Storage::dirty();
+            let outer = (&raw mut a).cast::<Frame>();
+            let inner = (&raw mut b).cast::<Frame>();
+            // SAFETY: both two-slot allocations remain stationary until detachment.
+            for frame in [outer, inner] {
+                assert_eq!(unsafe { kr_enter_v1(ctx, frame, 2) }, 0);
+                assert_eq!(kr_alloc_v1(ctx, frame, 0, 1, 8), 0);
+            }
+            // SAFETY: snapshot initialized fields through registered pointers
+            // only between calls. Neither allocation moves during the snapshots.
+            let snapshot = || unsafe {
+                [outer, inner].map(|f| {
+                    (
+                        (&raw const (*f).previous).read(),
+                        (&raw const (*f).count).read(),
+                        read_slots(f),
+                    )
+                })
+            };
+            let before = snapshot();
+            assert_eq!(kr_leave_v1(ctx, outer), INVALID);
+            assert_eq!(snapshot(), before);
+            assert_eq!(
+                on_owner(ctx, |rt| {
+                    assert_eq!(rt.top, inner);
+                    0
+                }),
+                0
+            );
+            assert_eq!(kr_detach_v1(ctx), 0);
+            // Former frames are no longer registered. Reusing the same storage
+            // for a fresh entry would succeed if the context were still active.
+            assert_eq!(kr_collect_v1(ctx), INVALID);
+            assert_eq!(kr_leave_v1(ctx, inner), INVALID);
+            assert_eq!(kr_alloc_v1(ctx, inner, 1, 1, 8), INVALID);
+            assert_eq!(kr_alloc_refs_v1(ctx, inner, 1, 1), INVALID);
+            assert_eq!(kr_detach_v1(ctx), INVALID);
+            // SAFETY: live writable storage with space for both slots.
+            assert_eq!(unsafe { kr_enter_v1(ctx, inner, 2) }, INVALID);
+            assert_eq!(b.slots, before[1].2);
+            assert_eq!(with_runtime(0, |_| 0), INVALID);
+            0
+        });
+        assert_eq!(status, INVALID);
+        assert_eq!(with_runtime(0, |_| 0), 0);
     }
 
     #[test]

@@ -114,6 +114,7 @@ fn unsigned_string_length_overflow_precedes_allocation() {
 static struct { uint64_t descriptor, length; unsigned char data[1]; }
     inputs[] = {{0, UINT64_MAX, {0}}, {0, 1, {0}}};
 static unsigned calls, depth;
+int32_t kr_detach_v1(struct Context *ctx) { abort(); }
 int32_t kr_runtime_v1(uint64_t limit, int32_t (*entry)(struct Context *, void *)) {
     int32_t status = entry(NULL, NULL);
     return calls == 2 && depth == 0 ? status : 71;

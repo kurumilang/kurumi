@@ -20,7 +20,7 @@ Phase 2 and Phase 3A passed independent review. Phase 3B native compilation pass
 |---|---|---|
 | 2 | Single-file module, scopes, signatures, inference, canonical type equality, core types, numeric literal range validation and control flow | Invalid programs rejected before lowering. Review `KRM-003` (Phase 2 numeric validation and approved `i64::MIN` rule), `KRM-004` (`+=` restricted to `var` integers) and `KRM-005` (canonical alias equality, with parametric constructors deferred until needed). |
 | 3 | Checked MIR, Cranelift codegen, object emission, PIE linking, stack probing and primitive calls | Pre-gate: `E-01` (Native ELF) and `KRM-015` (Cranelift lockfile, feature graph and advisory verification). Standalone Linux ELF exercises branches, calls, checked arithmetic including `MIN / -1` and `MIN % -1` (`KRM-016`, identical debug/release) and stack-probe/overflow behavior (`KRM-008`). Immutable literal strings are included. Collecting-call classification (`KRM-006`), managed result slots (`KRM-007`) and dynamic strings remain gated. |
-| 4 | Single-heap-owner runtime ABI (`RuntimeContext*`), allocation, precise shadow-stack roots, strings, internal collection fixtures and cleanup | Pre-gate: `E-02` (Shadow stack on optimized native code). Gate: `E-03` (GC stress vs independent oracle) and initial `E-04` (Native ABI). Closes `KRM-006`, `KRM-007`, `KRM-009` (Alpha single-heap-owner + explicit context), `KRM-012` (`(null, 0)` slice safety) and `KRM-014` (panic/exception containment). Public collections need separate semantics. |
+| 4 | Single-heap-owner runtime ABI (`RuntimeContext*`), allocation, precise shadow-stack roots, strings, internal collection fixtures and cleanup | Pre-gate: `E-02` (Shadow stack on optimized native code). Gate: `E-03` (GC stress vs independent oracle) and initial `E-04` (Native ABI). Provides initial evidence for `KRM-006`, `KRM-007`, `KRM-009` (Alpha single-heap-owner + explicit context), `KRM-012` (`(null, 0)` slice safety) and `KRM-014` (panic/exception containment). Public collections need separate semantics. |
 | 5 | v0.1.0 Alpha | Install on a clean supported host and build, run, check and format the documented examples with consistent debug and release behavior. |
 
 Minimum approved Alpha covers the [core](SPEC.md), basic stdout, syntax and semantic diagnostics, `version`, `check`, `build`, `build --release`, `run` and `fmt`, small examples and installation instructions. Formatting must preserve comments, physical newlines and parse meaning and be idempotent. Use a single `.krm` input. No registry, async, SDK or external dependencies in user programs.
@@ -31,7 +31,7 @@ Deliver foundational language abstractions **before** introducing async networki
 
 - `Option<T>` (`T?` shorthand) and `Result<T, E>` parametric types using canonical type-constructor representation (no general user-defined generic inference required yet).
 - Explicit postfix `?` error propagation with scoped cleanup.
-- Basic value structs with immutable fields by default.
+- [5.5A](PHASE-5.5.md) value structs with immutable fields, accepted after independent re-review.
 - Multi-file modules with explicit imports under a project root (private by default).
 
 Acceptance requires approved syntax/semantics updates in [SPEC](SPEC.md) and [TYPE-SYSTEM](TYPE-SYSTEM.md), end-to-end native compilation, GC root coverage for aggregates/enums and clean debug/release parity before Phase 6 begins.

@@ -21,6 +21,19 @@ pub struct Node {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Syntax {
+    Struct {
+        name: Span,
+        fields: Vec<(Span, NodeId)>,
+    },
+    Construct {
+        name: Span,
+        fields: Vec<(Span, NodeId)>,
+    },
+    Project {
+        base: NodeId,
+        field: Span,
+    },
+    Unit,
     Function {
         name: Span,
         params: Vec<NodeId>,
@@ -106,8 +119,10 @@ pub(crate) fn parse(tokens: &[Token], ast: &mut Ast, reports: &mut Reports) {
         let start = p.token().span.start;
         let item = if p.eat(Fn) {
             p.function(start)
+        } else if p.eat(Struct) {
+            p.structure(start)
         } else {
-            p.unexpected("expected a function declaration")
+            p.unexpected("expected a function or struct declaration")
         };
         match item.or_else(|_| p.recover(Context::File, start)) {
             Ok(id) => p.ast.roots.push(id),
@@ -146,8 +161,15 @@ impl Parser<'_> {
         }
     }
     fn unexpected<T>(&mut self, message: &'static str) -> Parsed<T> {
-        self.reports
-            .push(Diagnostic::error("K0101", self.token().span, message));
+        self.reports.push(Diagnostic::error(
+            if matches!(self.token().kind, Struct | Reserved) {
+                "K1100"
+            } else {
+                "K0101"
+            },
+            self.token().span,
+            message,
+        ));
         Err(())
     }
     fn limit<T>(&mut self, span: Span, message: &'static str) -> Parsed<T> {
@@ -193,7 +215,7 @@ impl Parser<'_> {
         i
     }
     fn boundary(&self) -> bool {
-        if matches!(self.token().kind, RBrace | Fn | Eof) {
+        if matches!(self.token().kind, RBrace | Fn | Struct | Eof) {
             return true;
         }
         if !self.at(Nl) {
@@ -201,7 +223,7 @@ impl Parser<'_> {
         }
         let i = self.after_lines();
         match self.tokens[i].kind {
-            Let | Var | If | Return | Fn | RBrace | Eof => true,
+            Let | Var | If | Return | Fn | Struct | RBrace | Eof => true,
             Ident => matches!(self.tokens[i.saturating_add(1)].kind, Assign | AddAssign),
             _ => false,
         }
@@ -223,8 +245,8 @@ impl Parser<'_> {
         let mut skipped = 0usize;
         loop {
             let stop = match ctx {
-                Context::File => matches!(self.token().kind, Fn | Eof),
-                Context::Block => matches!(self.token().kind, Nl | RBrace | Fn | Eof),
+                Context::File => matches!(self.token().kind, Fn | Struct | Eof),
+                Context::Block => matches!(self.token().kind, Nl | RBrace | Fn | Struct | Eof),
                 _ => self.at(RParen) || self.boundary(),
             };
             if stop {
@@ -264,8 +286,51 @@ impl Parser<'_> {
             0,
         )
     }
+    fn structure(&mut self, start: usize) -> Parsed<NodeId> {
+        let name = self.need(Ident, "expected struct name")?;
+        self.need(LBrace, "expected '{' after struct name")?;
+        let fields = self.fields(RBrace, 0)?;
+        self.node(start, Syntax::Struct { name, fields }, 0)
+    }
+
+    fn fields(&mut self, close: Kind, depth: usize) -> Parsed<Vec<(Span, NodeId)>> {
+        let mut fields = Vec::new();
+        loop {
+            let next = self.after_lines();
+            if self.tokens[next].kind == close {
+                self.pos = next;
+                self.bump();
+                break;
+            }
+            if close == RParen && self.boundary() {
+                return self.unexpected("expected initializer or ')'");
+            }
+            self.lines();
+            let name = self.need(Ident, "expected field name")?;
+            if fields.len() == 64 {
+                return self.limit(name, "field limit exceeded");
+            }
+            self.need(Colon, "expected ':' after field name")?;
+            self.continuation();
+            let value = if close == RBrace {
+                self.ty()?
+            } else {
+                self.expr(depth, 1)?
+            };
+            fields.push((name, value));
+            if !self.eat(Comma) && self.tokens[self.after_lines()].kind != close {
+                return self.unexpected("expected comma or closing delimiter");
+            }
+        }
+        Ok(fields)
+    }
+
     fn ty(&mut self) -> Parsed<NodeId> {
-        let span = self.need(Type, "expected a type")?;
+        let span = if self.at(Ident) {
+            self.bump().span
+        } else {
+            self.need(Type, "expected a type")?
+        };
         self.node(span.start, Syntax::Type, 0)
     }
     fn parameter(&mut self) -> Parsed<NodeId> {
@@ -290,7 +355,7 @@ impl Parser<'_> {
         let open = self.need(LParen, "expected '('")?;
         let mut items = Vec::new();
         let group = matches!(ctx, Context::Paren);
-        if !group && self.close() {
+        if self.close() {
             return Ok(items);
         }
         loop {
@@ -341,14 +406,14 @@ impl Parser<'_> {
         let mut statements = Vec::new();
         self.lines();
         while !self.eat(RBrace) {
-            if self.at(Fn) || self.at(Eof) {
+            if self.at(Fn) || self.at(Struct) || self.at(Eof) {
                 self.missing(open, "unclosed '{'");
                 statements.push(self.recover(Context::Block, self.token().span.start)?);
                 break;
             }
             let start = self.token().span.start;
             let result = self.statement(depth).and_then(|id| {
-                if matches!(self.token().kind, Nl | RBrace | Fn | Eof) {
+                if matches!(self.token().kind, Nl | RBrace | Fn | Struct | Eof) {
                     Ok(id)
                 } else {
                     self.unexpected("expected a newline or '}' after statement")
@@ -414,7 +479,7 @@ impl Parser<'_> {
             }
             Return => {
                 self.bump();
-                let value = if matches!(self.token().kind, Nl | RBrace | Fn | Eof) {
+                let value = if matches!(self.token().kind, Nl | RBrace | Fn | Struct | Eof) {
                     None
                 } else {
                     Some(self.expr(depth, 1)?)
@@ -428,6 +493,21 @@ impl Parser<'_> {
 
     fn call(&mut self, name: Span, depth: usize) -> Parsed<NodeId> {
         let nested = self.deeper(depth)?;
+        let mut i = self.pos.saturating_add(1);
+        while self.tokens[i].kind == Nl {
+            i = i.saturating_add(1);
+        }
+        if self.tokens[i].kind == Ident && self.tokens[i.saturating_add(1)].kind == Colon {
+            self.bump();
+            let fields = self.fields(RParen, nested)?;
+            let height = fields
+                .iter()
+                .map(|&(_, id)| self.ast.nodes[id].height)
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1);
+            return self.node(name.start, Syntax::Construct { name, fields }, height);
+        }
         let args = self.list(Context::CallArgs, nested)?;
         let height = args
             .iter()
@@ -452,9 +532,13 @@ impl Parser<'_> {
             LParen => {
                 let nested = self.deeper(depth)?;
                 let group = self.list(Context::Paren, nested)?;
-                let inner = group[0];
-                let h = self.ast.nodes[inner].height.saturating_add(1);
-                self.node(start, Syntax::Group(inner), h)?
+                if group.is_empty() {
+                    self.node(start, Syntax::Unit, 1)?
+                } else {
+                    let inner = group[0];
+                    let h = self.ast.nodes[inner].height.saturating_add(1);
+                    self.node(start, Syntax::Group(inner), h)?
+                }
             }
             Ident | Integer | String | True | False => {
                 self.bump();
@@ -472,6 +556,13 @@ impl Parser<'_> {
             }
             _ => return self.unexpected("expected an expression"),
         };
+        while self.at(Dot) {
+            let height = self.ast.nodes[left].height.saturating_add(1);
+            self.deeper(depth.saturating_add(self.ast.nodes[left].height))?;
+            self.bump();
+            let field = self.need(Ident, "expected field name after '.'")?;
+            left = self.node(start, Syntax::Project { base: left, field }, height)?;
+        }
         let mut compared = false;
         loop {
             let precedence = match self.token().kind {

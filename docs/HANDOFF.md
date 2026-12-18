@@ -1,4 +1,49 @@
-# Phase 5 · 0.1.0-alpha.1 local candidate approved by Neon
+# Kurumi · Phase 5.5A accepted
+
+**State.** Neon approved phases 0–5 through local `23f22af` (0.1.0-alpha.1). Niri (@notniri) accepted Phase 5.5A after independent re-review and authorized its local commit. No tag or public compiler release.
+
+**Scope.** Single-file nominal structs, immutable fields, whole-value replacement, projections, `()`, reserved names and formatting. See [contracts](PHASE-5.5.md) and [verification](TESTING.md#phase-55-required-regressions). KRM-005 remains open for constructors and cross-module identity. KRM-006/007 remain HIGH for future variants, propagation, async and foreign roots. KRM-009–014 retain their later gates. Full E-04, E-05 and E-06 remain outstanding.
+
+**Independent re-review.** The owner reported READY FOR OWNER ACCEPTANCE. All three findings from the initial blocking review were resolved. No new blocking regressions were identified. The notes below describe the corrections and local evidence. Paths are relative to crates/.
+
+- **HIGH.** native/tests/aggregates.rs and aggregate.c now cover true and false paths with different root identities at a real join, post-join allocations, C wrapper rejection on entry and both exit paths, and exactly one fatal detach. [No failure-only managed use exists in A](MEMORY-MODEL.md#phase-55-aggregate-roots).
+- **MEDIUM.** cli/tests/native.rs covers mixed signatures and both result conventions at 255–257 explicit words. native/src/placement.rs and native/src/lib.rs test distinct MIR, root plan and concrete call placement failures. The slot oracle checks bools, pointer-shaped scalars, empty values and reordered fields.
+- **LOW.** Mode 5 reproduced a stale scalar 42 before detachment. native/src/lib.rs now clears both published ranges on rejected leave. Mode 14 checks all four words before terminal detachment. Optimized x86-64 PIE inspection showed two rollback calls before kr_fatal_v1. Running without compiler access printed BA.
+
+**Previously recorded local results.** No independent rerun counts were supplied. Locked offline gates passed, 95 tests per profile with no failures or ignored cases. E-02 reproduced, E-03 and internal E-04 passed. The [aggregate oracle](TESTING.md#phase-55-required-regressions) passed 15 scenarios per optimization setting. Stacked Borrows and Tree Borrows each passed all 14 Rust runtime tests. Neither model covers generated code or C. No dependency changes.
+
+**Next.** Stop here. Phase 5.5B requires independent architecture review and explicit owner approval. No further work, commits, additional experiments, dependencies, installations, publication or deployment authorized. Preserve the [approved foundation](#architecture-and-semantic-decisions-approved-by-niri-notniri). Public distribution still requires a clean host, minimum glibc validation, RustSec review, binary redistribution licensing and owner approval. Leave the separate documentation workspace, extension repository and Karia untouched.
+
+## Focused review · 2026-12-18 · historical architecture findings
+
+Owner-supplied DeepSeek V4.1 Flash report reconciled against `23f22af` and the proposed specs. Static evidence only. Paths below are relative to crates/. H1/H2 and M1–M3 overlap the earlier review.
+
+| Finding | Assessment and evidence | Proposed disposition |
+|---|---|---|
+| HIGH H1 | Confirmed. runtime/src/abi.rs:57–75,112–129 leaves top intact on rejection. native/src/lib.rs:309–316 and native/src/support.c:50–57 can pop again up the stack. | A [terminal detachment](ABI.md#phase-55-private-aggregates) before storage expires. |
+| HIGH H2 | Partial. Reject the existing assignment alias claim. compiler/src/mir.rs:171–180,306–309 already produces a fresh call result before assignment. Lines 500–512 compare local IDs only. | A [interval verification and caller roots](MEMORY-MODEL.md#phase-55-aggregate-roots). |
+| MEDIUM M1 | Confirmed. compiler/src/mir.rs:329 permits 256 parameters. native/src/lib.rs:86–95 adds two hidden words, so 255 and 256 scalar inputs would fail. | A [separate budgets](SECURITY.md#phase-55-budgets). |
+| MEDIUM M2 | Confirmed. compiler/src/semantic.rs:216–288 tracks statement returns. compiler/src/mir.rs:223 expects a value. | B/C [continuation and cleanup](TYPE-SYSTEM.md#phase-55-judgments). |
+| MEDIUM M3 | Confirmed. compiler/src/lib.rs:35–39 and native/src/support.c:18–25 use file-local offsets. Recursive export checks were unspecified. | D file-qualified faults and transitive public surface checks. |
+| MEDIUM M4 | Partial. ABI already required two aggregate addresses. native/src/lib.rs:210–216 erases unit and uses i8 bool. | A specify null pairs, tag-only payloads and conversion. |
+| MEDIUM M5 | Partial. Entry main and symlink rejection were specified. cli/src/main.rs:65–73 reads one path. No graph snapshot or inode policy. | D [pinned directory and frozen snapshots](PHASE-5.5.md#55d--modules-and-imports). |
+| MEDIUM M6 | Partial. compiler/src/diagnostic.rs:42–66 already preserves 100 ordinary reports. ARCHITECTURE defines sorting, not graph consumption order. | D deterministic charging and global termination. Reject truncation at exactly 100. |
+| LOW L1 | Partial. SPEC already schedules A. compiler/src/lexer.rs:163–172 currently allows the names. | Reserve codes in the plan. Owner must approve source break. |
+| LOW L2 | Deferred. compiler/src/semantic.rs:5 has primitive types only. ARCHITECTURE forbids persistent local IDs. | Keep constructor keys extensible, borrows synchronous and FFI separately marshaled. |
+| LOW L3 | Rejected as a conflict. compiler/src/semantic.rs:81–91 requires unit main. RUNTIME reserves application exit 1 for future use. | Defer Result entry points. |
+| LOW L4 | Confirmed. C specified private storage without a reuse policy. No propagation in compiler/src/mir.rs:223–311. | C charge one disjoint return scratch per activation. |
+
+H1, H2, M1, M4 and A-specific L1 changes now await implementation review. Remaining proposals belong to later stages. No safety finding is closed by this design review.
+
+## Owner-reported project updates
+
+- The official Kurumi logo has been selected.
+- [Official documentation](https://kurumilang.gitbook.io/kurumi-docs) and [public editor extension repository](https://github.com/notniri/kurumi-vscode).
+- Open VSX approved namespace request #17289. The editor extension `kurumilang.kurumi` v0.1.0 is published.
+- The next milestone is a publicly distributable compiler alpha after Phase 5.5, subject to the release checks above and explicit owner approval.
+- Phase 6 expansion has been discussed. No expanded specification has been approved.
+
+## Phase 5 · 0.1.0-alpha.1 local candidate approved by Neon
 
 Phase 4D closed locally in `a2282d2` with KRM-032 correcting the KRM-016 review status. Neon independently verified the local candidate without new functional findings. No tag or publication.
 

@@ -1,12 +1,15 @@
 //! Typed, non-SSA control flow. Calls and checked operations have an implicit
 //! failure exit: propagate the status without committing the destination.
-use crate::{Analysis, Ast, CompileError, Kind, NodeId, Semantics, Span, Symbol, Syntax, Type};
+use crate::{
+    Analysis, Ast, CompileError, Kind, Layout, NodeId, Semantics, Span, Symbol, Syntax, Type,
+};
 
 pub type Local = usize;
 pub type BlockId = usize;
 
 #[derive(Debug)]
 pub struct Program {
+    pub layouts: Vec<Layout>,
     pub functions: Vec<Function>,
     pub entry: usize,
 }
@@ -42,6 +45,11 @@ pub struct Instruction {
 
 #[derive(Debug)]
 pub enum Op {
+    Unit,
+    Construct(Vec<Local>),
+    Project(Local, usize),
+    // Keep the old aggregate live until this non-collecting commit.
+    Replace(Local),
     Int(i64),
     Bool(bool),
     Str(String),
@@ -70,12 +78,17 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, &'static str> {
     let text = analysis.text.ok_or("missing source")?;
     let ast = &analysis.ast;
     let mut indices = vec![None; ast.nodes.len()];
-    for (i, &id) in ast.roots.iter().enumerate() {
+    let declarations = ast
+        .roots
+        .iter()
+        .copied()
+        .filter(|&id| matches!(ast.nodes[id].syntax, Syntax::Function { .. }));
+    for (i, id) in declarations.clone().enumerate() {
         indices[id] = Some(i);
     }
     let mut entry = None;
     let mut functions = Vec::with_capacity(ast.roots.len());
-    for (index, &id) in ast.roots.iter().enumerate() {
+    for (index, id) in declarations.enumerate() {
         let Syntax::Function {
             name, params, body, ..
         } = &ast.nodes[id].syntax
@@ -109,6 +122,7 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, &'static str> {
         functions.push(b.function);
     }
     Ok(Program {
+        layouts: facts.layouts.clone(),
         functions,
         entry: entry.ok_or("missing main")?,
     })
@@ -171,7 +185,12 @@ impl Builder<'_> {
                 Syntax::Assignment { op, value, .. } => {
                     let dest = self.resolve(s)?;
                     let rhs = self.expr(*value)?;
-                    let operation = if op.kind == Kind::Assign {
+                    let operation = if matches!(self.function.locals[dest], Type::Struct(_)) {
+                        if dest == rhs {
+                            continue;
+                        }
+                        Op::Replace(rhs)
+                    } else if op.kind == Kind::Assign {
                         Op::Copy(rhs)
                     } else {
                         Op::Binary(Kind::Plus, dest, rhs)
@@ -226,6 +245,20 @@ impl Builder<'_> {
         let op = match &node.syntax {
             Syntax::Name => return self.resolve(id),
             Syntax::Group(inner) => return self.expr(*inner),
+            Syntax::Unit => Op::Unit,
+            Syntax::Project { base, .. } => {
+                Op::Project(self.expr(*base)?, self.facts.projections[&id])
+            }
+            Syntax::Construct { fields, .. } => {
+                let mut values = vec![0; fields.len()];
+                for ((_, value), &index) in fields.iter().zip(&self.facts.initializers[&id]) {
+                    values[index] = self.expr(*value)?;
+                }
+                Op::Construct(values)
+            }
+            Syntax::Call { .. } if self.facts.initializers.contains_key(&id) => {
+                Op::Construct(Vec::new())
+            }
             Syntax::Integer => Op::Int(
                 self.text[span.start..span.end]
                     .parse()
@@ -322,6 +355,40 @@ impl Program {
         if main.arity != 0 || main.result != Type::Unit {
             return Err(invalid("invalid entry signature"));
         }
+        if self.layouts.len() > crate::layout::MAX_STRUCTS {
+            return Err(CompileError::Limit("canonical type limit exceeded"));
+        }
+        for layout in &self.layouts {
+            let mut width = [0, 0];
+            let mut depth = 1;
+            if layout.fields.len() > 64 || layout.depth > 32 {
+                return Err(invalid("invalid layout size"));
+            }
+            for field in &layout.fields {
+                if field.offset != width {
+                    return Err(invalid("invalid field offset"));
+                }
+                if let Type::Struct(i) = field.ty {
+                    let child = self
+                        .layouts
+                        .get(i)
+                        .ok_or_else(|| invalid("unknown field type"))?;
+                    if child.depth >= layout.depth {
+                        return Err(invalid("invalid layout dependency"));
+                    }
+                    depth = depth.max(child.depth + 1);
+                }
+                for (n, w) in width.iter_mut().zip(field.ty.width(&self.layouts)) {
+                    if w > 256 {
+                        return Err(invalid("invalid field width"));
+                    }
+                    *n += w;
+                }
+            }
+            if depth != layout.depth || width != layout.width || width[0] + width[1] > 256 {
+                return Err(invalid("invalid struct layout"));
+            }
+        }
         for f in &self.functions {
             if f.arity > f.locals.len() || f.blocks.is_empty() {
                 return Err(invalid("malformed function"));
@@ -331,14 +398,41 @@ impl Program {
                     "native function exceeds 16384 locals, 4096 blocks or 256 parameters",
                 ));
             }
-            f.validate(&self.functions).map_err(invalid)?;
+            let mut words = 0;
+            let mut args = 0;
+            for (i, &ty) in f.locals.iter().enumerate() {
+                if matches!(ty,Type::Struct(id) if id>=self.layouts.len()) {
+                    return Err(invalid("unknown local type"));
+                }
+                let [s, m] = ty.width(&self.layouts);
+                words += s + m;
+                if i < f.arity {
+                    args += match ty {
+                        Type::Unit => 0,
+                        Type::Struct(_) => 2,
+                        _ => 1,
+                    };
+                }
+            }
+            if words > 16384 {
+                return Err(CompileError::Limit(
+                    "native frame exceeds 16384 value words",
+                ));
+            }
+            if args > 256 {
+                return Err(CompileError::Limit(
+                    "K1110: native signature exceeds 256 explicit argument words",
+                ));
+            }
+            f.validate(&self.functions, &self.layouts)
+                .map_err(invalid)?;
         }
         Ok(())
     }
 }
 
 impl Function {
-    fn validate(&self, functions: &[Function]) -> Result<(), &'static str> {
+    fn validate(&self, functions: &[Function], layouts: &[Layout]) -> Result<(), &'static str> {
         // The core has no loops. Forward edges make block order topological.
         let mut incoming = vec![None; self.blocks.len()];
         let mut entry = vec![false; self.locals.len()];
@@ -356,6 +450,34 @@ impl Function {
             for inst in &block.instructions {
                 let ty = |n| read(n, &init);
                 let result = match &inst.op {
+                    Op::Unit => Type::Unit,
+                    Op::Construct(values) => {
+                        let Some(&Type::Struct(i)) = self.locals.get(inst.dest) else {
+                            return Err("invalid construction");
+                        };
+                        let fields = &layouts[i].fields;
+                        if fields.len() != values.len() {
+                            return Err("invalid field count");
+                        }
+                        for (&x, field) in values.iter().zip(fields) {
+                            if ty(x)? != field.ty || x == inst.dest {
+                                return Err("invalid field source");
+                            }
+                        }
+                        Type::Struct(i)
+                    }
+                    Op::Project(x, j) => {
+                        let Type::Struct(i) = ty(*x)? else {
+                            return Err("invalid projection base");
+                        };
+                        layouts[i].fields.get(*j).ok_or("invalid projection")?.ty
+                    }
+                    Op::Replace(x) => {
+                        if *x == inst.dest || !matches!(ty(inst.dest)?, Type::Struct(_)) {
+                            return Err("invalid replacement");
+                        }
+                        ty(*x)?
+                    }
                     Op::Int(_) => Type::Int,
                     Op::Str(_) => Type::Str,
                     Op::Bool(_) => Type::Bool,
@@ -387,6 +509,13 @@ impl Function {
                     }
                     _ => return Err("invalid operand type"),
                 };
+                if matches!(result, Type::Struct(_)) && !matches!(inst.op, Op::Replace(_)) {
+                    let mut alias = false;
+                    inst.inputs(|x| alias |= x == inst.dest);
+                    if alias {
+                        return Err("aggregate result aliases input");
+                    }
+                }
                 if self.locals.get(inst.dest) != Some(&result) {
                     return Err("invalid destination");
                 }
@@ -425,7 +554,7 @@ impl Function {
     }
 }
 
-/// String locals live directly in registered slots. Clear a slot at its last
+/// Managed words live directly in registered slots. Clear a slot at its last
 /// use, or on entry to a successor that does not need the value.
 #[derive(Default)]
 pub struct RootPlan {
@@ -436,7 +565,13 @@ pub struct RootPlan {
 impl Instruction {
     fn inputs(&self, mut visit: impl FnMut(Local)) {
         match &self.op {
-            Op::Int(_) | Op::Bool(_) | Op::Str(_) => {}
+            Op::Unit | Op::Int(_) | Op::Bool(_) | Op::Str(_) => {}
+            Op::Project(x, _) => visit(*x),
+            Op::Replace(x) => {
+                visit(*x);
+                visit(self.dest);
+            }
+            Op::Construct(values) => values.iter().copied().for_each(visit),
             Op::Copy(x) | Op::Print(x) | Op::Unary(_, x) => visit(*x),
             Op::Binary(_, x, y) => {
                 visit(*x);
@@ -451,7 +586,11 @@ impl Instruction {
             Op::Call(..) | Op::Str(_) => true,
             Op::Binary(Kind::Plus, ..) => f.locals[self.dest] == Type::Str,
             // Equality and print are synchronous leaves without heap access.
-            Op::Int(_)
+            Op::Unit
+            | Op::Construct(_)
+            | Op::Replace(_)
+            | Op::Project(..)
+            | Op::Int(_)
             | Op::Bool(_)
             | Op::Copy(_)
             | Op::Print(_)
@@ -463,7 +602,8 @@ impl Instruction {
 
 impl Function {
     /// Requires validated forward-only MIR. Failure edges only pop the frame.
-    pub fn root_plan(&self) -> Result<Vec<RootPlan>, CompileError> {
+    pub fn root_plan(&self, layouts: &[Layout]) -> Result<Vec<RootPlan>, CompileError> {
+        let managed = |x: Local| self.locals[x].width(layouts)[1] != 0;
         let mut plans: Vec<_> = self.blocks.iter().map(|_| RootPlan::default()).collect();
         let mut incoming = vec![Vec::new(); self.blocks.len()];
         let mut clears = 0;
@@ -472,7 +612,7 @@ impl Function {
             match block.exit {
                 Some(Exit::Return(value)) => {
                     if let Some(x) = value {
-                        live[x] = self.locals[x] == Type::Str;
+                        live[x] = managed(x);
                     }
                 }
                 Some(Exit::Jump(to)) => live.clone_from(&incoming[to]),
@@ -481,7 +621,7 @@ impl Function {
                         let (a, b) = (incoming[yes][x], incoming[no][x]);
                         *bit = a || b;
                         if a != b {
-                            clears += 1;
+                            clears += self.locals[x].width(layouts)[1];
                             if clears > 65536 {
                                 return Err(CompileError::Limit(
                                     "native function exceeds 65536 branch root clears",
@@ -500,7 +640,7 @@ impl Function {
                 let mut alias = false;
                 inst.inputs(|x| {
                     alias |= x == dest;
-                    if self.locals[x] == Type::Str && x != dest && !live[x] {
+                    if managed(x) && x != dest && !live[x] {
                         dead.push(x);
                         live[x] = true;
                     }
@@ -510,7 +650,7 @@ impl Function {
                         "collecting result aliases an input".into(),
                     ));
                 }
-                if self.locals[dest] == Type::Str {
+                if managed(dest) {
                     if !live[dest] {
                         dead.push(dest);
                     }
@@ -521,8 +661,8 @@ impl Function {
             plan.after.reverse();
             incoming[i] = live;
         }
-        for x in 0..self.arity {
-            if self.locals[x] == Type::Str && !incoming[0][x] {
+        for (x, &live) in incoming[0].iter().take(self.arity).enumerate() {
+            if managed(x) && !live {
                 plans[0].entry.push(x);
             }
         }
@@ -533,11 +673,11 @@ impl Function {
             let mut filled = incoming[i].clone();
             for (inst, dead) in block.instructions.iter().zip(&plans[i].after) {
                 let mut missing = false;
-                inst.inputs(|x| missing |= self.locals[x] == Type::Str && !filled[x]);
+                inst.inputs(|x| missing |= managed(x) && !filled[x]);
                 if missing {
                     return Err(CompileError::Internal("unrooted MIR operand".into()));
                 }
-                filled[inst.dest] = self.locals[inst.dest] == Type::Str;
+                filled[inst.dest] = managed(inst.dest);
                 for &x in dead {
                     filled[x] = false;
                 }
@@ -555,7 +695,7 @@ impl Function {
                 Some(Exit::Return(value)) => filled
                     .iter()
                     .enumerate()
-                    .all(|(x, &rooted)| rooted == (value == Some(x) && self.result == Type::Str)),
+                    .all(|(x, &rooted)| rooted == (value == Some(x) && managed(x))),
                 None => false,
             };
             if !valid {

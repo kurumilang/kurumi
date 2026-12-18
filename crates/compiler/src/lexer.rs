@@ -5,6 +5,9 @@ const MAX_TOKENS: usize = 250_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Fn,
+    Struct,
+    Reserved,
+    Dot,
     Let,
     Var,
     If,
@@ -161,6 +164,8 @@ pub(crate) fn scan(
                 }
                 match &text[start..s.pos] {
                     "fn" => Fn,
+                    "struct" => Struct,
+                    "pub" | "match" | "import" => Reserved,
                     "let" => Let,
                     "var" => Var,
                     "if" => If,
@@ -183,6 +188,7 @@ pub(crate) fn scan(
             ')' => RParen,
             '{' => LBrace,
             '}' => RBrace,
+            '.' => Dot,
             ',' => Comma,
             ':' => Colon,
             '-' if s.eat('>') => Arrow,
