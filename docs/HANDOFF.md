@@ -1,4 +1,12 @@
-# Kurumi · PA-A accepted
+# Kurumi · PA-B accepted and completed
+
+On 2026-12-19 Niri (@notniri) accepted the independent CONDITIONAL PASS after targeted re-review. [M1 and M3](PA-B.md#deepseek-review-disposition) are satisfied for the frozen PA-B snapshot only. No security waiver or distribution approval. Preserve the target evidence and the backup at ~/.local/share/kurumi-evidence/pa-b.AszCbqns/.
+
+**Still open.** PA-001 requires fresh RustSec and OSV checks at PA-F using remediated tools where feasible. PA-004 requires qualified review of GCC and glibc obligations, actual archive and downstream notice reconciliation at PA-D and final verification at PA-F. KRM-005 and HIGH KRM-006/007 remain open under the [release contract](RELEASE.md). Independent candidate verification and separate Alpha-only owner acceptance remain mandatory.
+
+Stop before PA-C. No push, signing, publication or deployment authorized.
+
+## PA-A accepted · historical
 
 Niri (@notniri) accepted the release-readiness assessment against 9b6aa2d1bab058fff3f5d8dba4475a3ff2c21c96 and approved the PA-A contract and its local commit. The [Public Alpha contract](RELEASE.md) records the approved product, technical version, GNU target, source and binary distribution, licensing, signing method and feature freeze. The official installer belongs to PA-E.
 

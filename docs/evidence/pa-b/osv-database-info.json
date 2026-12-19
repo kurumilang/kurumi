@@ -1,0 +1,21 @@
+{
+  "ecosystem": "crates.io",
+  "last_modified": "Fri, 18 Dec 2026 23:18:35 GMT",
+  "checked_utc": "2026-12-19T12:47:56.615391+00:00",
+  "age_hours": 13.49,
+  "latest_advisory_modified": "2026-12-18T23:11:22.255178+00:00",
+  "generation": [
+    "1797635915441637"
+  ],
+  "etag": [
+    "\"3a42a84a0db7639c56592f640e7b5d43\""
+  ],
+  "size_bytes": 4141102,
+  "json_entries": 3328,
+  "zip_crc_verified": true,
+  "google_md5_verified": true,
+  "positive_control_records": [
+    "GHSA-wwq9-3cpr-mm53",
+    "RUSTSEC-2024-0402"
+  ]
+}

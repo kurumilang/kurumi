@@ -2,6 +2,8 @@
 
 **PA-A accepted by Niri (@notniri).** The owner approved the release decisions below. All six release gates remain open. Phase 5.5 acceptance and previous local test passes do not authorize distribution.
 
+**PA-B accepted by Niri (@notniri).** [The snapshot](PA-B.md) records both scanner results, native provenance and the preliminary redistribution review. The [notice draft](DEPENDENCIES.md) lists the required companion license files. PA-001 and PA-004 remain open. Repeat both audits at PA-F with fresh data and remediated tools where feasible. The accepted gates below are unchanged.
+
 ## Release identity and scope
 
 | Property | Contract |
@@ -31,7 +33,7 @@ For each gate record the candidate commit, environment, exact inputs, commands, 
 
 | Gate | Acceptance evidence |
 |---|---|
-| PA-001 · Dependency security | Audit the final Cargo.lock with current RustSec data. Record the lock digest, scanner version, advisory database revision, timestamp and full report. Verify registry checksums and review the resolved target and build features, build scripts, procedural macros, native tooling and upstream advisories. Resolve applicable critical and high findings. Document disposition and owner acceptance of any lesser residual risk. Repeat against current data before publication. |
+| PA-001 · Dependency security | Audit the final Cargo.lock with cargo-audit and OSV-Scanner using current RustSec and OSV data. Require evidence of database access, freshness, exact coverage and a repeatable OSV snapshot. Record the lock digest, scanner version, advisory database revision, timestamp and full report. Verify registry checksums and review the resolved target and build features, build scripts, procedural macros, native tooling and upstream advisories. Resolve applicable critical and high findings. Document disposition and owner acceptance of any lesser residual risk. Repeat against current data before publication. |
 | PA-002 · Compatibility | Inspect the compiler and representative debug and optimized outputs separately with file, readelf and objdump. Record architecture, CPU requirements, PIE, interpreter, needed libraries, strong and weak version references, stack permissions, relocations and search paths. Reject host-specific CPU assumptions, unsafe search paths or missing dependencies. Require actual execution on the proposed floor. If it fails, rebuild and retest or obtain owner approval for a revised target. |
 | PA-003 · Clean hosts | Complete the matrix below from clean images using published prerequisites alone. Require independent reproduction on at least the oldest supported host with the exact final artifacts. |
 | PA-004 · Redistribution | Reconcile [the inventory](DEPENDENCIES.md) against final source and binary contents, including the embedded runtime, Rust standard library, C support, startup objects, static GCC components and any bundled tools or assets. Record license choices, exceptions, copyright, attribution, modification and source obligations for each applicable component. Include both project licenses and required notices. Explain obligations for users redistributing generated programs separately. Resolve uncertainties before shipping. |
