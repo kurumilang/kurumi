@@ -125,6 +125,15 @@ fn main(){
     fs::write(dir.join("support.c"), kurumi_native::SUPPORT).unwrap();
     fs::write(dir.join("runtime.a"), kurumi_native::RUNTIME).unwrap();
 
+    // Replay the same independent slot expectations across a module boundary.
+    let (library, entry) = std::str::from_utf8(results)
+        .unwrap()
+        .split_once("fn main")
+        .unwrap();
+    let library = library
+        .replace("struct Pair{a:", "pub struct Pair{pub a:")
+        .replace("fn work", "pub fn work");
+    let entry = format!("import lib.work\nfn main{entry}");
     for (src, modes) in [
         (
             source.as_slice(),
@@ -138,6 +147,10 @@ fn main(){
             &[24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35],
         ),
         (switches.as_slice(), &[36]),
+        (
+            entry.as_bytes(),
+            &[24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35],
+        ),
     ] {
         let observer: &[u8] = if modes[0] >= 24 {
             include_bytes!("results.c")
@@ -145,7 +158,22 @@ fn main(){
             include_bytes!("aggregate.c")
         };
         fs::write(dir.join("oracle.c"), observer).unwrap();
-        let p = mir::lower(&check("fixture", src)).unwrap();
+        let p = if src == entry.as_bytes() {
+            let mut text = String::new();
+            let a = kurumi_compiler::check_project("main.krm", &mut text, |path, _| {
+                Ok(if path == "lib.krm" {
+                    library.as_bytes()
+                } else {
+                    src
+                }
+                .to_vec())
+            })
+            .unwrap();
+            assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+            mir::lower(&a).unwrap()
+        } else {
+            mir::lower(&check("fixture", src)).unwrap()
+        };
         for release in [false, true] {
             fs::write(
                 dir.join("test.o"),

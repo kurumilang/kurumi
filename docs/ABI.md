@@ -33,6 +33,10 @@ Rust callers derive the frame pointer with `&raw mut` from the entire aligned al
 
 Between synchronous ABI calls, inspect initialized fields only by copying values with raw reads derived from the registered pointer. Preserve pointer provenance, alignment and allocation bounds. The two-slot test reader requires exactly the test layout and cannot inspect a header-only frame. Resume ordinary field access only after successful removal. Copied pointers do not extend object lifetimes or register additional roots.
 
+## Multi-file fault locations
+
+Generated calls retain the 64-bit offset argument. In multi-file programs the object exports a private read-only kr_sources_v1 table in descending source-base order. Each record contains a little-endian u64 base followed by an escaped NUL-terminated relative path. MIR validation requires increasing bases starting at zero before reverse emission. The C fault helper uses the first base at or below the fault offset and subtracts it. No source file is reopened. Single-file programs omit the table and retain the original byte-only output. Import aliases generate no wrappers or new calling conventions.
+
 ## Phase 5.5 private aggregates
 
 This split-range layout is an internal Linux x86-64 ABI. Future public C FFI requires separate marshaling, ownership checks and stable external layouts. Generated local functions use kr_fn_v2_* symbols. The entry signature retains kr_main_v1. Option and Result use the split convention from B and C respectively.

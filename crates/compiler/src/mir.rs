@@ -14,6 +14,7 @@ pub type BlockId = usize;
 
 #[derive(Debug)]
 pub struct Program {
+    pub sources: Vec<(usize, String)>,
     pub layouts: Vec<Layout>,
     pub functions: Vec<Function>,
     pub entry: usize,
@@ -146,6 +147,11 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
         functions.push(b.function);
     }
     Ok(Program {
+        sources: ast
+            .files
+            .iter()
+            .map(|f| (f.base, crate::escape(&f.path)))
+            .collect(),
         layouts: facts.layouts.clone(),
         functions,
         entry: entry.ok_or_else(|| invalid("missing main"))?,
@@ -563,6 +569,12 @@ impl Program {
     pub fn validate(&self) -> Result<(), CompileError> {
         let invalid =
             |reason: &str| CompileError::Internal(format!("MIR validation failed: {reason}"));
+        if self.sources.first().is_some_and(|f| f.0 != 0)
+            || self.sources.windows(2).any(|w| w[0].0 >= w[1].0)
+            || self.sources.iter().any(|(_, path)| path.contains('\0'))
+        {
+            return Err(invalid("invalid source intervals"));
+        }
         let main = self
             .functions
             .get(self.entry)

@@ -1,12 +1,17 @@
-(* Single-file grammar through Phase 5.5C.
+(* Module grammar through Phase 5.5D.
    Terminals are quoted. [] denotes optional syntax and {} denotes zero or
    more repetitions. The scanner preserves every physical logical line break
    outside strings as an NL token and terminates the stream with EOF, as
    defined in SPEC.md. Identifier, integer and string are lexical tokens.
    In type context >= closes the type and starts the assignment.
    Some, Ok and Err use positional call syntax. None uses name syntax. *)
-file        = { NL }, { ( function | structure ), { NL } }, EOF ;
-structure   = "struct", identifier, "{", { NL }, [ parameters, [ ",", { NL } ] ], { NL }, "}" ;
+file        = { NL }, { import, NL, { NL } }, ( [ import ] | declarations ), EOF ;
+import      = "import", identifier, ".", identifier, { ".", identifier }, [ "as", identifier ] ;
+declarations = declaration, { NL }, { declaration, { NL } } ;
+declaration = [ "pub" ], ( function | structure ) ;
+structure   = "struct", identifier, "{", { NL }, [ fields, [ ",", { NL } ] ], { NL }, "}" ;
+fields      = field, { ",", { NL }, field } ;
+field       = [ "pub" ], parameter ;
 function    = "fn", identifier, "(", { NL }, [ parameters ], { NL }, ")",
               [ "->", { NL }, type ], block ;
 parameters  = parameter, { ",", { NL }, parameter } ;

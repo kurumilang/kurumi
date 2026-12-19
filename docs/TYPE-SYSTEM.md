@@ -14,7 +14,7 @@ Let Γ map each name to its type and mutability. Resolve all top-level function 
 
 ## Phase 5.5 judgments
 
-A through C implement nominal structs, Option, Result, exhaustive matching and Result propagation within one source file. Imports remain proposed.
+An import alias resolves to the defining module’s declaration. It introduces no new type or function identity. Reject duplicate targets per importer under [ADR 006](adr/006-module-imports.md). Apply the [visibility rules](PHASE-5.5.md#55d--modules-and-imports) recursively after layout resolution.
 
 Types, functions and imported names share one module namespace. Preserve the existing no-shadowing rule for parameters, locals, arm bindings and aliases, including prelude bindings. Fields are labels scoped to their struct. Require each field exactly once. Evaluate initializers in source order and store in declaration order. Structs are nominal immutable values. Copies may share immutable string storage. Only a var permits whole-value replacement after successful evaluation. No projection writes, identity or aggregate equality.
 

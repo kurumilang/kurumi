@@ -4,7 +4,9 @@ mod diagnostic;
 mod layout;
 mod lexer;
 pub mod mir;
+mod modules;
 mod parser;
+pub use modules::check_project;
 mod semantic;
 
 pub use diagnostic::{Diagnostic, Severity, escape};
@@ -33,7 +35,7 @@ impl std::error::Error for CompileError {}
 
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
 
-// Half-open byte offsets are scoped to a single source snapshot.
+/// Half-open byte offsets in an analysis. Use Analysis::source_span for local coordinates.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Span {
     pub start: usize,
@@ -52,7 +54,29 @@ pub struct Analysis<'a> {
 }
 
 impl Analysis<'_> {
+    pub fn source_span(&self, span: Span) -> (&str, Span) {
+        match self.ast.files.get(self.ast.file(span.start)) {
+            Some(f) => (
+                &f.path,
+                Span {
+                    start: span.start.saturating_sub(f.base),
+                    end: span.end.saturating_sub(f.base),
+                },
+            ),
+            None => (self.path, span),
+        }
+    }
+
     pub fn location(&self, byte: usize) -> Option<(usize, usize)> {
+        let (row, col) = self.global_location(byte)?;
+        let file = self.ast.files.get(self.ast.file(byte));
+        if file.is_some_and(|f| f.invalid) {
+            return None;
+        }
+        Some((row.saturating_sub(file.map_or(0, |f| f.line)), col))
+    }
+
+    fn global_location(&self, byte: usize) -> Option<(usize, usize)> {
         let text = self.text?;
         let line = self.starts.partition_point(|&offset| offset <= byte);
         let prefix = text.get(self.starts[line.saturating_sub(1)]..byte)?;
@@ -118,9 +142,16 @@ pub fn parse<'a>(path: &'a str, bytes: &'a [u8]) -> Analysis<'a> {
     };
     result.text = Some(text);
     let mut reports = diagnostic::Reports::default();
-    lexer::scan(text, &mut result.tokens, &mut result.starts, &mut reports);
+    lexer::scan(
+        text,
+        0,
+        usize::MAX,
+        &mut result.tokens,
+        &mut result.starts,
+        &mut reports,
+    );
     if !reports.stopped() {
-        parser::parse(&mut result.tokens, &mut result.ast, &mut reports);
+        parser::parse(text, &mut result.tokens, &mut result.ast, &mut reports);
     }
     result.diagnostics = reports.finish();
     result

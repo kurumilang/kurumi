@@ -1,12 +1,19 @@
 use crate::{Diagnostic, Kind, Kind::*, Span, Token, diagnostic::Reports};
 
 const MAX_NODES: usize = 250_000;
+const PROJECT_NODES: usize = 1_000_000;
+fn node_limit(used: usize) -> usize {
+    used.saturating_add(MAX_NODES).min(PROJECT_NODES)
+}
 const MAX_DEPTH: usize = 128;
 
 pub type NodeId = usize;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Ast {
+    pub(crate) files: Vec<crate::modules::File>,
+    pub(crate) public: std::collections::BTreeSet<usize>,
+    pub imports: Vec<NodeId>,
     pub roots: Vec<NodeId>,
     pub nodes: Vec<Node>,
 }
@@ -21,6 +28,11 @@ pub struct Node {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Syntax {
+    Import {
+        path: std::string::String,
+        item: Span,
+        alias: Option<Span>,
+    },
     Struct {
         name: Span,
         fields: Vec<(Span, NodeId)>,
@@ -115,6 +127,8 @@ enum Context {
 type Parsed<T> = Result<T, ()>;
 
 struct Parser<'a> {
+    text: &'a str,
+    node_limit: usize,
     tokens: &'a mut [Token],
     pos: usize,
     ast: &'a mut Ast,
@@ -123,8 +137,10 @@ struct Parser<'a> {
     skips: usize,
 }
 
-pub(crate) fn parse(tokens: &mut [Token], ast: &mut Ast, reports: &mut Reports) {
+pub(crate) fn parse(text: &str, tokens: &mut [Token], ast: &mut Ast, reports: &mut Reports) {
     let mut p = Parser {
+        text,
+        node_limit: node_limit(ast.nodes.len()),
         tokens,
         pos: 0,
         ast,
@@ -133,12 +149,27 @@ pub(crate) fn parse(tokens: &mut [Token], ast: &mut Ast, reports: &mut Reports) 
         skips: 0,
     };
     p.lines();
+    while p.at(Import) && !p.reports.stopped() {
+        let start = p.bump().span.start;
+        match p.import(start).or_else(|_| p.recover(Context::File, start)) {
+            Ok(id) => p.ast.imports.push(id),
+            Err(()) => break,
+        }
+        p.lines();
+    }
     while !p.at(Eof) && !p.reports.stopped() {
         let start = p.token().span.start;
-        let item = if p.eat(Fn) {
-            p.function(start)
-        } else if p.eat(Struct) {
-            p.structure(start)
+        let public = p.eat(Pub);
+        let item = if matches!(p.token().kind, Fn | Struct) {
+            let kind = p.bump().kind;
+            if public {
+                p.ast.public.insert(p.token().span.start);
+            }
+            if kind == Fn {
+                p.function(start)
+            } else {
+                p.structure(start)
+            }
         } else {
             p.unexpected("expected a function or struct declaration")
         };
@@ -180,7 +211,7 @@ impl Parser<'_> {
     }
     fn unexpected<T>(&mut self, message: &'static str) -> Parsed<T> {
         self.reports.push(Diagnostic::error(
-            if matches!(self.token().kind, Struct | Match | Reserved) {
+            if matches!(self.token().kind, Struct | Match | Import | Pub) {
                 "K1100"
             } else {
                 "K0101"
@@ -204,7 +235,7 @@ impl Parser<'_> {
             return Err(());
         }
         let id = self.ast.nodes.len();
-        if id == MAX_NODES {
+        if id == self.node_limit {
             return self.limit(self.token().span, "AST node limit exceeded");
         }
         let end = self.tokens[self.pos.saturating_sub(1)].span.end.max(start);
@@ -233,7 +264,7 @@ impl Parser<'_> {
         i
     }
     fn boundary(&self) -> bool {
-        if matches!(self.token().kind, RBrace | Fn | Struct | Eof) {
+        if matches!(self.token().kind, RBrace | Fn | Struct | Pub | Eof) {
             return true;
         }
         if !self.at(Nl) {
@@ -263,8 +294,10 @@ impl Parser<'_> {
         let mut skipped = 0usize;
         loop {
             let stop = match ctx {
-                Context::File => matches!(self.token().kind, Fn | Struct | Eof),
-                Context::Block => matches!(self.token().kind, Nl | RBrace | Fn | Struct | Eof),
+                Context::File => matches!(self.token().kind, Fn | Struct | Pub | Eof),
+                Context::Block => {
+                    matches!(self.token().kind, Nl | RBrace | Fn | Struct | Pub | Eof)
+                }
                 _ => self.at(RParen) || self.boundary(),
             };
             if stop {
@@ -281,6 +314,41 @@ impl Parser<'_> {
             self.skips = self.skips.saturating_add(1);
         }
         self.node(start, Syntax::Error, 0)
+    }
+
+    fn import(&mut self, start: usize) -> Parsed<NodeId> {
+        let mut part = self.need(Ident, "expected module name")?;
+        let mut path = std::string::String::new();
+        loop {
+            path.push_str(&self.text[part.start..part.end]);
+            self.need(Dot, "expected '.' before imported item")?;
+            part = self.need(Ident, "expected import component")?;
+            if !self.at(Dot) {
+                break;
+            }
+            path.push('/');
+        }
+        path.push_str(".krm");
+        let alias = if self.at(Ident)
+            && &self.text[self.token().span.start..self.token().span.end] == "as"
+        {
+            self.bump();
+            Some(self.need(Ident, "expected import alias")?)
+        } else {
+            None
+        };
+        if !matches!(self.token().kind, Nl | Eof) {
+            return self.unexpected("expected newline after import");
+        }
+        self.node(
+            start,
+            Syntax::Import {
+                path,
+                item: part,
+                alias,
+            },
+            0,
+        )
     }
 
     fn function(&mut self, start: usize) -> Parsed<NodeId> {
@@ -324,6 +392,9 @@ impl Parser<'_> {
                 return self.unexpected("expected initializer or ')'");
             }
             self.lines();
+            if close == RBrace && self.eat(Pub) {
+                self.ast.public.insert(self.token().span.start);
+            }
             let name = self.need(Ident, "expected field name")?;
             if fields.len() == 64 {
                 return self.limit(name, "field limit exceeded");
@@ -471,14 +542,14 @@ impl Parser<'_> {
         let mut statements = Vec::new();
         self.lines();
         while !self.eat(RBrace) {
-            if self.at(Fn) || self.at(Struct) || self.at(Eof) {
+            if self.at(Fn) || self.at(Struct) || self.at(Pub) || self.at(Eof) {
                 self.missing(open, "unclosed '{'");
                 statements.push(self.recover(Context::Block, self.token().span.start)?);
                 break;
             }
             let start = self.token().span.start;
             let result = self.statement(depth).and_then(|id| {
-                if matches!(self.token().kind, Nl | RBrace | Fn | Struct | Eof) {
+                if matches!(self.token().kind, Nl | RBrace | Fn | Struct | Pub | Eof) {
                     Ok(id)
                 } else {
                     self.unexpected("expected a newline or '}' after statement")
@@ -557,7 +628,7 @@ impl Parser<'_> {
             }
             Return => {
                 self.bump();
-                let value = if matches!(self.token().kind, Nl | RBrace | Fn | Struct | Eof) {
+                let value = if matches!(self.token().kind, Nl | RBrace | Fn | Struct | Pub | Eof) {
                     None
                 } else {
                     Some(self.expr(depth, 1)?)
@@ -753,6 +824,45 @@ mod tests {
 
     // Isolate counters that can otherwise be masked by token and diagnostic limits.
     #[test]
+    fn graph_arena_stops_at_combined_limit() {
+        let mut ast = Ast::default();
+        let mut reports = Reports::default();
+        let eof = Token {
+            kind: Eof,
+            span: Span { start: 7, end: 7 },
+        };
+        // Isolate arena accounting from the earlier token budget.
+        for _ in 0..4 {
+            let mut p = Parser {
+                text: "",
+                tokens: &mut [eof],
+                pos: 0,
+                node_limit: node_limit(ast.nodes.len()),
+                ast: &mut ast,
+                reports: &mut reports,
+                events: 0,
+                skips: 0,
+            };
+            for _ in 0..MAX_NODES {
+                p.node(7, Syntax::Error, 0).unwrap();
+            }
+        }
+        assert_eq!(ast.nodes.len(), PROJECT_NODES);
+        let mut p = Parser {
+            text: "",
+            tokens: &mut [eof],
+            pos: 0,
+            node_limit: node_limit(ast.nodes.len()),
+            ast: &mut ast,
+            reports: &mut reports,
+            events: 0,
+            skips: 0,
+        };
+        assert!(p.node(7, Syntax::Error, 0).is_err());
+        assert_eq!(reports.finish()[0].code, "K0199");
+    }
+
+    #[test]
     fn arena_limit_preserves_partial_tree() {
         let eof = Token {
             kind: Eof,
@@ -761,6 +871,8 @@ mod tests {
         let mut ast = Ast::default();
         let mut reports = Reports::default();
         let mut p = Parser {
+            text: "",
+            node_limit: MAX_NODES,
             tokens: &mut [eof],
             pos: 0,
             ast: &mut ast,
@@ -789,6 +901,8 @@ mod tests {
         let mut ast = Ast::default();
         let mut reports = Reports::default();
         let mut p = Parser {
+            text: "",
+            node_limit: MAX_NODES,
             tokens: &mut tokens,
             pos: 0,
             ast: &mut ast,
@@ -814,6 +928,8 @@ mod tests {
         let mut ast = Ast::default();
         let mut reports = Reports::default();
         let mut p = Parser {
+            text: "",
+            node_limit: MAX_NODES,
             tokens: &mut [eof],
             pos: 0,
             ast: &mut ast,

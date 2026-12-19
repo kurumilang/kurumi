@@ -43,6 +43,9 @@ impl Diagnostic {
 pub(crate) struct Reports(Vec<Diagnostic>);
 
 impl Reports {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
     pub fn stopped(&self) -> bool {
         self.0.last().is_some_and(|d| d.code == "K0199")
     }
@@ -137,10 +140,17 @@ fn excerpt(line: &str, start: usize, length: usize) -> (String, usize, usize) {
 
 impl Analysis<'_> {
     pub fn render(&self, d: &Diagnostic) -> String {
-        let path = escape(self.path);
+        let file = self.ast.files.get(self.ast.file(d.span.start));
+        let multi = !self.ast.imports.is_empty() || self.ast.files.len() > 1;
+        let path = escape(match file {
+            Some(f) if multi => &f.path,
+            _ => self.path,
+        });
         let mut out = format!("error[{}]: {}\n", d.code, d.message);
         let start = d.span.start;
-        if let (Some(text), Some((row, col))) = (self.text, self.location(start)) {
+        if let (Some(text), Some((row, col))) = (self.text, self.global_location(start))
+            && !file.is_some_and(|f| f.invalid)
+        {
             let first = self.starts[row.saturating_sub(1)];
             // A lexer budget may stop indexing before the next physical line.
             let last = self.starts.get(row).copied().unwrap_or_else(|| {
@@ -148,6 +158,7 @@ impl Analysis<'_> {
                     first.saturating_add(offset).saturating_add(1)
                 })
             });
+            let row = row.saturating_sub(file.map_or(0, |f| f.line));
             let raw = &text[first..last];
             let line = raw
                 .strip_suffix("\r\n")
@@ -165,12 +176,17 @@ impl Analysis<'_> {
                 "^".repeat(len)
             ));
         } else {
+            let start = start.saturating_sub(file.map_or(0, |f| f.base));
             out.push_str(&format!(" --> {path}:byte {start}\n"));
         }
         if let Some((span, label)) = d.related
             && let Some((row, col)) = self.location(span.start)
         {
-            out.push_str(&format!("   = {label} at {row}:{col}\n"));
+            let other = self.ast.files.get(self.ast.file(span.start));
+            let prefix = other
+                .filter(|_| multi)
+                .map_or_else(String::new, |f| format!("{}:", escape(&f.path)));
+            out.push_str(&format!("   = {label} at {prefix}{row}:{col}\n"));
         }
         if let Some(help) = d.help {
             out.push_str(&format!("   = help: {help}\n"));

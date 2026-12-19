@@ -76,6 +76,20 @@ fn emit(program: &Program, release: bool) -> Result<Vec<u8>> {
         .map_err(|_| "invalid Linux target")?;
     let isa = isa::lookup(target)?.finish(settings::Flags::new(flags))?;
     let mut module = ObjectModule::new(ObjectBuilder::new(isa, "kurumi", default_libcall_names())?);
+    // The fault reporter walks source bases in descending order. A zero
+    // base always terminates the search. No code or paths are interpolated.
+    if program.sources.len() > 1 {
+        let mut table = Vec::new();
+        for (base, path) in program.sources.iter().rev() {
+            table.extend_from_slice(&(*base as u64).to_le_bytes());
+            table.extend_from_slice(path.as_bytes());
+            table.push(0);
+        }
+        let mut data = DataDescription::new();
+        data.define(table.into());
+        let id = module.declare_data("kr_sources_v1", Linkage::Export, false, false)?;
+        module.define_data(id, &data)?;
+    }
     let mut import = |name: &str, count: usize| -> Result<FuncId> {
         let mut sig = module.make_signature();
         sig.params.resize(count, AbiParam::new(I64));

@@ -392,7 +392,7 @@ fn formatting_preserves_tokens_comments_and_execution() {
 fn formatter_refuses_invalid_or_unsafe_replacement() {
     let p = Project::new("fmt-errors");
     let path = p.0.join("a.krm");
-    for src in [b"fn main( {".as_slice(), b"fn main(){print(1)}", b"\xff"] {
+    for src in [b"fn main( {".as_slice(), b"import x.*", b"\xff"] {
         fs::write(&path, src).unwrap();
         assert_eq!(p.cli(&["fmt", "a.krm"]).status.code(), Some(1));
         assert_eq!(fs::read(&path).unwrap(), src);
@@ -705,4 +705,101 @@ fn main(){
         b"text\nafter\ndeep\n",
         "",
     );
+}
+
+#[test]
+fn module_resolution_failures_and_aliases() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Project::new("modules");
+    let main = p.0.join("main.krm");
+    let lib = p.0.join("lib.krm");
+    fs::write(&main, "import lib.f\nfn main(){f()}").unwrap();
+    let missing = p.cli(&["check", "main.krm"]);
+    assert_eq!(missing.status.code(), Some(1));
+    let err = String::from_utf8(missing.stderr).unwrap();
+    assert!(
+        err.contains("K1107") && err.contains("main.krm:1:1"),
+        "{err}"
+    );
+    fs::write(&lib, "pub fn f(){}").unwrap();
+    fs::set_permissions(&lib, fs::Permissions::from_mode(0o000)).unwrap();
+    let mut denied = Command::new(env!("CARGO_BIN_EXE_kurumi"));
+    denied.current_dir(&p.0).args(["check", "main.krm"]);
+    if fs::File::open(&lib).is_ok() {
+        use std::os::unix::process::CommandExt;
+        denied.uid(65534);
+    }
+    let out = denied.output().unwrap();
+    fs::set_permissions(&lib, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Permission denied"));
+    fs::write(&main, "import lib.f as x\nimport lib.f as y\nfn main(){}").unwrap();
+    let out = p.cli(&["check", "main.krm"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("K1107"));
+    fs::write(&main, "import lib.f\nimport dup.f as g\nfn main(){}").unwrap();
+    fs::hard_link(&lib, p.0.join("dup.krm")).unwrap();
+    assert_eq!(p.cli(&["check", "main.krm"]).status.code(), Some(2));
+    fs::write(&main, "import linked.f\nfn main(){}").unwrap();
+    symlink(&lib, p.0.join("linked.krm")).unwrap();
+    symlink(&p.0, p.0.join("dir")).unwrap();
+    for file in ["linked.krm", "main.krm", "dir/main.krm"] {
+        assert_eq!(p.cli(&["check", file]).status.code(), Some(2));
+    }
+    fs::write(&main, "import dir.lib.f\nfn main(){}").unwrap();
+    assert_eq!(p.cli(&["check", "main.krm"]).status.code(), Some(2));
+    for bad in ["..lib.f", "/lib.f", "lib.*", "lib.f as x extra", "lib.\nf"] {
+        fs::write(&main, format!("import {bad}\nfn main(){{}}")).unwrap();
+        assert_eq!(p.cli(&["check", "main.krm"]).status.code(), Some(1));
+    }
+}
+
+#[test]
+fn module_formatter_is_isolated_and_syntax_only() {
+    let p = Project::new("format-module");
+    let path = p.0.join("lib.krm");
+    fs::write(
+        &path,
+        "import a . b . f as g // local\npub struct S{pub n:int}\npub fn f(){print(1)}",
+    )
+    .unwrap();
+    assert!(p.cli(&["fmt", "lib.krm"]).status.success());
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        "import a.b.f as g // local\npub struct S { pub n: int }\npub fn f() { print(1) }"
+    );
+    assert!(p.cli(&["fmt", "--check", "lib.krm"]).status.success());
+}
+
+#[test]
+fn module_calls_and_fault_locations() {
+    let p = Project::new("module-calls");
+    fs::create_dir(p.0.join("types")).unwrap();
+    fs::write(p.0.join("types/data.krm"), "pub struct S{pub s:str}").unwrap();
+    fs::write(
+        p.0.join("a.krm"),
+        r#"import types.data.S as X
+pub fn make()->Result<X?,str>{return Ok(Some(X(s:"✓"+"!")))}"#,
+    )
+    .unwrap();
+    fs::write(p.0.join("b.krm"),r#"import types.data.S as Y
+pub fn use_it(x:Result<Option<Y>,str>){match x {Ok(v)=>match v{Some(y)=>print(y.s),None=>()},Err(e)=>print(e)}}"#).unwrap();
+    p.compare(
+        "import a.make\nimport b.use_it as consume\nfn main(){consume(make())}",
+        0,
+        "✓!\n".as_bytes(),
+        "",
+    );
+    let bad = "pub fn fail(){let x=2/0}";
+    for module in ["a", "b"] {
+        fs::write(p.0.join(format!("{module}.krm")), bad).unwrap();
+    }
+    for which in ["a", "b"] {
+        p.compare(
+            &format!("import a.fail as a\nimport b.fail as b\nfn main(){{{which}()}}"),
+            70,
+            b"",
+            &format!("runtime error at {which}.krm:byte 21: zero divisor\n"),
+        );
+    }
 }

@@ -32,7 +32,7 @@ Deliver foundational language abstractions **before** introducing async networki
 - [5.5B](PHASE-5.5.md) canonical `Option<T>`, `T?` and exhaustive matching, accepted after focused re-review.
 - [5.5C](PHASE-5.5.md) canonical `Result<T, E>` and postfix `?` with scoped cleanup, accepted after independent review.
 - [5.5A](PHASE-5.5.md) value structs with immutable fields, accepted after independent re-review.
-- Multi-file modules with explicit imports under a project root (private by default).
+- [5.5D](PHASE-5.5.md) multi-file modules with explicit imports and private declarations by default, accepted after independent review.
 
 Acceptance requires approved syntax/semantics updates in [SPEC](SPEC.md) and [TYPE-SYSTEM](TYPE-SYSTEM.md), end-to-end native compilation, GC root coverage for aggregates/enums and clean debug/release parity before Phase 6 begins.
 

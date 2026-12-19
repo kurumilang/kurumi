@@ -2,13 +2,13 @@
 
 mod build;
 mod format;
+mod sources;
 mod staging;
 
-use kurumi_compiler::{MAX_BYTES, check, escape};
+use kurumi_compiler::{MAX_BYTES, check_project, escape, parse};
 use std::{
     env,
-    fs::File,
-    io::{self, Read, Write},
+    io::{self, Write},
     path::Path,
     process::ExitCode,
 };
@@ -60,17 +60,31 @@ fn run() -> io::Result<u8> {
         return usage("expected a .krm source file");
     }
     let display = path.to_string_lossy();
-    if command == "fmt" && !path.symlink_metadata()?.is_file() {
-        return usage("fmt requires a regular file, not a symlink");
-    }
-    let mut bytes = Vec::new();
-    File::open(path)
-        .and_then(|file| {
-            file.take((MAX_BYTES as u64).saturating_add(1))
-                .read_to_end(&mut bytes)
-        })
-        .map_err(|e| io::Error::other(format!("cannot read {}: {e}", escape(&display))))?;
-    let result = check(&display, &bytes);
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("missing source name"))?;
+    let mut sources = sources::Sources::new(path)?;
+    let mut text = String::new();
+    let bytes;
+    let entry = name.to_string_lossy();
+    let result = if command == "fmt" {
+        bytes = sources.read(Path::new(name), MAX_BYTES + 1)?;
+        parse(&display, &bytes)
+    } else {
+        let mut checked = check_project(&entry, &mut text, |key, limit| {
+            let file = if key == entry {
+                Path::new(name)
+            } else {
+                Path::new(key)
+            };
+            sources
+                .read(file, limit)
+                .map_err(|e| io::Error::new(e.kind(), format!("cannot read {}: {e}", escape(key))))
+        })?;
+        checked.path = &display;
+        checked
+    };
+    drop(sources);
     if !result.diagnostics.is_empty() {
         let mut stderr = io::stderr().lock();
         for diagnostic in &result.diagnostics {

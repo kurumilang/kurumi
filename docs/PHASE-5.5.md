@@ -1,6 +1,6 @@
 # Phase 5.5 · Stage contracts
 
-Baseline `23f22af`. Niri (@notniri) accepted A after independent implementation re-review. Niri (@notniri) accepted B against 760e67a after focused independent re-review. Niri (@notniri) accepted C against 7478365 after independent review. D requires separate authorization. No new library, public ABI or general generic inference is required.
+Baseline `23f22af`. Niri (@notniri) accepted A after independent implementation re-review. Niri (@notniri) accepted B against 760e67a after focused independent re-review. Niri (@notniri) accepted C against 7478365 after independent review. Niri (@notniri) accepted D against 0461fb2 after independent review. No new library, public ABI or general generic inference is required.
 
 ## 5.5A · Structs and aggregate values
 
@@ -24,7 +24,7 @@ Test different success types with equal E, mismatched E, chained propagation, su
 
 The CLI owns filesystem access. The compiler parses immutable snapshots, resolves identifiers, checks cycles with a path trace and checks the frozen graph. Keep registry I/O out. For check, build and run, treat the selected file as the sole entry and require its main. Reject main functions elsewhere. Both fmt modes parse only the selected file.
 
-Resolve `import util.math.add as sum` to public item add in `util/math.krm` beneath the entry directory, binding only sum (otherwise add). Require exact case and identifier components. Reject duplicate imports, collisions, re-exports and wildcards. Parse diamonds once. Assign file IDs in normalized relative path order. Pair each span with its file ID, including related sites. For multi-file native faults embed escaped relative filenames in a deterministic table and report filename plus byte offset without filesystem access. Preserve single-file output.
+Resolve `import util.math.add as sum` to public item add in `util/math.krm` beneath the entry directory, binding only sum (otherwise add). Require exact case and identifier components. Follow [ADR 006](adr/006-module-imports.md) for missing modules and duplicate canonical items across aliases. Reject collisions, re-exports and wildcards. Parse diamonds once. Assign file IDs in normalized relative path order. Pair each span with its file ID, including related sites. For multi-file native faults embed escaped relative filenames in a deterministic table and report filename plus byte offset without filesystem access. Preserve single-file output.
 
 Open and pin the entry directory once. Reject symlinks in entry and import components including final names. Resolve components through directory handles without following links, require a regular final file and inspect identity on the same handle used for bounded reading. Reject different graph paths sharing a device/inode pair. Keep handles live through discovery to prevent inode reuse. Reject detected changes to identity, size or modification/change times across a read. Freeze bytes once and never reopen for codegen. This provides per-file snapshots without guaranteeing atomicity across files or protection from a hostile filesystem. Follow [graph budgets](SECURITY.md#phase-55-budgets).
 

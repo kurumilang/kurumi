@@ -18,6 +18,7 @@ fn requires_clean_semantics() {
 #[test]
 fn reads_require_initialization_on_every_predecessor() {
     let mut p = Program {
+        sources: vec![],
         layouts: vec![],
         entry: 0,
         functions: vec![Function {

@@ -4,7 +4,7 @@ Kurumi is a statically typed language that compiles to native Linux x86-64 execu
 
 ## Install from source
 
-Use a GNU/Linux x86-64 host with glibc, Rust and Cargo (tested with 1.100.1), a working `/usr/bin/cc`, libc development files and a system linker. Run these commands from the repository root. The initial build needs access to the locked crates or a populated Cargo cache.
+Use a GNU/Linux x86-64 host with /proc/self/fd, glibc, Rust and Cargo (tested with 1.100.1), a working `/usr/bin/cc`, libc development files and a system linker. Run these commands from the repository root. The initial build needs access to the locked crates or a populated Cargo cache.
 
 ```sh
 cargo install --path crates/cli --locked --root "$PWD/target/local"
@@ -32,7 +32,7 @@ Both executions print `Merhaba, dünya!`. The [factorial example](examples/facto
 |---|---|
 | `kurumi version` | Print the compiler version and target. |
 | `kurumi check FILE.krm` | Check syntax and types without generating code. |
-| `kurumi fmt FILE.krm` | Format a valid program in place. |
+| `kurumi fmt FILE.krm` | Format one syntactically valid file in place, without resolving imports. |
 | `kurumi fmt --check FILE.krm` | Report formatting differences without writing. |
 | `kurumi build [--release] FILE.krm` | Create a sibling executable without the suffix. Existing outputs are never replaced. |
 | `kurumi run FILE.krm` | Build and execute a temporary debug program. Requires an executable temporary filesystem. |
@@ -65,7 +65,9 @@ fn main() {
 
 - Phase 5.5C adds `Result<T, E>`, `Ok(value)` and `Err(error)`. Use `let value = read()?` inside a Result-returning function with the same error type. Only a unit success allows a standalone `save()?`. Handle both variants explicitly in `main`.
 
-See the [specification](docs/SPEC.md), [grammar](docs/GRAMMAR.ebnf) and [type rules](docs/TYPE-SYSTEM.md). There are no modules, packages, async tasks, public native bindings or general-purpose standard library yet.
+- Phase 5.5D resolves `import util.math.add as sum` to `pub fn add` in `util/math.krm` under the entry file’s directory. Call it as `sum(a, b)`. Only the entry declares `main`. Items and fields default to private. Imports precede declarations. Cycles, duplicate targets within a module and symlink paths are rejected.
+
+See the [specification](docs/SPEC.md), [grammar](docs/GRAMMAR.ebnf) and [type rules](docs/TYPE-SYSTEM.md). There are no packages, async tasks, public native bindings or general-purpose standard library yet.
 
 ## Limits and review
 

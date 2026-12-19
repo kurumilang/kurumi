@@ -1,4 +1,14 @@
-# Kurumi · Phase 5.5C accepted
+# Kurumi · Phases 5.5A–5.5D accepted
+
+**State.** Niri (@notniri) accepted D on 2026-12-19 against 0461fb2 and authorized its local commit. All four [stages](PHASE-5.5.md) are accepted. Modules use pinned Linux source handles, a frozen graph, declaration identity across aliases and file-relative fault locations. Both fmt modes parse only the selected file. [ADR 006](adr/006-module-imports.md) distinguishes missing imports and duplicate bindings (K1107, exit 1) from permission and read failures (exit 2).
+
+**Independent review reported by Niri (@notniri).** READY FOR OWNER ACCEPTANCE with zero CRITICAL, HIGH, MEDIUM or LOW findings. Passed 7/7 module compiler tests, 4/4 parser tests, 1/1 source loader test, nine distinct CLI integration and formatting tests and 49 native aggregate scenarios per optimization setting (98 total). The reviewer reproduced byte-identical ELF output across project directories, deterministic diagnostics and isolated standalone execution. Filesystem security and module semantics matched the approved contracts.
+
+**Previously recorded local evidence.** [Workspace checks](TESTING.md#d--local-verification-2026-12-19) passed with 132 tests per profile, E-02, E-03 and internal E-04. Each Miri model passed 14 Rust runtime tests, excluding native code and C.
+
+**Open.** KRM-005 remains open pending explicit closure. KRM-006 and KRM-007 remain HIGH for async and foreign roots and result handoff. [Snapshots](SECURITY.md#module-snapshots) require trusted Linux procfs and stable per-file reads, without graph-wide atomicity. Public distribution still requires clean-host and minimum glibc validation, RustSec review, binary redistribution licensing and owner approval. Full E-04 and E-05/E-06 remain outstanding. Stop after D closure. Phase 6 and Public Alpha require separate authorization. Preserve unrelated AGENTS.md and local skill changes.
+
+## Phase 5.5C accepted · historical
 
 **State.** Niri (@notniri) accepted Phase 5.5C on 2026-12-19 and authorized its local commit against 7478365, including [standalone unit propagation](adr/005-result-propagation.md). No runtime, dependency or public ABI changes.
 

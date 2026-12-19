@@ -31,12 +31,27 @@ int32_t kr_words_v1(void *out, const void *source, uint64_t words) {
 
 extern int32_t kr_main_v1(struct Context *, void *);
 
+extern const unsigned char kr_sources_v1[] __attribute__((weak));
+
 int32_t kr_fail_v1(struct Context *ctx, int64_t kind, uint64_t offset) {
     (void)ctx;
     const char *message = kind == 1 ? "integer overflow" :
                           kind == 2 ? "zero divisor" :
                           kind == 4 ? "heap exhausted" :
                           kind == 5 ? "invalid allocation" : "output failed";
+    const unsigned char *record = kr_sources_v1;
+    if (record) {
+        for (;;) {
+            uint64_t base;
+            memcpy(&base, record, sizeof base);
+            const char *path = (const char *)(record + sizeof base);
+            if (base <= offset) {
+                fprintf(stderr, "runtime error at %s:byte %" PRIu64 ": %s\n", path, offset - base, message);
+                return 70;
+            }
+            record += sizeof base + strlen(path) + 1;
+        }
+    }
     fprintf(stderr, "runtime error at byte %" PRIu64 ": %s\n", offset, message);
     return 70;
 }

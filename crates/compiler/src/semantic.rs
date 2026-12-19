@@ -49,7 +49,8 @@ struct Checker<'a> {
     ast: &'a Ast,
     reports: &'a mut Reports,
     facts: Semantics,
-    visible: BTreeMap<&'a str, Symbol>,
+    visible: Vec<BTreeMap<&'a str, Symbol>>,
+    module: usize,
     applications: BTreeMap<(Type, Option<Type>), Type>,
     result: Type,
     in_body: bool,
@@ -71,7 +72,8 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
             mutated_in_arm: vec![false; ast.nodes.len()],
             resolutions: vec![None; ast.nodes.len()],
         },
-        visible: BTreeMap::from([("print", Symbol::Print)]),
+        visible: vec![BTreeMap::from([("print", Symbol::Print)]); ast.files.len().max(1)],
+        module: 0,
         applications: BTreeMap::new(),
         result: Type::Unit,
         in_body: false,
@@ -80,6 +82,7 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
         locals: Vec::new(),
     };
     for &id in &ast.roots {
+        c.module = ast.module(ast.nodes[id].span.start);
         let name = match ast.nodes[id].syntax {
             Syntax::Function { name, .. } => name,
             Syntax::Struct { name, .. } => {
@@ -105,8 +108,11 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
             return c.facts;
         }
     }
+    c.imports();
+    let mut exported = Vec::new();
     // Signatures refer to parameter nodes directly. Recursive calls never visit another body.
     for &id in &ast.roots {
+        c.module = ast.module(ast.nodes[id].span.start);
         if c.reports.stopped() {
             return c.facts;
         }
@@ -127,6 +133,9 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
                         c.error("K1102", label, "duplicate field");
                     }
                     let ty = c.annotation(t);
+                    if ast.public.contains(&label.start) {
+                        exported.push((ty, ast.nodes[t].span));
+                    }
                     c.facts.layouts[index].fields.push(Field {
                         name: label,
                         ty,
@@ -138,13 +147,23 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
         };
         let ty = result.map_or(Type::Unit, |t| c.annotation(t));
         c.facts.types[id] = Some(ty);
+        let public = ast.public.contains(&name.start);
+        if public && let Some(t) = result {
+            exported.push((ty, ast.nodes[*t].span));
+        }
         for &param in params {
             let Syntax::Parameter { ty, .. } = ast.nodes[param].syntax else {
                 unreachable!("parameter list")
             };
-            c.facts.types[param] = Some(c.annotation(ty));
+            let t = c.annotation(ty);
+            if public {
+                exported.push((t, ast.nodes[ty].span));
+            }
+            c.facts.types[param] = Some(t);
         }
-        if c.slice(*name) == "main" && (!params.is_empty() || ty != Type::Unit) {
+        if c.slice(*name) == "main" && c.module != ast.module(0) {
+            c.error("K1008", *name, "main is only allowed in the entry module");
+        } else if c.slice(*name) == "main" && (!params.is_empty() || ty != Type::Unit) {
             c.error(
                 "K1008",
                 *name,
@@ -156,18 +175,27 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
         c.reports.push(d);
         return c.facts;
     }
-    if !matches!(c.visible.get("main"),Some(Symbol::Declaration(id)) if matches!(ast.nodes[*id].syntax,Syntax::Function{..}))
+    let mut memo = vec![None; c.facts.layouts.len()];
+    for (ty, span) in exported {
+        if c.reports.stopped() {
+            return c.facts;
+        }
+        if !c.exportable(ty, &mut memo) {
+            c.error("K1109", span, "public interface exposes a private type");
+        }
+    }
+    let end = ast.files.get(1).map_or(text.len(), |f| f.base - 1);
+    let entry = ast.module(0);
+    if !matches!(c.visible[entry].get("main"),Some(Symbol::Declaration(id)) if ast.module(ast.nodes[*id].span.start)==entry && matches!(ast.nodes[*id].syntax,Syntax::Function{..}))
     {
         c.error(
             "K1008",
-            Span {
-                start: text.len(),
-                end: text.len(),
-            },
+            Span { start: end, end },
             "missing entry point 'fn main()'",
         );
     }
     for &id in &ast.roots {
+        c.module = ast.module(ast.nodes[id].span.start);
         if c.reports.stopped() {
             break;
         }
@@ -202,6 +230,79 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
 }
 
 impl<'a> Checker<'a> {
+    fn imports(&mut self) {
+        let mut bound = BTreeMap::new();
+        for &id in &self.ast.imports {
+            if self.reports.stopped() {
+                break;
+            }
+            let node = &self.ast.nodes[id];
+            let Syntax::Import { path, item, alias } = &node.syntax else {
+                unreachable!()
+            };
+            let module = self.ast.module(node.span.start);
+            let Some(file) = self.ast.files.iter().find(|f| f.path == *path) else {
+                self.error("K1107", node.span, "imported module not found");
+                continue;
+            };
+            let Some(&Symbol::Declaration(target)) = self.visible[file.id].get(self.slice(*item))
+            else {
+                self.error("K1107", *item, "module does not declare this item");
+                continue;
+            };
+            let decl = &self.ast.nodes[target];
+            if self.ast.module(decl.span.start) != file.id {
+                self.error("K1107", *item, "imports cannot be re-exported");
+                continue;
+            }
+            let name = match decl.syntax {
+                Syntax::Struct { name, .. } | Syntax::Function { name, .. } => name,
+                _ => unreachable!("only top-level declarations"),
+            };
+            if !self.ast.public.contains(&name.start) {
+                let mut d = Diagnostic::error("K1109", *item, "imported item is private");
+                d.related = Some((name, "declared here"));
+                self.reports.push(d);
+                continue;
+            }
+            let binding = alias.unwrap_or(*item);
+            let key = self.slice(binding);
+            if let Some(&previous) = bound.get(&(module, target)) {
+                let mut d = Diagnostic::error("K1107", node.span, "duplicate import");
+                d.related = Some((previous, "first imported"));
+                self.reports.push(d);
+            } else if matches!(key, "Option" | "Result" | "Some" | "None" | "Ok" | "Err") {
+                self.error("K1100", binding, "cannot shadow a reserved prelude name");
+            } else if self.visible[module].contains_key(key) {
+                self.error("K1107", binding, "import name is already in scope");
+            } else {
+                bound.insert((module, target), node.span);
+                self.visible[module].insert(key, Symbol::Declaration(target));
+                self.facts.resolutions[id] = Some(Symbol::Declaration(target));
+            }
+        }
+    }
+
+    // Resolved layouts are acyclic and at most 32 levels deep.
+    fn exportable(&self, ty: Type, memo: &mut [Option<bool>]) -> bool {
+        let Some((i, kind)) = ty.aggregate() else {
+            return true;
+        };
+        if let Some(ok) = memo[i] {
+            return ok;
+        }
+        let layout = &self.facts.layouts[i];
+        let nominal = kind == LayoutKind::Struct;
+        let ok = (!nominal || self.ast.public.contains(&layout.name.start))
+            && layout
+                .fields
+                .iter()
+                .filter(|f| !nominal || self.ast.public.contains(&f.name.start))
+                .all(|f| self.exportable(f.ty, memo));
+        memo[i] = Some(ok);
+        ok
+    }
+
     fn slice(&self, span: Span) -> &'a str {
         &self.text[span.start..span.end]
     }
@@ -292,7 +393,7 @@ impl<'a> Checker<'a> {
                 "bool" => Type::Bool,
                 "unit" => Type::Unit,
                 name => {
-                    if let Some(Symbol::Declaration(target)) = self.visible.get(name)
+                    if let Some(Symbol::Declaration(target)) = self.visible[self.module].get(name)
                         && matches!(self.ast.nodes[*target].syntax, Syntax::Struct { .. })
                         && let Some(ty) = self.facts.types[*target]
                     {
@@ -377,7 +478,7 @@ impl<'a> Checker<'a> {
             return;
         }
         let symbol = Symbol::Declaration(id);
-        if let Some(&prior) = self.visible.get(key) {
+        if let Some(&prior) = self.visible[self.module].get(key) {
             let mut d = Diagnostic::error("K1002", name, "name is already in scope");
             if let Symbol::Declaration(previous) = prior {
                 let span = match self.ast.nodes[previous].syntax {
@@ -398,7 +499,7 @@ impl<'a> Checker<'a> {
             self.reports.push(d);
             return;
         }
-        self.visible.insert(key, symbol);
+        self.visible[self.module].insert(key, symbol);
         self.facts.resolutions[id] = Some(symbol);
         if local {
             self.locals.push(key);
@@ -408,12 +509,12 @@ impl<'a> Checker<'a> {
     // Shadowing is illegal, so scope exit only removes successful insertions.
     fn leave(&mut self, mark: usize) {
         for key in self.locals.drain(mark..) {
-            self.visible.remove(key);
+            self.visible[self.module].remove(key);
         }
     }
 
     fn resolve(&mut self, id: NodeId, name: Span) -> Option<Symbol> {
-        let symbol = self.visible.get(self.slice(name)).copied();
+        let symbol = self.visible[self.module].get(self.slice(name)).copied();
         if symbol.is_none() {
             self.error("K1003", name, "undefined name");
         }
@@ -529,6 +630,12 @@ impl<'a> Checker<'a> {
                 .enumerate()
                 .find(|(_, f)| self.slice(f.name) == self.slice(label))
         {
+            if self.ast.module(field.name.start) != self.module
+                && !self.ast.public.contains(&field.name.start)
+            {
+                self.error("K1109", label, "field is private");
+                return None;
+            }
             return Some((index, field.ty));
         }
         self.error("K1102", label, "no such field on this type");
@@ -550,6 +657,22 @@ impl<'a> Checker<'a> {
         }
         let ty = self.facts.types[target]?;
         let Type::Struct(i) = ty else { unreachable!() };
+        if self.ast.module(name.start) != self.ast.module(self.facts.layouts[i].name.start)
+            && self.facts.layouts[i]
+                .fields
+                .iter()
+                .any(|f| !self.ast.public.contains(&f.name.start))
+        {
+            self.error(
+                "K1109",
+                name,
+                "cannot construct a struct with private fields here",
+            );
+            for &(_, value) in fields {
+                self.expr(value, None, Position::Ordinary);
+            }
+            return None;
+        }
         let mut seen = [false; 64];
         let mut order = Vec::with_capacity(fields.len());
         for &(label, value) in fields {

@@ -6,7 +6,8 @@ const MAX_TOKENS: usize = 250_000;
 pub enum Kind {
     Fn,
     Struct,
-    Reserved,
+    Pub,
+    Import,
     Match,
     FatArrow,
     Question,
@@ -133,12 +134,14 @@ impl Scanner<'_> {
 
 pub(crate) fn scan(
     text: &str,
+    base: usize,
+    remaining: usize,
     tokens: &mut Vec<Token>,
     starts: &mut Vec<usize>,
     reports: &mut Reports,
 ) {
     use Kind::*;
-    let mut s = Scanner { text, pos: 0 };
+    let mut s = Scanner { text, pos: base };
     while !reports.stopped() {
         let start = s.pos;
         let Some(c) = s.bump() else {
@@ -172,7 +175,8 @@ pub(crate) fn scan(
                     "fn" => Fn,
                     "struct" => Struct,
                     "match" => Match,
-                    "pub" | "import" => Reserved,
+                    "pub" => Pub,
+                    "import" => Import,
                     "let" => Let,
                     "var" => Var,
                     "if" => If,
@@ -226,7 +230,7 @@ pub(crate) fn scan(
                 continue;
             }
         };
-        if tokens.len() == MAX_TOKENS {
+        if tokens.len() == MAX_TOKENS.min(remaining) {
             reports.push(Diagnostic::limit(
                 Span { start, end: start },
                 "token limit exceeded",
