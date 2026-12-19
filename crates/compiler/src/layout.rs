@@ -9,9 +9,16 @@ pub struct Field {
     pub offset: [usize; 2],
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutKind {
+    Struct,
+    Option,
+    Result,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
-    pub option: bool,
+    pub kind: LayoutKind,
     pub name: Span,
     pub fields: Vec<Field>,
     pub width: [usize; 2],
@@ -19,10 +26,18 @@ pub struct Layout {
 }
 
 impl Type {
+    pub fn aggregate(self) -> Option<(usize, LayoutKind)> {
+        match self {
+            Self::Struct(i) => Some((i, LayoutKind::Struct)),
+            Self::Option(i) => Some((i, LayoutKind::Option)),
+            Self::Result(i) => Some((i, LayoutKind::Result)),
+            _ => None,
+        }
+    }
     /// Scalar words first, managed words second. Unit has no storage.
     pub fn width(self, layouts: &[Layout]) -> [usize; 2] {
         match self {
-            Self::Struct(i) | Self::Option(i) => layouts[i].width,
+            Self::Struct(i) | Self::Option(i) | Self::Result(i) => layouts[i].width,
             Self::Int | Self::Bool => [1, 0],
             Self::Str => [0, 1],
             Self::Unit => [0, 0],
@@ -63,19 +78,33 @@ fn visit(
         return Ok(());
     }
     active[i] = true;
+    for j in 0..layouts[i].fields.len() {
+        if let Some((child, _)) = layouts[i].fields[j].ty.aggregate() {
+            visit(child, layouts, active, level + 1)?;
+        }
+    }
+    active[i] = false;
+    finish(layouts, i)
+}
+
+// Signatures use postorder resolution. Inferred applications have completed children.
+pub(crate) fn finish(layouts: &mut [Layout], i: usize) -> Result<(), Diagnostic> {
+    let tagged = layouts[i].kind != LayoutKind::Struct;
     let mut depth = 1;
-    let mut width = [usize::from(layouts[i].option), 0];
+    let mut width = [usize::from(tagged), 0];
     for j in 0..layouts[i].fields.len() {
         let ty = layouts[i].fields[j].ty;
-        if let Type::Struct(child) | Type::Option(child) = ty {
-            visit(child, layouts, active, level.saturating_add(1))?;
-            depth = depth.max(layouts[child].depth.saturating_add(1));
+        if let Some((child, _)) = ty.aggregate() {
+            depth = depth.max(layouts[child].depth + 1);
         }
-        layouts[i].fields[j].offset = width;
         let [s, m] = ty.width(layouts);
-        // Both the accumulated value and each completed child are bounded by 256.
-        width[0] += s;
-        width[1] += m;
+        if tagged {
+            layouts[i].fields[j].offset = [1, 0];
+            width = [width[0].max(1 + s), width[1].max(m)];
+        } else {
+            layouts[i].fields[j].offset = width;
+            width = [width[0] + s, width[1] + m];
+        }
         if width[0] + width[1] > 256 {
             return Err(Diagnostic::limit(
                 layouts[i].fields[j].name,
@@ -83,8 +112,13 @@ fn visit(
             ));
         }
     }
-    layouts[i].depth = depth;
+    if depth > 32 {
+        return Err(Diagnostic::limit(
+            layouts[i].name,
+            "aggregate nesting exceeds 32 levels",
+        ));
+    }
     layouts[i].width = width;
-    active[i] = false;
+    layouts[i].depth = depth;
     Ok(())
 }

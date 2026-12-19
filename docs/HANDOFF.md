@@ -1,4 +1,18 @@
-# Kurumi · Phase 5.5B accepted
+# Kurumi · Phase 5.5C accepted
+
+**State.** Niri (@notniri) accepted Phase 5.5C on 2026-12-19 and authorized its local commit against 7478365, including [standalone unit propagation](adr/005-result-propagation.md). No runtime, dependency or public ABI changes.
+
+**Scope.** Under crates/, compiler/src covers Result layouts, contextual construction, exhaustive matches, propagation and guarded MIR. cli/src/format.rs handles postfix spacing. native/src/lib.rs stages Err into the private registered result range before reverse cleanup. See [error-edge ownership](MEMORY-MODEL.md#phase-55-aggregate-roots), [ABI rollback](ABI.md#phase-55-private-aggregates) and the [slot observer](../crates/native/tests/results.c). In particular, Err carries language-level roots with status 0. Status 70 and terminal 71 cannot be caught by matching or propagation.
+
+**Independent review reported by Niri (@notniri).** READY FOR OWNER ACCEPTANCE with zero CRITICAL, HIGH, MEDIUM or LOW findings. The reviewer passed 9/9 Result compiler tests, 3/3 CLI Result tests and 37 native aggregate scenarios per profile (74 total). Static review covered semantics, MIR, GC, ABI and propagation invariants. Code and tests supported the observer correction. The reviewer did not reproduce the original SIGSEGV.
+
+**Previously recorded local evidence.** [Checks](TESTING.md#phase-55-required-regressions) passed with 120 tests in each profile, 37 aggregate scenarios per optimization setting, E-02, E-03 and internal E-04. Stacked Borrows and Tree Borrows each passed 14 Rust runtime tests under Miri. This excludes C and generated code. The initial Result observer missed one slot for a projection on an unselected arm. Corrected the map and added an explicit frame-size assertion.
+
+**Open.** KRM-005 awaits module identity and end-to-end review. KRM-006 and KRM-007 remain HIGH and open for async and foreign roots and result handoff across those boundaries. KRM-009–014 retain their later gates. Full E-04 and E-05/E-06 remain outstanding. Public distribution requires clean-host and minimum glibc validation, RustSec review, binary redistribution licensing and owner approval.
+
+**Next.** Stop after local C closure. Phase 5.5D, publication and deployment require separate owner authorization. Preserve unrelated AGENTS.md and local skill changes.
+
+## Phase 5.5B accepted · historical
 
 **State.** Niri (@notniri) accepted Phase 5.5B on 2026-12-19 and authorized its local commit against 760e67a. No tag or publication. [Stage contract](PHASE-5.5.md) and [ADR 004](adr/004-diverging-matches.md) record the scope and owner decision. All-returning matches satisfy an expected type. Independent inference without one fails with K1104. No bottom type.
 
@@ -9,10 +23,6 @@
 **Local correction.** compiler/src/semantic.rs now propagates mandatory-child divergence independently of missing types. Arm coverage, scopes and bodies are checked even when the payload type is unavailable. Projection and overloaded addition avoid dependent diagnostics. The three new compiler/tests/options.rs regressions failed before correction and passed afterward (11 focused tests). No MIR, runtime or ABI change. Locked offline gates passed with 108 tests per profile, including the [24-mode oracle](TESTING.md#phase-55-required-regressions), E-03 and internal E-04. E-02 reproduced. Stacked Borrows and Tree Borrows each passed 14 Rust runtime tests. Miri excludes C and generated code.
 
 **Limit observation.** Local debug CLI builds at (explicit ABI words, cleanup words) reported K1110 at (258, 65536) and the lowering cleanup limit at (258, 66048) and (256, 66048). All exited 1 without an executable. [Budgets](SECURITY.md#phase-55-budgets) specify no priority between simultaneous native violations. Keep bounded lowering before signature validation.
-
-**Open.** KRM-005 awaits Result and module identity. KRM-006/007 remain HIGH for further variants, propagation, async and foreign roots. KRM-009–014 retain their later gates. Full E-04 and E-05/E-06 remain outstanding. Public distribution requires clean-host and minimum glibc validation, RustSec review, binary redistribution licensing and owner approval.
-
-**Next.** Stop after B closure. Phase 5.5C requires explicit owner authorization. Preserve local AGENTS.md and skill changes. Leave the separate documentation workspace, extension repository and Karia untouched.
 
 ## Phase 5.5A accepted · historical
 

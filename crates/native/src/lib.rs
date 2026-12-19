@@ -103,7 +103,7 @@ fn emit(program: &Program, release: bool) -> Result<Vec<u8>> {
             }
         }
         sig.params.push(AbiParam::new(I64)); // result address
-        if matches!(f.result, Type::Struct(_) | Type::Option(_)) {
+        if f.result.aggregate().is_some() {
             sig.params.push(AbiParam::new(I64));
         }
         sig.returns.push(AbiParam::new(I32));
@@ -155,9 +155,14 @@ fn emit(program: &Program, release: bool) -> Result<Vec<u8>> {
             let status = emitter.call(ids.enter, &[context, base, n]);
             emitter.frame_status(status, None);
         }
+        if let Type::Result(i) = f.result {
+            // Registration cleared the managed range before any safepoint.
+            let scalars = emitter.addr(f.arity, 0, 0);
+            emitter.words(scalars, None, program.layouts[i].width[0]);
+        }
         let mut arg = 1;
         for (local, &ty) in f.locals[..f.arity].iter().enumerate() {
-            if matches!(ty, Type::Struct(_) | Type::Option(_)) {
+            if ty.aggregate().is_some() {
                 for (part, n) in ty.width(&program.layouts).into_iter().enumerate() {
                     if n != 0 {
                         let to = emitter.addr(local, part, 0);
@@ -189,7 +194,7 @@ fn emit(program: &Program, release: bool) -> Result<Vec<u8>> {
                 }
                 Exit::Return(result) => {
                     if let Some(x) = result
-                        && matches!(f.result, Type::Struct(_) | Type::Option(_))
+                        && f.result.aggregate().is_some()
                     {
                         let addresses = [params[params.len() - 2], output];
                         for (part, n) in f.result.width(&program.layouts).into_iter().enumerate() {
@@ -233,7 +238,7 @@ fn emit(program: &Program, release: bool) -> Result<Vec<u8>> {
 fn parts(ty: Type) -> &'static [cranelift_codegen::ir::Type] {
     match ty {
         Type::Unit => &[],
-        Type::Struct(_) | Type::Option(_) => &[I64, I64],
+        Type::Struct(_) | Type::Option(_) | Type::Result(_) => &[I64, I64],
         Type::Int | Type::Str => &[I64],
         Type::Bool => &[I8],
     }
@@ -470,13 +475,40 @@ impl Emitter<'_, '_> {
                 }
                 return Ok(());
             }
-            Op::IsSome(src) => {
+            Op::Tag(src) => {
                 let tag = self.load(*src);
                 let invalid = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThan, tag, 1);
                 self.reject_if(invalid, None);
                 self.b.ins().ireduce(I8, tag)
             }
-            Op::Payload(src) => {
+            Op::Result { payload, .. } | Op::Propagate(payload) => {
+                let Type::Result(i) = self.f.locals[dest] else {
+                    return Err("invalid Result".into());
+                };
+                let error = !matches!(inst.op, Op::Result { error: false, .. });
+                let from = if matches!(inst.op, Op::Propagate(_)) {
+                    [1, 0]
+                } else {
+                    [0, 0]
+                };
+                let layout = &self.layouts[i];
+                let field = &layout.fields[usize::from(error)];
+                // The two variants share storage. Clear unused tails in both
+                // ranges without polling between the tag and payload stores.
+                let active = field.ty.width(self.layouts);
+                for (part, capacity) in layout.width.into_iter().enumerate() {
+                    let used = field.offset[part] + active[part];
+                    if capacity > used {
+                        let addr = self.addr(dest, part, used);
+                        self.words(addr, None, capacity - used);
+                    }
+                }
+                let tag = self.b.ins().iconst(I64, i64::from(error));
+                self.store(dest, tag);
+                self.transfer(*payload, from, dest, field.offset, field.ty);
+                return Ok(());
+            }
+            Op::ResultPayload { source: src, .. } | Op::Payload(src) => {
                 self.transfer(*src, [1, 0], dest, [0; 2], self.f.locals[dest]);
                 return Ok(());
             }
@@ -506,7 +538,7 @@ impl Emitter<'_, '_> {
                 return Ok(());
             }
             Op::Copy(src) | Op::Replace(src) => {
-                if matches!(self.f.locals[dest], Type::Struct(_) | Type::Option(_)) {
+                if self.f.locals[dest].aggregate().is_some() {
                     self.transfer(*src, [0; 2], dest, [0; 2], self.f.locals[dest]);
                     return Ok(());
                 }
@@ -518,14 +550,16 @@ impl Emitter<'_, '_> {
             Op::Call(target, args) => {
                 let mut values = vec![self.context];
                 for &arg in args {
-                    if matches!(self.f.locals[arg], Type::Struct(_) | Type::Option(_)) {
+                    if self.f.locals[arg].aggregate().is_some() {
                         self.range_args(arg, false, &mut values);
                     } else if self.f.locals[arg] != Type::Unit {
                         values.push(self.load(arg));
                     }
                 }
                 match self.f.locals[dest] {
-                    Type::Struct(_) | Type::Option(_) => self.range_args(dest, true, &mut values),
+                    Type::Struct(_) | Type::Option(_) | Type::Result(_) => {
+                        self.range_args(dest, true, &mut values)
+                    }
                     Type::Unit => values.push(self.b.ins().iconst(I64, 0)),
                     _ => {
                         let offset = self.offset(dest);

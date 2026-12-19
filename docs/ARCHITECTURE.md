@@ -37,6 +37,7 @@ Collect symbols, resolve lexical scopes and check types against the [type rules]
 | K1103 | Invalid constructor application or arity |
 | K1104 | Missing expected type for construction or a fully returning match |
 | K1105 | Invalid, missing or repeated variant pattern |
+| K1106 | Invalid Result propagation or incompatible error type |
 | K1110 | Explicit ABI argument word limit |
 
 Structs also synchronize recovery at the next top-level declaration. The semantic pass assigns nominal IDs before resolving field types. The [layout pass](../crates/compiler/src/layout.rs) caches direct offsets and depth per ID. MIR evaluates fields in source order and assembles in declaration order. Replacement consumes both the old and incoming values. [Placement](../crates/native/src/placement.rs) checks every occupied word against the traced prefix and adjacent allocations before creating any native function. The emitter uses that immutable plan.
@@ -47,7 +48,9 @@ Introduce typed HIR and additional workspace crates only when justified by concr
 
 `kurumi-compiler` lowers only clean semantic results into typed MIR locals and basic blocks. Initial parameters occupy the first locals. A binding copies its initializer so later assignments cannot modify the original. Short-circuit expressions assign a shared destination and branch around the right operand. Arguments are evaluated left to right. Calls and checked arithmetic have an implicit failure exit that propagates status before the destination can be read.
 
-B adds Option construction, tag testing and guarded payload extraction. Require extraction to be the first instruction reached solely by the true edge of the same local’s final tag test. Only continuing arms write a join local. See [returning expressions](adr/004-diverging-matches.md). A variable assigned inside an arm is read by value into a snapshot so later arguments cannot change a previous operand.
+B adds Option construction, tag testing and guarded payload extraction. Require extraction to be the first instruction reached solely by the true edge of the same local’s final tag test. Only continuing arms write a join local.
+
+C uses both tag edges. Result payload extraction requires a unique matching predecessor with tag 0 for Ok or 1 for Err, including when both payloads have the same type. A propagation branches once. Its Err block starts with a guarded transfer directly into return storage. MIR validation checks canonical error identity, destination, definite initialization and immediate return after cleanup. A staged result allows only EndBorrow operations before its return. No join receives a value from this edge. See [returning expressions](adr/004-diverging-matches.md). A variable assigned inside an arm is read by value into a snapshot so later arguments cannot change a previous operand.
 
 The core has no loops within a function. All edges go to later blocks. The validator rejects missing terminators, bad targets, unreachable blocks, signature or operand mismatches, and reads missing a definition on any incoming edge. A forward pass intersects initialized-local sets at joins. Recursion uses function IDs without expanding the call graph.
 

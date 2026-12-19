@@ -8,7 +8,7 @@ mod parser;
 mod semantic;
 
 pub use diagnostic::{Diagnostic, Severity, escape};
-pub use layout::{Field, Layout};
+pub use layout::{Field, Layout, LayoutKind};
 pub use lexer::{Kind, Token};
 pub use parser::{Ast, Node, NodeId, Syntax};
 

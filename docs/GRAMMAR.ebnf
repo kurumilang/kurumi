@@ -1,10 +1,10 @@
-(* Single-file grammar through Phase 5.5B.
+(* Single-file grammar through Phase 5.5C.
    Terminals are quoted. [] denotes optional syntax and {} denotes zero or
    more repetitions. The scanner preserves every physical logical line break
    outside strings as an NL token and terminates the stream with EOF, as
    defined in SPEC.md. Identifier, integer and string are lexical tokens.
-   Only Option accepts a type argument. In type context >= closes the
-   type and starts the assignment. Some(value) and None use call and name syntax. *)
+   In type context >= closes the type and starts the assignment.
+   Some, Ok and Err use positional call syntax. None uses name syntax. *)
 file        = { NL }, { ( function | structure ), { NL } }, EOF ;
 structure   = "struct", identifier, "{", { NL }, [ parameters, [ ",", { NL } ] ], { NL }, "}" ;
 function    = "fn", identifier, "(", { NL }, [ parameters ], { NL }, ")",
@@ -12,10 +12,11 @@ function    = "fn", identifier, "(", { NL }, [ parameters ], { NL }, ")",
 parameters  = parameter, { ",", { NL }, parameter } ;
 parameter   = identifier, ":", { NL }, type ;
 type        = ( "int" | "i64" | "bool" | "str" | "unit" | identifier
-              | "Option", "<", { NL }, type, { NL }, ">" ), { "?" } ;
+              | "Option", "<", { NL }, type, { NL }, ">"
+              | "Result", "<", { NL }, type, ",", { NL }, type, { NL }, ">" ), { "?" } ;
 block       = "{", { NL }, [ statements ], "}" ;
 statements  = statement, { NL, { NL }, statement }, { NL } ;
-statement   = binding | assignment | call | conditional | matching
+statement   = binding | assignment | call | conditional | matching | propagation
             | "return", [ expression ] ;
 binding     = ( "let" | "var" ), identifier, [ ":", { NL }, type ],
               "=", { NL }, expression ;
@@ -27,7 +28,10 @@ conjunction = comparison, { "&&", { NL }, comparison } ;
 comparison  = sum, [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ), { NL }, sum ] ;
 sum         = product, { ( "+" | "-" ), { NL }, product } ;
 product     = unary, { ( "*" | "/" | "%" ), { NL }, unary } ;
-unary       = ( "!" | "-" ), { NL }, unary | primary, { ".", identifier } ;
+unary       = ( "!" | "-" ), { NL }, unary | primary, { suffix } ;
+suffix      = ".", identifier | "?" ;
+propagation = primary, { suffix }, "?" ;
+(* Only a final propagation with unit success is a propagation statement. *)
 primary     = integer | string | "true" | "false" | identifier | call | construction | matching
             | "(", { NL }, [ expression, { NL } ], ")" ;
 construction = identifier, "(", { NL }, initializer, { ",", { NL }, initializer },
@@ -39,5 +43,5 @@ arguments   = expression, { ",", { NL }, expression } ;
 matching    = "match", expression, "{", { NL }, [ arm, { ",", { NL }, arm },
               [ "," ], { NL } ], "}" ;
 arm         = pattern, "=>", { NL }, ( expression | block ) ;
-pattern     = "None" | "Some", "(", { NL }, identifier, { NL }, ")" ;
+pattern     = "None" | ( "Some" | "Ok" | "Err" ), "(", { NL }, identifier, { NL }, ")" ;
 (* Coverage and constructor arity are semantic checks. The payload name _ discards. *)

@@ -50,6 +50,10 @@ pub enum Syntax {
         args: Vec<NodeId>,
     },
     Nullable(NodeId),
+    Propagate {
+        input: NodeId,
+        question: Span,
+    },
     Match {
         input: NodeId,
         arms: Vec<NodeId>,
@@ -77,7 +81,7 @@ pub enum Syntax {
         else_block: Option<NodeId>,
     },
     Return(Option<NodeId>),
-    CallStatement(NodeId),
+    UnitStatement(NodeId),
     Call {
         name: Span,
         args: Vec<NodeId>,
@@ -515,21 +519,26 @@ impl Parser<'_> {
                     value,
                 }
             }
-            Ident => {
+            Ident if matches!(self.tokens[self.pos + 1].kind, Assign | AddAssign) => {
                 let name = self.bump().span;
-                if self.at(LParen) {
-                    Syntax::CallStatement(self.call(name, depth)?)
-                } else {
-                    if !matches!(self.token().kind, Assign | AddAssign) {
-                        return self.unexpected("expected a call or assignment");
-                    }
-                    let op = self.bump();
-                    self.continuation();
-                    let value = self.expr(depth, 1)?;
-                    Syntax::Assignment { name, op, value }
-                }
+                let op = self.bump();
+                self.continuation();
+                let value = self.expr(depth, 1)?;
+                Syntax::Assignment { name, op, value }
             }
-            Match => Syntax::CallStatement(self.match_expr(depth)?),
+            Ident | Match | LParen | Integer | String | True | False => {
+                let value = self.expr(depth, 1)?;
+                if !matches!(
+                    self.ast.nodes[value].syntax,
+                    Syntax::Call { .. }
+                        | Syntax::Construct { .. }
+                        | Syntax::Match { .. }
+                        | Syntax::Propagate { .. }
+                ) {
+                    return self.unexpected("expected a call, match or propagation statement");
+                }
+                Syntax::UnitStatement(value)
+            }
             If => {
                 let nested = self.deeper(depth)?;
                 self.bump();
@@ -562,7 +571,7 @@ impl Parser<'_> {
         let height = match &kind {
             Syntax::Binding { value, .. }
             | Syntax::Assignment { value, .. }
-            | Syntax::CallStatement(value)
+            | Syntax::UnitStatement(value)
             | Syntax::Return(Some(value)) => self.ast.nodes[*value].height,
             Syntax::Conditional {
                 condition,
@@ -614,7 +623,7 @@ impl Parser<'_> {
         let mut height = self.ast.nodes[input].height;
         self.lines();
         while !self.eat(RBrace) {
-            let pattern = self.need(Ident, "expected an Option pattern")?;
+            let pattern = self.need(Ident, "expected a variant pattern")?;
             let binding = if self.eat(LParen) {
                 self.lines();
                 let name = self.need(Ident, "expected a payload name or '_'")?;
@@ -688,9 +697,21 @@ impl Parser<'_> {
             }
             _ => return self.unexpected("expected an expression"),
         };
-        while self.at(Dot) {
+        while matches!(self.token().kind, Dot | Question) {
             let height = self.ast.nodes[left].height.saturating_add(1);
             self.deeper(depth.saturating_add(self.ast.nodes[left].height))?;
+            if self.at(Question) {
+                let question = self.bump().span;
+                left = self.node(
+                    start,
+                    Syntax::Propagate {
+                        input: left,
+                        question,
+                    },
+                    height,
+                )?;
+                continue;
+            }
             self.bump();
             let field = self.need(Ident, "expected field name after '.'")?;
             left = self.node(start, Syntax::Project { base: left, field }, height)?;

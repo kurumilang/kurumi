@@ -63,6 +63,8 @@ fn main() {
 
 - Phase 5.5B adds `Option<T>` (also `T?`). For `let name: str? = None`, use `match name { Some(s) => print(s), None => print("unknown") }`. Both variants are required.
 
+- Phase 5.5C adds `Result<T, E>`, `Ok(value)` and `Err(error)`. Use `let value = read()?` inside a Result-returning function with the same error type. Only a unit success allows a standalone `save()?`. Handle both variants explicitly in `main`.
+
 See the [specification](docs/SPEC.md), [grammar](docs/GRAMMAR.ebnf) and [type rules](docs/TYPE-SYSTEM.md). There are no modules, packages, async tasks, public native bindings or general-purpose standard library yet.
 
 ## Limits and review

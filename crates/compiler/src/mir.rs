@@ -1,7 +1,8 @@
 //! Typed, non-SSA control flow. Calls and checked operations have an implicit
 //! failure exit: propagate the status without committing the destination.
 use crate::{
-    Analysis, Ast, CompileError, Kind, Layout, NodeId, Semantics, Span, Symbol, Syntax, Type,
+    Analysis, Ast, CompileError, Kind, Layout, LayoutKind, NodeId, Semantics, Span, Symbol, Syntax,
+    Type,
 };
 
 const MAX_BRANCH_CLEARS: usize = 65_536;
@@ -52,7 +53,10 @@ pub enum Op {
     Unit,
     Construct(Vec<Local>),
     Option(Option<Local>),
-    IsSome(Local),
+    Result { error: bool, payload: Local },
+    Tag(Local),
+    ResultPayload { source: Local, error: bool },
+    Propagate(Local),
     Payload(Local),
     // Last use of an earlier operand on an arm that returns from the function.
     EndBorrow,
@@ -126,6 +130,11 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
         for &param in params {
             let slot = b.local(b.ty(param).map_err(invalid)?);
             b.indices[param] = Some(slot);
+        }
+        // The first non-parameter local in a Result function is its return
+        // storage. Only mutually exclusive return edges write this range.
+        if matches!(result, Type::Result(_)) {
+            b.local(result);
         }
         let fallthrough = b.statements(*body);
         if b.cleanup_words > MAX_BRANCH_CLEARS {
@@ -209,10 +218,7 @@ impl Builder<'_> {
                         dest
                     };
                     let mark = self.pending.len();
-                    if matches!(
-                        self.function.locals[dest],
-                        Type::Option(_) | Type::Struct(_)
-                    ) {
+                    if self.function.locals[dest].aggregate().is_some() {
                         self.retain(dest);
                     }
                     let rhs = self.expr(*value)?;
@@ -220,10 +226,7 @@ impl Builder<'_> {
                     let Some(rhs) = rhs else {
                         return Ok(false);
                     };
-                    let operation = if matches!(
-                        self.function.locals[dest],
-                        Type::Struct(_) | Type::Option(_)
-                    ) {
+                    let operation = if self.function.locals[dest].aggregate().is_some() {
                         if dest == rhs {
                             continue;
                         }
@@ -235,7 +238,7 @@ impl Builder<'_> {
                     };
                     self.emit(dest, operation, op.span);
                 }
-                Syntax::CallStatement(call) => {
+                Syntax::UnitStatement(call) => {
                     if self.expr(*call)?.is_none() {
                         return Ok(false);
                     }
@@ -249,15 +252,16 @@ impl Builder<'_> {
                     } else {
                         None
                     };
-                    for i in (0..self.pending.len()).rev() {
-                        let x = self.pending[i];
-                        self.cleanup_words += self.function.locals[x].width(&self.facts.layouts)[1];
-                        if self.cleanup_words > MAX_BRANCH_CLEARS {
-                            return Err("cleanup budget exhausted");
-                        }
-                        self.emit(x, Op::EndBorrow, node.span);
-                    }
-                    self.end(Exit::Return(result));
+                    let staged = if let Some(src) = result
+                        && matches!(self.function.result, Type::Result(_))
+                    {
+                        let out = self.function.arity;
+                        self.emit(out, Op::Copy(src), node.span);
+                        Some(out)
+                    } else {
+                        result
+                    };
+                    self.finish_return(staged, node.span)?;
                     return Ok(false);
                 }
                 Syntax::Conditional {
@@ -296,6 +300,28 @@ impl Builder<'_> {
         Ok(true)
     }
 
+    fn finish_return(&mut self, result: Option<Local>, span: Span) -> Result<(), &'static str> {
+        for i in (0..self.pending.len()).rev() {
+            let x = self.pending[i];
+            self.cleanup_words += self.function.locals[x].width(&self.facts.layouts)[1];
+            if self.cleanup_words > MAX_BRANCH_CLEARS {
+                return Err("cleanup budget exhausted");
+            }
+            self.emit(x, Op::EndBorrow, span);
+        }
+        self.end(Exit::Return(result));
+        Ok(())
+    }
+
+    fn split_tag(&mut self, src: Local, span: Span) -> (BlockId, BlockId) {
+        let tag = self.local(Type::Bool);
+        self.emit(tag, Op::Tag(src), span);
+        let one = self.new_block();
+        let zero = self.new_block();
+        self.end(Exit::Branch(tag, one, zero));
+        (one, zero)
+    }
+
     fn snapshot(&mut self, id: NodeId, x: Local) -> Local {
         // A later sibling can now assign to an earlier operand inside an arm block.
         if let Some(Symbol::Declaration(target)) = self.facts.resolutions[id]
@@ -319,21 +345,27 @@ impl Builder<'_> {
             return Ok(None);
         };
         let span = self.ast.nodes[id].span;
-        let tag = self.local(Type::Bool);
-        self.emit(tag, Op::IsSome(src), span);
-        let yes = self.new_block();
-        let no = self.new_block();
-        self.end(Exit::Branch(tag, yes, no));
+        let (yes, no) = self.split_tag(src, span);
+        let is_result = matches!(self.function.locals[src], Type::Result(_));
         let mut result = None;
         let mut tails = [None; 2];
         for (&arm, tail) in arms.iter().zip(&mut tails) {
-            let Syntax::Arm { binding, body, .. } = self.ast.nodes[arm].syntax else {
+            let Syntax::Arm { pattern, body, .. } = self.ast.nodes[arm].syntax else {
                 return Err("invalid arm");
             };
-            self.current = if binding.is_some() { yes } else { no };
+            let one = matches!(&self.text[pattern.start..pattern.end], "Some" | "Err");
+            self.current = if one { yes } else { no };
             if let Some(ty) = self.facts.types[arm] {
                 let value = self.local(ty);
-                self.emit(value, Op::Payload(src), self.ast.nodes[arm].span);
+                let op = if is_result {
+                    Op::ResultPayload {
+                        source: src,
+                        error: one,
+                    }
+                } else {
+                    Op::Payload(src)
+                };
+                self.emit(value, op, self.ast.nodes[arm].span);
                 self.indices[arm] = Some(value);
             }
             let op = if matches!(self.ast.nodes[body].syntax, Syntax::Block(_)) {
@@ -385,6 +417,31 @@ impl Builder<'_> {
         let node = &self.ast.nodes[id];
         let mut span = node.span;
         let op = match &node.syntax {
+            Syntax::Propagate { input, question } => {
+                let src = operand!(*input);
+                let (err, ok) = self.split_tag(src, *question);
+                self.current = err;
+                let out = self.function.arity;
+                self.emit(out, Op::Propagate(src), *question);
+                self.finish_return(Some(out), *question)?;
+                self.current = ok;
+                span = *question;
+                Op::ResultPayload {
+                    source: src,
+                    error: false,
+                }
+            }
+            Syntax::Call { args, .. }
+                if matches!(
+                    self.facts.resolutions[id],
+                    Some(Symbol::OkConstructor | Symbol::ErrConstructor)
+                ) =>
+            {
+                Op::Result {
+                    error: self.facts.resolutions[id] == Some(Symbol::ErrConstructor),
+                    payload: operand!(args[0]),
+                }
+            }
             Syntax::Match { input, arms } => return self.match_expr(id, *input, arms),
             Syntax::Name if self.facts.resolutions[id] == Some(Symbol::NoneConstructor) => {
                 Op::Option(None)
@@ -516,41 +573,55 @@ impl Program {
         if self.layouts.len() > crate::layout::MAX_LAYOUTS {
             return Err(CompileError::Limit("canonical type limit exceeded"));
         }
-        let mut options = std::collections::BTreeSet::new();
+        let mut applications = std::collections::BTreeSet::new();
         for layout in &self.layouts {
-            if layout.option && (layout.fields.len() != 1 || !options.insert(layout.fields[0].ty)) {
-                return Err(invalid("invalid or duplicate Option layout"));
+            let tagged = layout.kind != LayoutKind::Struct;
+            if tagged {
+                let args = match (layout.kind, layout.fields.as_slice()) {
+                    (LayoutKind::Option, [t]) => (t.ty, None),
+                    (LayoutKind::Result, [t, e]) => (t.ty, Some(e.ty)),
+                    _ => return Err(invalid("invalid variant payload count")),
+                };
+                if !applications.insert(args) {
+                    return Err(invalid("duplicate variant layout"));
+                }
             }
-            let mut width = [usize::from(layout.option), 0];
+            let mut width = [usize::from(tagged), 0];
             let mut depth = 1;
             if layout.fields.len() > 64 || layout.depth > 32 {
                 return Err(invalid("invalid layout size"));
             }
             for field in &layout.fields {
-                if field.offset != width {
+                if field.offset != if tagged { [1, 0] } else { width } {
                     return Err(invalid("invalid field offset"));
                 }
-                if let Type::Struct(i) | Type::Option(i) = field.ty {
+                if let Some((i, kind)) = field.ty.aggregate() {
                     let child = self
                         .layouts
                         .get(i)
                         .ok_or_else(|| invalid("unknown field type"))?;
-                    if child.option != matches!(field.ty, Type::Option(_))
-                        || child.depth >= layout.depth
-                    {
+                    if child.kind != kind || child.depth >= layout.depth {
                         return Err(invalid("invalid layout dependency"));
                     }
                     depth = depth.max(child.depth + 1);
                 }
-                for (n, w) in width.iter_mut().zip(field.ty.width(&self.layouts)) {
+                for (part, (n, w)) in width
+                    .iter_mut()
+                    .zip(field.ty.width(&self.layouts))
+                    .enumerate()
+                {
                     if w > 256 {
                         return Err(invalid("invalid field width"));
                     }
-                    *n += w;
+                    if tagged {
+                        *n = (*n).max(w + usize::from(part == 0));
+                    } else {
+                        *n += w;
+                    }
                 }
             }
             if depth != layout.depth || width != layout.width || width[0] + width[1] > 256 {
-                return Err(invalid("invalid struct layout"));
+                return Err(invalid("invalid aggregate layout"));
             }
         }
         for f in &self.functions {
@@ -565,11 +636,8 @@ impl Program {
             let mut words = 0;
             let mut args = 0;
             for (i, &ty) in f.locals.iter().enumerate() {
-                if let Type::Struct(id) | Type::Option(id) = ty
-                    && self
-                        .layouts
-                        .get(id)
-                        .is_none_or(|l| l.option != matches!(ty, Type::Option(_)))
+                if let Some((id, kind)) = ty.aggregate()
+                    && self.layouts.get(id).is_none_or(|l| l.kind != kind)
                 {
                     return Err(invalid("unknown local type"));
                 }
@@ -578,7 +646,7 @@ impl Program {
                 if i < f.arity {
                     args += match ty {
                         Type::Unit => 0,
-                        Type::Struct(_) | Type::Option(_) => 2,
+                        Type::Struct(_) | Type::Option(_) | Type::Result(_) => 2,
                         _ => 1,
                     };
                 }
@@ -607,7 +675,13 @@ impl Function {
         let mut entry = vec![false; self.locals.len()];
         entry[..self.arity].fill(true);
         incoming[0] = Some(entry);
-        // Only a unique true edge from the matching tag test permits extraction.
+        let scratch = matches!(self.result, Type::Result(_)).then_some(self.arity);
+        if let Some(x) = scratch
+            && self.locals.get(x) != Some(&self.result)
+        {
+            return Err("missing Result return storage");
+        }
+        // Only a unique edge from the matching tag test permits extraction.
         let mut guards = vec![None; self.blocks.len()];
         for (i, block) in self.blocks.iter().enumerate() {
             let mut init = incoming[i].take().ok_or("unreachable block")?;
@@ -618,7 +692,17 @@ impl Function {
                     Err("invalid or uninitialized local")
                 }
             };
+            let mut staged = false;
             for (position, inst) in block.instructions.iter().enumerate() {
+                if staged && !matches!(inst.op, Op::EndBorrow) {
+                    return Err("operation after staging Result");
+                }
+                if Some(inst.dest) == scratch {
+                    if !matches!(inst.op, Op::Copy(_) | Op::Propagate(_)) {
+                        return Err("invalid return storage write");
+                    }
+                    staged = true;
+                }
                 let ty = |n| read(n, &init);
                 let result = match &inst.op {
                     Op::EndBorrow => ty(inst.dest)?,
@@ -634,8 +718,40 @@ impl Function {
                         }
                         Type::Option(i)
                     }
-                    Op::IsSome(x) if matches!(ty(*x)?, Type::Option(_)) => Type::Bool,
-                    Op::Payload(x) if position == 0 && guards[i] == Some(*x) => {
+                    Op::Result { error, payload } => {
+                        let Some(&Type::Result(j)) = self.locals.get(inst.dest) else {
+                            return Err("invalid Result destination");
+                        };
+                        if ty(*payload)? != layouts[j].fields[usize::from(*error)].ty {
+                            return Err("invalid Result payload");
+                        }
+                        Type::Result(j)
+                    }
+                    Op::Tag(x) if matches!(ty(*x)?, Type::Option(_) | Type::Result(_)) => {
+                        Type::Bool
+                    }
+                    Op::ResultPayload { source, error }
+                        if position == 0 && guards[i] == Some((*source, *error)) =>
+                    {
+                        let Type::Result(j) = ty(*source)? else {
+                            return Err("invalid Result projection");
+                        };
+                        layouts[j].fields[usize::from(*error)].ty
+                    }
+                    Op::Propagate(x)
+                        if position == 0
+                            && guards[i] == Some((*x, true))
+                            && scratch == Some(inst.dest) =>
+                    {
+                        let (Type::Result(j), Type::Result(k)) = (ty(*x)?, self.result) else {
+                            return Err("invalid propagation");
+                        };
+                        if layouts[j].fields[1].ty != layouts[k].fields[1].ty {
+                            return Err("incompatible propagation error type");
+                        }
+                        self.result
+                    }
+                    Op::Payload(x) if position == 0 && guards[i] == Some((*x, true)) => {
                         let Type::Option(j) = ty(*x)? else {
                             return Err("invalid Option projection");
                         };
@@ -663,9 +779,7 @@ impl Function {
                         layouts[i].fields.get(*j).ok_or("invalid projection")?.ty
                     }
                     Op::Replace(x) => {
-                        if *x == inst.dest
-                            || !matches!(ty(inst.dest)?, Type::Struct(_) | Type::Option(_))
-                        {
+                        if *x == inst.dest || ty(inst.dest)?.aggregate().is_none() {
                             return Err("invalid replacement");
                         }
                         ty(*x)?
@@ -701,7 +815,7 @@ impl Function {
                     }
                     _ => return Err("invalid operand type"),
                 };
-                if matches!(result, Type::Struct(_) | Type::Option(_))
+                if result.aggregate().is_some()
                     && !matches!(inst.op, Op::Replace(_) | Op::EndBorrow)
                 {
                     let mut alias = false;
@@ -715,23 +829,30 @@ impl Function {
                 }
                 init[inst.dest] = true;
             }
-            let mut merge = |target: usize, guard: Option<Local>| -> Result<(), &'static str> {
-                if target <= i || target >= incoming.len() {
-                    return Err("invalid control flow edge");
-                }
-                if let Some(existing) = &mut incoming[target] {
-                    guards[target] = None;
-                    for (a, b) in existing.iter_mut().zip(&init) {
-                        *a &= *b;
+            if staged && !matches!(block.exit,Some(Exit::Return(x)) if x==scratch) {
+                return Err("staged Result must return immediately");
+            }
+            let mut merge =
+                |target: usize, guard: Option<(Local, bool)>| -> Result<(), &'static str> {
+                    if target <= i || target >= incoming.len() {
+                        return Err("invalid control flow edge");
                     }
-                } else {
-                    guards[target] = guard;
-                    incoming[target] = Some(init.clone());
-                }
-                Ok(())
-            };
+                    if let Some(existing) = &mut incoming[target] {
+                        guards[target] = None;
+                        for (a, b) in existing.iter_mut().zip(&init) {
+                            *a &= *b;
+                        }
+                    } else {
+                        guards[target] = guard;
+                        incoming[target] = Some(init.clone());
+                    }
+                    Ok(())
+                };
             match block.exit.ok_or("missing terminator")? {
                 Exit::Return(value) => {
+                    if scratch.is_some() && !staged {
+                        return Err("unstaged Result return");
+                    }
                     if value.map_or(Ok(Type::Unit), |v| read(v, &init))? != self.result {
                         return Err("invalid return type");
                     }
@@ -744,13 +865,13 @@ impl Function {
                     let guard = match block.instructions.last() {
                         Some(Instruction {
                             dest,
-                            op: Op::IsSome(x),
+                            op: Op::Tag(x),
                             ..
                         }) if *dest == test => Some(*x),
                         _ => None,
                     };
-                    merge(yes, guard)?;
-                    merge(no, None)?;
+                    merge(yes, guard.map(|x| (x, true)))?;
+                    merge(no, guard.map(|x| (x, false)))?;
                 }
             }
         }
@@ -771,8 +892,11 @@ impl Instruction {
         match &self.op {
             Op::Unit | Op::Int(_) | Op::Bool(_) | Op::Str(_) => {}
             Op::EndBorrow => visit(self.dest),
+            Op::Result { payload: x, .. }
+            | Op::ResultPayload { source: x, .. }
+            | Op::Propagate(x) => visit(*x),
             Op::Option(None) => {}
-            Op::Option(Some(x)) | Op::IsSome(x) | Op::Payload(x) | Op::Project(x, _) => visit(*x),
+            Op::Option(Some(x)) | Op::Tag(x) | Op::Payload(x) | Op::Project(x, _) => visit(*x),
             Op::Replace(x) => {
                 visit(*x);
                 visit(self.dest);
@@ -794,8 +918,11 @@ impl Instruction {
             // Equality and print are synchronous leaves without heap access.
             Op::Unit
             | Op::EndBorrow
+            | Op::Result { .. }
+            | Op::ResultPayload { .. }
+            | Op::Propagate(_)
             | Op::Option(_)
-            | Op::IsSome(_)
+            | Op::Tag(_)
             | Op::Payload(_)
             | Op::Construct(_)
             | Op::Replace(_)

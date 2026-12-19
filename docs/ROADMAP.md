@@ -30,8 +30,7 @@ Minimum approved Alpha covers the [core](SPEC.md), basic stdout, syntax and sema
 Deliver foundational language abstractions **before** introducing async networking in Phase 6 (`KRM-005`):
 
 - [5.5B](PHASE-5.5.md) canonical `Option<T>`, `T?` and exhaustive matching, accepted after focused re-review.
-- Extend canonical type applications to `Result<T, E>` without general user-defined generic inference.
-- Explicit postfix `?` error propagation with scoped cleanup.
+- [5.5C](PHASE-5.5.md) canonical `Result<T, E>` and postfix `?` with scoped cleanup, accepted after independent review.
 - [5.5A](PHASE-5.5.md) value structs with immutable fields, accepted after independent re-review.
 - Multi-file modules with explicit imports under a project root (private by default).
 

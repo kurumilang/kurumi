@@ -1,4 +1,6 @@
-use crate::{Ast, Diagnostic, Field, Kind, Layout, NodeId, Span, Syntax, diagnostic::Reports};
+use crate::{
+    Ast, Diagnostic, Field, Kind, Layout, LayoutKind, NodeId, Span, Syntax, diagnostic::Reports,
+};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -9,6 +11,7 @@ pub enum Type {
     Unit,
     Struct(usize),
     Option(usize),
+    Result(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +19,8 @@ pub enum Symbol {
     Print,
     SomeConstructor,
     NoneConstructor,
+    OkConstructor,
+    ErrConstructor,
     Declaration(NodeId),
 }
 
@@ -45,7 +50,7 @@ struct Checker<'a> {
     reports: &'a mut Reports,
     facts: Semantics,
     visible: BTreeMap<&'a str, Symbol>,
-    options: BTreeMap<Type, usize>,
+    applications: BTreeMap<(Type, Option<Type>), Type>,
     result: Type,
     in_body: bool,
     arm_depth: usize,
@@ -67,7 +72,7 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
             resolutions: vec![None; ast.nodes.len()],
         },
         visible: BTreeMap::from([("print", Symbol::Print)]),
-        options: BTreeMap::new(),
+        applications: BTreeMap::new(),
         result: Type::Unit,
         in_body: false,
         arm_depth: 0,
@@ -85,7 +90,7 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
                 }
                 c.facts.types[id] = Some(Type::Struct(c.facts.layouts.len()));
                 c.facts.layouts.push(Layout {
-                    option: false,
+                    kind: LayoutKind::Struct,
                     name,
                     fields: Vec::new(),
                     width: [0; 2],
@@ -201,9 +206,11 @@ impl<'a> Checker<'a> {
         &self.text[span.start..span.end]
     }
 
-    fn option(&mut self, payload: Type, span: Span) -> Type {
-        if let Some(&i) = self.options.get(&payload) {
-            return Type::Option(i);
+    // One argument identifies Option, two ordered arguments identify Result.
+    fn application(&mut self, first: Type, error: Option<Type>, span: Span) -> Type {
+        let key = (first, error);
+        if let Some(&ty) = self.applications.get(&key) {
+            return ty;
         }
         let layouts = &mut self.facts.layouts;
         let i = layouts.len();
@@ -212,33 +219,33 @@ impl<'a> Checker<'a> {
                 .push(Diagnostic::limit(span, "canonical type limit exceeded"));
             return Type::Unit;
         }
-        // Forward declarations are completed by the signature layout pass.
-        // New applications in bodies have fully resolved children.
-        let depth = match payload {
-            Type::Option(j) | Type::Struct(j) => layouts[j].depth,
-            _ => 0,
+        let (kind, ty) = if error.is_some() {
+            (LayoutKind::Result, Type::Result(i))
+        } else {
+            (LayoutKind::Option, Type::Option(i))
         };
-        let [scalar, managed] = payload.width(layouts);
-        if depth >= 32 || scalar + managed >= 256 {
-            self.reports.push(Diagnostic::limit(
-                span,
-                "Option exceeds aggregate depth or width limit",
-            ));
-            return Type::Unit;
-        }
-        layouts.push(Layout {
-            option: true,
-            name: span,
-            fields: vec![Field {
+        let fields = std::iter::once(first)
+            .chain(error)
+            .map(|ty| Field {
                 name: span,
-                ty: payload,
+                ty,
                 offset: [1, 0],
-            }],
-            width: [scalar + 1, managed],
-            depth: if self.in_body { depth + 1 } else { 0 },
+            })
+            .collect();
+        layouts.push(Layout {
+            kind,
+            name: span,
+            fields,
+            width: [0; 2],
+            depth: 0,
         });
-        self.options.insert(payload, i);
-        Type::Option(i)
+        if self.in_body
+            && let Err(d) = crate::layout::finish(layouts, i)
+        {
+            self.reports.push(d);
+        }
+        self.applications.insert(key, ty);
+        ty
     }
 
     fn annotation(&mut self, id: NodeId) -> Type {
@@ -246,19 +253,36 @@ impl<'a> Checker<'a> {
         let ty = match &node.syntax {
             Syntax::Nullable(inner) => {
                 let ty = self.annotation(*inner);
-                self.option(ty, node.span)
+                self.application(ty, None, node.span)
             }
             Syntax::Application { name, args }
                 if self.slice(*name) == "Option" && args.len() == 1 =>
             {
                 let ty = self.annotation(args[0]);
-                self.option(ty, node.span)
+                self.application(ty, None, node.span)
             }
-            Syntax::Application { .. } => {
-                self.error("K1103", node.span, "only Option accepts one type argument");
+            Syntax::Application { name, args }
+                if self.slice(*name) == "Result" && args.len() == 2 =>
+            {
+                let ok = self.annotation(args[0]);
+                let err = self.annotation(args[1]);
+                self.application(ok, Some(err), node.span)
+            }
+            Syntax::Application { args, .. } => {
+                self.error("K1103", node.span, "expected Option<T> or Result<T, E>");
+                for &arg in args {
+                    if self.reports.stopped() {
+                        break;
+                    }
+                    self.annotation(arg);
+                }
                 Type::Unit
             }
             _ => match self.slice(node.span) {
+                "Result" => {
+                    self.error("K1103", node.span, "Result requires two type arguments");
+                    Type::Unit
+                }
                 "Option" => {
                     self.error("K1103", node.span, "Option requires one type argument");
                     Type::Unit
@@ -288,28 +312,46 @@ impl<'a> Checker<'a> {
         self.reports.push(Diagnostic::error(code, span, message));
     }
 
-    fn type_name(&self, mut ty: Type) -> String {
-        let mut depth = 0;
-        while let Type::Option(i) = ty {
-            depth += 1;
-            ty = self.facts.layouts[i].fields[0].ty;
-        }
-        let base = match ty {
-            Type::Option(_) => unreachable!("unwrapped above"),
-            Type::Int => "int",
-            Type::Str => "str",
-            Type::Bool => "bool",
-            Type::Unit => "unit",
-            Type::Struct(i) => {
-                let name = self.slice(self.facts.layouts[i].name);
-                if name.len() > 120 {
-                    "struct (name omitted)"
-                } else {
-                    name
+    fn type_name(&self, ty: Type) -> String {
+        // Repeated Result children form a DAG. Bound rendering independently of width.
+        fn write(c: &Checker<'_>, ty: Type, out: &mut String) {
+            if out.len() >= 120 {
+                return;
+            }
+            match ty {
+                Type::Option(i) => {
+                    write(c, c.facts.layouts[i].fields[0].ty, out);
+                    out.push('?');
+                }
+                Type::Result(i) => {
+                    let fields = &c.facts.layouts[i].fields;
+                    out.push_str("Result<");
+                    write(c, fields[0].ty, out);
+                    out.push_str(", ");
+                    write(c, fields[1].ty, out);
+                    out.push('>');
+                }
+                Type::Int => out.push_str("int"),
+                Type::Str => out.push_str("str"),
+                Type::Bool => out.push_str("bool"),
+                Type::Unit => out.push_str("unit"),
+                Type::Struct(i) => {
+                    let name = c.slice(c.facts.layouts[i].name);
+                    out.push_str(if name.len() > 120 {
+                        "struct (name omitted)"
+                    } else {
+                        name
+                    });
                 }
             }
-        };
-        format!("{base}{}", "?".repeat(depth))
+        }
+        let mut out = String::new();
+        write(self, ty, &mut out);
+        if out.len() > 120 {
+            out.truncate(117);
+            out.push_str("...");
+        }
+        out
     }
 
     fn require(&mut self, span: Span, expected: Type, actual: Option<Type>) {
@@ -449,7 +491,7 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                Syntax::CallStatement(call) => {
+                Syntax::UnitStatement(call) => {
                     let ty = self.expr(*call, Some(Type::Unit), Position::Ordinary);
                     returned = self.diverges[*call];
                     self.require(ast.nodes[*call].span, Type::Unit, ty);
@@ -544,7 +586,12 @@ impl<'a> Checker<'a> {
     fn call(&mut self, id: NodeId, name: Span, args: &[NodeId]) -> Option<Type> {
         let ast = self.ast;
         let (params, result) = match self.resolve(id, name) {
-            Some(Symbol::SomeConstructor | Symbol::NoneConstructor) => {
+            Some(
+                Symbol::SomeConstructor
+                | Symbol::NoneConstructor
+                | Symbol::OkConstructor
+                | Symbol::ErrConstructor,
+            ) => {
                 unreachable!("constructors are resolved before function calls")
             }
             Some(Symbol::Print) => (None, Some(Type::Unit)),
@@ -606,18 +653,21 @@ impl<'a> Checker<'a> {
     ) -> Option<Type> {
         let ast = self.ast;
         // Coverage and lexical scope do not depend on knowing the payload type.
-        let payload = match self.expr(input, None, Position::Ordinary) {
-            Some(Type::Option(i)) => Some(self.facts.layouts[i].fields[0].ty),
+        let input_type = self.expr(input, None, Position::Ordinary);
+        let mut family = match input_type {
+            Some(Type::Option(_)) => Some(LayoutKind::Option),
+            Some(Type::Result(_)) => Some(LayoutKind::Result),
             Some(_) => {
                 self.error(
                     "K1001",
                     ast.nodes[input].span,
-                    "expected an Option to match",
+                    "expected an Option or Result to match",
                 );
                 None
             }
             None => None,
         };
+        let known = family.is_some();
         self.diverges[id] = self.diverges[input];
         let mut seen = [None; 2];
         let mut result = expected;
@@ -634,11 +684,17 @@ impl<'a> Checker<'a> {
             else {
                 unreachable!("parsed arm")
             };
-            let tag = match (self.slice(pattern), binding) {
-                ("Some", Some(_)) => Some(1),
-                ("None", None) => Some(0),
+            let variant = match (self.slice(pattern), binding) {
+                ("Some", Some(_)) => Some((LayoutKind::Option, 1)),
+                ("None", None) => Some((LayoutKind::Option, 0)),
+                ("Ok", Some(_)) => Some((LayoutKind::Result, 0)),
+                ("Err", Some(_)) => Some((LayoutKind::Result, 1)),
+                _ => None,
+            };
+            let tag = match variant {
+                Some((kind, tag)) if *family.get_or_insert(kind) == kind => Some(tag),
                 _ => {
-                    self.error("K1105", pattern, "expected Some(name) or None");
+                    self.error("K1105", pattern, "invalid pattern for this match");
                     None
                 }
             };
@@ -655,7 +711,11 @@ impl<'a> Checker<'a> {
             if let Some(name) = binding
                 && self.slice(name) != "_"
             {
-                self.facts.types[arm] = tag.and(payload);
+                self.facts.types[arm] = match (input_type, tag) {
+                    (Some(Type::Option(i)), Some(1)) => Some(self.facts.layouts[i].fields[0].ty),
+                    (Some(Type::Result(i)), Some(j)) => Some(self.facts.layouts[i].fields[j].ty),
+                    _ => None,
+                };
                 self.declare(name, arm, true);
             }
             self.arm_depth += 1;
@@ -678,17 +738,98 @@ impl<'a> Checker<'a> {
         }
         let span = ast.nodes[id].span;
         if seen.contains(&None) {
-            self.error("K1105", span, "match requires both Some and None");
+            self.error(
+                "K1105",
+                span,
+                if family == Some(LayoutKind::Result) {
+                    "match requires both Ok and Err"
+                } else {
+                    "match requires both Some and None"
+                },
+            );
             return None;
         }
         self.diverges[id] |= !continues;
         // The input already has a diagnostic. Do not infer a usable result
         // from an invalid match or report a second missing-context error.
-        payload?;
+        if !known {
+            return None;
+        }
         if !continues && expected.is_none() && !matches!(position, Position::Arm) {
             self.error("K1104", span, "returning match requires an expected type");
         }
         result
+    }
+
+    fn propagate(&mut self, input: NodeId, question: Span, expected: Option<Type>) -> Option<Type> {
+        let error = match self.result {
+            Type::Result(i) => Some(self.facts.layouts[i].fields[1].ty),
+            _ => {
+                self.error(
+                    "K1106",
+                    question,
+                    "'?' requires a Result-returning function",
+                );
+                None
+            }
+        };
+        let context = expected
+            .zip(error)
+            .map(|(ok, e)| self.application(ok, Some(e), question));
+        let actual = self.expr(input, context, Position::Ordinary)?;
+        let Type::Result(i) = actual else {
+            if error.is_some() {
+                self.error("K1106", question, "'?' requires a Result operand");
+            }
+            return None;
+        };
+        let fields = &self.facts.layouts[i].fields;
+        let ok = fields[0].ty;
+        if let Some(e) = error
+            && fields[1].ty != e
+        {
+            self.error(
+                "K1106",
+                question,
+                "propagated error type differs from the function error type",
+            );
+        }
+        Some(ok)
+    }
+
+    fn result_constructor(
+        &mut self,
+        id: NodeId,
+        name: Span,
+        args: &[NodeId],
+        expected: Option<Type>,
+    ) -> Option<Type> {
+        if args.len() != 1 {
+            self.error("K1103", name, "Ok and Err require one argument");
+            for &arg in args {
+                self.expr(arg, None, Position::Ordinary);
+            }
+            return None;
+        }
+        let err = self.slice(name) == "Err";
+        self.facts.resolutions[id] = Some(if err {
+            Symbol::ErrConstructor
+        } else {
+            Symbol::OkConstructor
+        });
+        let payload = if let Some(Type::Result(i)) = expected {
+            Some(self.facts.layouts[i].fields[usize::from(err)].ty)
+        } else {
+            self.error("K1104", name, "Ok and Err require an expected Result type");
+            None
+        };
+        let actual = self.expr(args[0], payload, Position::Ordinary);
+        if let Some(ty) = payload {
+            self.require(self.ast.nodes[args[0]].span, ty, actual);
+            expected
+        } else {
+            None
+        }
     }
 
     fn expr(&mut self, id: NodeId, expected: Option<Type>, position: Position) -> Option<Type> {
@@ -699,6 +840,21 @@ impl<'a> Checker<'a> {
         let node = &ast.nodes[id];
         let ty = match &node.syntax {
             Syntax::Unit => Some(Type::Unit),
+            Syntax::Propagate { input, question } => self.propagate(*input, *question, expected),
+            Syntax::Name if matches!(self.slice(node.span), "Ok" | "Err") => {
+                self.error("K1103", node.span, "Ok and Err require one argument");
+                None
+            }
+            Syntax::Construct { name, fields } if matches!(self.slice(*name), "Ok" | "Err") => {
+                self.error("K1103", *name, "expected one positional argument");
+                for &(_, arg) in fields {
+                    self.expr(arg, None, Position::Ordinary);
+                }
+                None
+            }
+            Syntax::Call { name, args } if matches!(self.slice(*name), "Ok" | "Err") => {
+                self.result_constructor(id, *name, args, expected)
+            }
             Syntax::Construct { name, .. } if matches!(self.slice(*name), "Some" | "None") => {
                 self.error("K1103", *name, "use Some(value) or None");
                 None
@@ -760,7 +916,7 @@ impl<'a> Checker<'a> {
                         None
                     };
                     self.expr(args[0], payload, Position::Ordinary)
-                        .map(|t| self.option(t, node.span))
+                        .map(|t| self.application(t, None, node.span))
                 }
             }
             Syntax::Name => self
@@ -797,8 +953,8 @@ impl<'a> Checker<'a> {
                         (Some(Type::Int), Some(Type::Bool))
                     }
                     Kind::Eq | Kind::Ne => {
-                        if matches!(lhs, Some(Type::Struct(_) | Type::Option(_)))
-                            || matches!(rhs, Some(Type::Struct(_) | Type::Option(_)))
+                        if lhs.and_then(Type::aggregate).is_some()
+                            || rhs.and_then(Type::aggregate).is_some()
                         {
                             self.error("K1011", op.span, "aggregate values cannot be compared");
                         } else if lhs == Some(Type::Unit) || rhs == Some(Type::Unit) {
@@ -841,6 +997,7 @@ impl<'a> Checker<'a> {
             Syntax::Match { .. } => self.diverges[id],
             Syntax::Group(x)
             | Syntax::Unary { operand: x, .. }
+            | Syntax::Propagate { input: x, .. }
             | Syntax::Project { base: x, .. } => self.diverges[*x],
             Syntax::Call { args, .. } => args.iter().any(|&x| self.diverges[x]),
             Syntax::Construct { fields, .. } => fields.iter().any(|&(_, x)| self.diverges[x]),

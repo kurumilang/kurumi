@@ -104,7 +104,8 @@ fn render(text: &str, tokens: &[kurumi_compiler::Token]) -> Option<String> {
                 depth += 1;
             }
             prefix = kind == Bang
-                || (kind == Minus && !matches!(previous, Ident | Integer | RParen | RBrace));
+                || (kind == Minus
+                    && !matches!(previous, Ident | Integer | RParen | RBrace | Question));
             previous = kind;
         }
     }

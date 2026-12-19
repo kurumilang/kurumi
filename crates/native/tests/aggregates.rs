@@ -83,6 +83,36 @@ fn main(){
     z=choose(z)
     let f="f"
 }"#;
+    let results = br#"
+struct Pair{a:str,b:str,u:unit}
+fn gate(fail:bool)->Result<unit,str?>{
+    if fail{return Err(Some("E"))}
+    return Ok(())
+}
+fn work(fail:bool)->Result<Pair,str?>{
+    return Ok(Pair(a:"A",b:"B",u:gate(fail)?))
+}
+fn main(){
+    var z=work(false)
+    z=work(true)
+    let poll="P"
+    match z {Ok(p)=>print(p.a),Err(e)=>match e {Some(s)=>print(s),None=>()}}
+}"#;
+    let switches = br#"
+fn main(){
+    var x:Result<str,int>=Ok("A")
+    var y:Result<int,str>=Err("B")
+    let poll1="1"
+    x=Err(7)
+    let poll2="2"
+    y=Ok(8)
+    let poll3="3"
+    x=Ok("C")
+    y=Err("D")
+    let poll4="4"
+    match x {Ok(a)=>print(a),Err(_)=>()}
+    match y {Ok(_)=>(),Err(b)=>print(b)}
+}"#;
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "handoff-{}-{}",
         std::process::id(),
@@ -94,7 +124,7 @@ fn main(){
     fs::create_dir(&dir).unwrap();
     fs::write(dir.join("support.c"), kurumi_native::SUPPORT).unwrap();
     fs::write(dir.join("runtime.a"), kurumi_native::RUNTIME).unwrap();
-    fs::write(dir.join("oracle.c"), include_bytes!("aggregate.c")).unwrap();
+
     for (src, modes) in [
         (
             source.as_slice(),
@@ -103,7 +133,18 @@ fn main(){
         (recursive.as_slice(), &[9]),
         (branches.as_slice(), &[13, 14]),
         (options.as_slice(), &[15, 16, 17, 18, 19, 20, 21, 22, 23]),
+        (
+            results.as_slice(),
+            &[24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35],
+        ),
+        (switches.as_slice(), &[36]),
     ] {
+        let observer: &[u8] = if modes[0] >= 24 {
+            include_bytes!("results.c")
+        } else {
+            include_bytes!("aggregate.c")
+        };
+        fs::write(dir.join("oracle.c"), observer).unwrap();
         let p = mir::lower(&check("fixture", src)).unwrap();
         for release in [false, true] {
             fs::write(
@@ -140,8 +181,8 @@ fn main(){
                     .output()
                     .unwrap();
                 let status = match mode {
-                    0 | 9 | 13 | 15 => 0,
-                    1..=4 | 16..=21 => 70,
+                    0 | 9 | 13 | 15 | 24 | 36 => 0,
+                    1..=4 | 16..=21 | 25..=30 => 70,
                     _ => 71,
                 };
                 assert_eq!(
@@ -149,7 +190,11 @@ fn main(){
                     Some(status),
                     "mode {mode}, optimized {release}: {out:?}"
                 );
-                if mode == 13 {
+                if mode == 24 {
+                    assert_eq!(out.stdout, b"E\n");
+                } else if mode == 36 {
+                    assert_eq!(out.stdout, b"C\nD\n");
+                } else if mode == 13 {
                     assert_eq!(out.stdout, b"A!\nO\nB!\nO\n");
                 } else if mode == 9 {
                     assert_eq!(out.stdout, b"K\n");

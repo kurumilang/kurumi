@@ -588,3 +588,121 @@ fn option_formatting_preserves_angles_and_comparisons() {
     assert!(p.cli(&["fmt", "--check", "o.krm"]).status.success());
     p.compare(&s, 0, b"ok\n", "");
 }
+
+#[test]
+fn result_propagation_and_formatting() {
+    let p = Project::new("result-propagation");
+    let src = r#"struct Data{n:int}
+fn write(fail:bool)->Result<unit,str>{
+    if fail{return Err("λ\0")}
+    print("write")
+    return Ok(())
+}
+fn nested()->Result<Result<Data,str>,str>{return Ok(Ok(Data(n:3)))}
+fn run(fail:bool)->Result<int,str>{
+    let r:Result<unit,str>=Ok(())
+    r?
+    write(fail) ? // propagate
+    let v:int=-nested() ? ? .n
+    let w:int=Ok(4)?-1
+    return Ok(w-v)
+}
+fn main(){
+    match run(false){Ok(n)=>{if n==6{print("done")}},Err(e)=>print(e)}
+    match run(true){Ok(_)=>print("wrong"),Err(e)=>print(e+"!")}
+}"#;
+    let output = "write\ndone\nλ\0!\n".as_bytes();
+    p.compare(src, 0, output, "");
+    let path = p.0.join("result.krm");
+    fs::write(&path, src.replace('\n', "\r\n")).unwrap();
+    assert!(p.cli(&["fmt", "result.krm"]).status.success());
+    let formatted = fs::read_to_string(path).unwrap();
+    for text in [
+        "Result<Result<Data, str>, str>",
+        "Result<unit, str> = Ok(())",
+        "write(fail)? // propagate\r\n",
+        "-nested()??.n",
+        "Ok(4)? - 1",
+    ] {
+        assert!(formatted.contains(text), "{formatted}");
+    }
+    assert!(p.cli(&["fmt", "--check", "result.krm"]).status.success());
+    p.compare(&formatted, 0, output, "");
+}
+
+#[test]
+fn result_edges_skip_later_effects() {
+    let p = Project::new("result-effects");
+    p.compare(
+        r#"
+struct Pair{a:str,b:str}
+fn next()->Result<bool,str>{print("once")
+return Err("stop")}
+fn skipped()->str{print("wrong")
+return "bad"}
+fn consume(a:str,b:bool,c:str)->str{return a}
+fn step(n:int)->Result<str,str>{
+    if n==0{return Ok(consume("held",next()?,skipped()))}
+    if n==1{if next()?{return Ok("wrong")}}
+    if n==2{let p=Pair(a:Err("field")?,b:skipped())}
+    if n==3{return Ok(match Some(1){Some(_)=>Err("arm")?,None=>"wrong"})}
+    if n==4{let b=false && next()?
+    let c=true || next()?
+    if !b && c{return Ok("bypass")}}
+    if n==5{let b=true && next()?}
+    return Ok("wrong")
+}
+fn show(v:Result<str,str>){match v{Ok(s)=>print(s),Err(e)=>print(e)}}
+fn main(){
+    show(step(0))
+    show(step(1))
+    show(step(2))
+    show(step(3))
+    show(step(4))
+    show(step(5))
+}"#,
+        0,
+        b"once\nstop\nonce\nstop\nfield\narm\nbypass\nonce\nstop\n",
+        "",
+    );
+    let src = "fn fault()->Result<int,int>{return Ok(1/0)}fn main(){match fault(){Ok(_)=>(),Err(_)=>print(\"caught\")}}";
+    p.compare(
+        src,
+        70,
+        b"",
+        &format!(
+            "runtime error at byte {}: zero divisor\n",
+            src.find('/').unwrap()
+        ),
+    );
+}
+
+#[test]
+fn result_payload_replacement_and_recursive_propagation() {
+    Project::new("result-replace").compare(
+        r#"
+fn flip(x:Result<str,int>)->Result<str,int>{
+    return match x {Ok(_)=>Err(3),Err(_)=>Ok("text")}
+}
+fn deep(n:int)->Result<bool,Result<str?,int>>{
+    if n==0{return Err(Ok(Some("deep")))}
+    return Ok(deep(n-1)?)
+}
+fn main(){
+    var x:Result<str,int>=Ok("start")
+    x=flip(x)
+    x=flip(x)
+    match x {Ok(v)=>print(v),Err(_)=>()}
+    var y:Result<int,str>=Err("before")
+    y=Ok(2)
+    y=Err("after")
+    match y {Ok(_)=>(),Err(e)=>print(e)}
+    match deep(5){Ok(_)=>(),Err(e)=>match e {Ok(v)=>match v{Some(s)=>print(s),None=>()},Err(_)=>()}}
+    let tag:Result<unit,unit>=Err(())
+    match tag {Err(u)=>u,Ok(_)=>()}
+}"#,
+        0,
+        b"text\nafter\ndeep\n",
+        "",
+    );
+}

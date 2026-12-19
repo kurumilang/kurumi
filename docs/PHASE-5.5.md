@@ -1,6 +1,6 @@
 # Phase 5.5 · Stage contracts
 
-Baseline `23f22af`. Niri (@notniri) accepted A after independent implementation re-review. Niri (@notniri) accepted B against 760e67a after focused independent re-review. C–D still require approval. No new library, public ABI or general generic inference is required.
+Baseline `23f22af`. Niri (@notniri) accepted A after independent implementation re-review. Niri (@notniri) accepted B against 760e67a after focused independent re-review. Niri (@notniri) accepted C against 7478365 after independent review. D requires separate authorization. No new library, public ABI or general generic inference is required.
 
 ## 5.5A · Structs and aggregate values
 
@@ -16,7 +16,7 @@ Use the unary Option constructor, type suffix, tagged layout and exhaustive expr
 
 ## 5.5C · Result and propagation
 
-Add the binary Result constructor, Ok/Err matches and explicit success and early-return MIR edges for postfix `?`. Evaluate once. On Ok retain the projected payload. On Err first copy E into private rooted return storage for the enclosing Result. Abandon the enclosing expression, skip later operands and clear earlier sibling temporaries and partial constructions in reverse acquisition order. Keep the error rooted across cleanup. Charge one disjoint, zero-initialized enclosing-result scratch range per activation to the frame budget. Share it among mutually exclusive returns only after evaluating their operands. Before staging Err, zero inactive capacity, set the tag and copy E without a poll. Retain all active words until handoff. Nested calls own separate scratch. Use the same aggregate handoff as an explicit return. Controlled runtime failure takes the nonzero status path, never an Err value.
+Use the binary Result constructor, Ok/Err matches and explicit success and early-return MIR edges for postfix `?`. See [ADR 005](adr/005-result-propagation.md) for standalone statements. Evaluate once. On Ok retain the projected payload. On Err first copy E into private rooted return storage for the enclosing Result. Abandon the enclosing expression, skip later operands and clear earlier sibling temporaries and partial constructions in reverse acquisition order. Keep the error rooted across cleanup. Charge one disjoint, zero-initialized enclosing-result scratch range per activation to the frame budget. Share it among mutually exclusive returns only after evaluating their operands. Before staging Err, zero inactive capacity, set the tag and copy E without a poll. Retain all active words until handoff. Nested calls own separate scratch. Use the same aggregate handoff as an explicit return. Controlled runtime failure takes the nonzero status path, never an Err value.
 
 Test different success types with equal E, mismatched E, chained propagation, suppressed side effects and managed errors in later call arguments. Inject failure during sibling construction. Compare active roots and null inactive ranges after every variant change.
 
