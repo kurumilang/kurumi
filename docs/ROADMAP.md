@@ -36,6 +36,10 @@ Deliver foundational language abstractions **before** introducing async networki
 
 Acceptance requires approved syntax/semantics updates in [SPEC](SPEC.md) and [TYPE-SYSTEM](TYPE-SYSTEM.md), end-to-end native compilation, GC root coverage for aggregates/enums and clean debug/release parity before Phase 6 begins.
 
+## Public Alpha · Release validation
+
+The [PA-A contract](RELEASE.md) defines PA-001 through PA-006 and the PA-A through PA-G sequence. Phase 5.5 is accepted. Freeze language features through publication. Niri (@notniri) accepted PA-A. The official installer belongs to PA-E.
+
 ## 6–9 · Expansion
 
 6. **Async runtime & networking** (requires Phase 5.5 complete and pre-gate `E-05` Async GC passing): implement Tokio-backed task groups and TCP, HTTP and WebSocket applications. Resolve `KRM-010` (cooperative execution budgets, scheduler yields vs GC safepoints), `KRM-011` (task-group error selection determinism policy) and `KRM-013` (deadlock-free callback unregister/drain and late/duplicate completion handling). Verify lifecycle behavior under backpressure.

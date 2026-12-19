@@ -1,4 +1,10 @@
-# Kurumi · Phases 5.5A–5.5D accepted
+# Kurumi · PA-A accepted
+
+Niri (@notniri) accepted the release-readiness assessment against 9b6aa2d1bab058fff3f5d8dba4475a3ff2c21c96 and approved the PA-A contract and its local commit. The [Public Alpha contract](RELEASE.md) records the approved product, technical version, GNU target, source and binary distribution, licensing, signing method and feature freeze. The official installer belongs to PA-E.
+
+All six release gates remain open. glibc 2.35 is a candidate. The owner must select exact signer and issuer pins before signing. KRM-005, KRM-006 and KRM-007 stay open and require independent final-candidate verification and explicit owner risk acceptance. No release checks ran in PA-A. PA-B alone is authorized next. No PA-C, signing, publication or Phase 6 authorization. Preserve unrelated AGENTS.md and local skill changes.
+
+## Phases 5.5A–5.5D accepted · historical
 
 **State.** Niri (@notniri) accepted D on 2026-12-19 against 0461fb2 and authorized its local commit. All four [stages](PHASE-5.5.md) are accepted. Modules use pinned Linux source handles, a frozen graph, declaration identity across aliases and file-relative fault locations. Both fmt modes parse only the selected file. [ADR 006](adr/006-module-imports.md) distinguishes missing imports and duplicate bindings (K1107, exit 1) from permission and read failures (exit 2).
 
