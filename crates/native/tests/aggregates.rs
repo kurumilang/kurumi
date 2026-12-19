@@ -61,6 +61,28 @@ fn main(){
     visit(true)
     visit(false)
 }"#;
+    let options = br#"
+fn sink(a:str,b:str,c:unit)->str??{return None}
+fn escape()->str??{
+    return sink("a","b",match Some(()) {
+        Some(_)=>{return Some(Some("c"))},
+        None=>{return None},
+    })
+}
+fn choose(x:str??)->str??{
+    return match x {Some(s)=>Some(s),None=>None}
+}
+fn main(){
+    var z=escape()
+    z=choose(z)
+    let d="d"
+    z=Some(None)
+    z=choose(z)
+    let e="e"
+    z=None
+    z=choose(z)
+    let f="f"
+}"#;
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "handoff-{}-{}",
         std::process::id(),
@@ -80,6 +102,7 @@ fn main(){
         ),
         (recursive.as_slice(), &[9]),
         (branches.as_slice(), &[13, 14]),
+        (options.as_slice(), &[15, 16, 17, 18, 19, 20, 21, 22, 23]),
     ] {
         let p = mir::lower(&check("fixture", src)).unwrap();
         for release in [false, true] {
@@ -117,8 +140,8 @@ fn main(){
                     .output()
                     .unwrap();
                 let status = match mode {
-                    0 | 9 | 13 => 0,
-                    1..=4 => 70,
+                    0 | 9 | 13 | 15 => 0,
+                    1..=4 | 16..=21 => 70,
                     _ => 71,
                 };
                 assert_eq!(

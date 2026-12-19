@@ -30,10 +30,13 @@ Collect symbols, resolve lexical scopes and check types against the [type rules]
 | K1008 | Missing or invalid entry point |
 | K1009 | Non-unit function may fall through |
 | K1010 | Unreachable statement |
-| K1011 | Unit or struct comparison |
+| K1011 | Unit or aggregate comparison |
 | K1100 | Reserved identifier |
 | K1101 | Recursive aggregate |
 | K1102 | Invalid field or initializer |
+| K1103 | Invalid constructor application or arity |
+| K1104 | Missing expected type for construction or a fully returning match |
+| K1105 | Invalid, missing or repeated variant pattern |
 | K1110 | Explicit ABI argument word limit |
 
 Structs also synchronize recovery at the next top-level declaration. The semantic pass assigns nominal IDs before resolving field types. The [layout pass](../crates/compiler/src/layout.rs) caches direct offsets and depth per ID. MIR evaluates fields in source order and assembles in declaration order. Replacement consumes both the old and incoming values. [Placement](../crates/native/src/placement.rs) checks every occupied word against the traced prefix and adjacent allocations before creating any native function. The emitter uses that immutable plan.
@@ -43,6 +46,8 @@ Introduce typed HIR and additional workspace crates only when justified by concr
 ## Phase 5.5A · Native pipeline
 
 `kurumi-compiler` lowers only clean semantic results into typed MIR locals and basic blocks. Initial parameters occupy the first locals. A binding copies its initializer so later assignments cannot modify the original. Short-circuit expressions assign a shared destination and branch around the right operand. Arguments are evaluated left to right. Calls and checked arithmetic have an implicit failure exit that propagates status before the destination can be read.
+
+B adds Option construction, tag testing and guarded payload extraction. Require extraction to be the first instruction reached solely by the true edge of the same local’s final tag test. Only continuing arms write a join local. See [returning expressions](adr/004-diverging-matches.md). A variable assigned inside an arm is read by value into a snapshot so later arguments cannot change a previous operand.
 
 The core has no loops within a function. All edges go to later blocks. The validator rejects missing terminators, bad targets, unreachable blocks, signature or operand mismatches, and reads missing a definition on any incoming edge. A forward pass intersects initialized-local sets at joins. Recursion uses function IDs without expanding the call graph.
 

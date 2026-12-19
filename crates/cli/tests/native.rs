@@ -525,3 +525,66 @@ fn mixed_argument_word_limits() {
         }
     }
 }
+
+#[test]
+fn option_match_control_flow_and_replacement() {
+    Project::new("options").compare(
+        r#"
+struct Box{ text:str?,flag:bool? }
+fn skip()->str{print("wrong")
+return "wrong"}
+fn take(a:str,b:unit,c:str)->str{return a}
+fn wrap(x:Box?,n:int)->Box? {
+    if n>0{return wrap(x,n-1)}
+    return x
+}
+fn test(x:int?)->str{
+    let bypass=true || match x {Some(_)=>{return "wrong"},None=>{return "wrong"}}
+    let mixed=match x {None=>{return "absent"},Some(n)=>n}
+    if bypass && mixed==1{
+        return take("before",match x {Some(_)=>{return "ok"},None=>{return "wrong"}},skip())
+    }
+    return "other"
+}
+fn main(){
+    var x:Box?=Some(Box(flag:Some(true),text:Some("λ\0")))
+    x=wrap(x,3)
+    match x {
+        Some(b)=>match b.text {
+            Some(s)=>match b.flag {Some(v)=>{if v {print(s+"!")}},None=>()},
+            None=>(),
+        },
+        None=>(),
+    }
+    x=None
+    let nested:Box??=Some(x)
+    match nested {Some(inner)=>match inner {Some(_)=>(),None=>print("inner")},None=>()}
+    match Some(()) {Some(u)=>u,None=>()}
+    print(test(None))
+    print(test(Some(1)))
+    var a="old"
+    print(take(a,match x {Some(_)=>(),None=>{a="new"}},a))
+    print(a)
+    var n=2
+    n+=match x {None=>match Some(1) {Some(_)=>3,None=>{return}},Some(_)=>0}
+    if n==5{print("sum")}
+}"#,
+        0,
+        "λ\0!\ninner\nabsent\nok\nold\nnew\nsum\n".as_bytes(),
+        "",
+    );
+}
+
+#[test]
+fn option_formatting_preserves_angles_and_comparisons() {
+    let p = Project::new("option-format");
+    let file = p.0.join("o.krm");
+    fs::write(&file,"fn main(){\r\nlet x:Option < Option <int> > =Some(None)\r\nlet y:Option<int?>=x // keep\r\nlet z:int ? ?=y\r\nmatch z{Some(_)=>{if 3>=2{print(\"ok\")}},None=>()}\r\n}").unwrap();
+    let out = p.cli(&["fmt", "o.krm"]);
+    assert!(out.status.success(), "{out:?}");
+    let s = fs::read_to_string(file).unwrap();
+    assert!(s.contains("Option<Option<int>> = Some(None)\r\n    let y: Option<int?> = x // keep\r\n    let z: int?? = y"),"{s}");
+    assert!(s.contains("Some(_) => { if 3 >= 2"));
+    assert!(p.cli(&["fmt", "--check", "o.krm"]).status.success());
+    p.compare(&s, 0, b"ok\n", "");
+}

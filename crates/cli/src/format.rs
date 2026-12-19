@@ -41,13 +41,15 @@ fn render(text: &str, tokens: &[kurumi_compiler::Token]) -> Option<String> {
         let raw = &text[token.span.start..token.span.end];
         end = token.span.end;
         let newline = matches!(kind, Nl | Eof);
-        if matches!(kind, RBrace | RParen) {
+        if matches!(kind, RBrace | RParen | TypeClose | TypeCloseAssign) {
             depth -= 1;
         }
         if start && (!newline || !gap.is_empty()) {
             let continued = matches!(
                 previous,
                 Arrow
+                    | FatArrow
+                    | TypeCloseAssign
                     | Colon
                     | Assign
                     | AddAssign
@@ -70,25 +72,39 @@ fn render(text: &str, tokens: &[kurumi_compiler::Token]) -> Option<String> {
             out.extend(std::iter::repeat_n(' ', indent));
         } else if !start {
             let tight = prefix
-                || matches!(previous, LParen | Dot)
-                || matches!(kind, RParen | Comma | Colon | Dot)
+                || matches!(previous, LParen | Dot | TypeOpen)
+                || matches!(
+                    kind,
+                    TypeOpen
+                        | TypeClose
+                        | TypeCloseAssign
+                        | Question
+                        | RParen
+                        | Comma
+                        | Colon
+                        | Dot
+                )
                 || matches!((previous, kind), (Ident, LParen) | (LBrace, RBrace));
             if !gap.is_empty() || (!newline && !tight) {
                 out.push(' ');
             }
         }
         out.push_str(gap);
-        out.push_str(raw);
+        if kind == TypeCloseAssign {
+            out.push_str("> =");
+        } else {
+            out.push_str(raw);
+        }
         if out.len() > MAX_BYTES {
             return None;
         }
         start = newline;
         if !newline {
-            if matches!(kind, LParen | LBrace) {
+            if matches!(kind, LParen | LBrace | TypeOpen) {
                 depth += 1;
             }
-            prefix =
-                kind == Bang || (kind == Minus && !matches!(previous, Ident | Integer | RParen));
+            prefix = kind == Bang
+                || (kind == Minus && !matches!(previous, Ident | Integer | RParen | RBrace));
             previous = kind;
         }
     }

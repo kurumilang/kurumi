@@ -4,6 +4,10 @@ use crate::{
     Analysis, Ast, CompileError, Kind, Layout, NodeId, Semantics, Span, Symbol, Syntax, Type,
 };
 
+const MAX_BRANCH_CLEARS: usize = 65_536;
+const CLEAR_LIMIT: CompileError =
+    CompileError::Limit("native function exceeds 65536 branch root clears");
+
 pub type Local = usize;
 pub type BlockId = usize;
 
@@ -47,6 +51,11 @@ pub struct Instruction {
 pub enum Op {
     Unit,
     Construct(Vec<Local>),
+    Option(Option<Local>),
+    IsSome(Local),
+    Payload(Local),
+    // Last use of an earlier operand on an arm that returns from the function.
+    EndBorrow,
     Project(Local, usize),
     // Keep the old aggregate live until this non-collecting commit.
     Replace(Local),
@@ -61,21 +70,21 @@ pub enum Op {
 }
 
 pub fn lower(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
-    let program =
-        build(analysis).map_err(|e| CompileError::Internal(format!("MIR lowering failed: {e}")))?;
+    let program = build(analysis)?;
     program.validate()?;
     Ok(program)
 }
 
-fn build(analysis: &Analysis<'_>) -> Result<Program, &'static str> {
+fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
+    let invalid = |e: &str| CompileError::Internal(format!("MIR lowering failed: {e}"));
     if !analysis.diagnostics.is_empty() {
-        return Err("cannot lower invalid input");
+        return Err(invalid("cannot lower invalid input"));
     }
     let facts = analysis
         .semantics
         .as_ref()
-        .ok_or("missing semantic analysis")?;
-    let text = analysis.text.ok_or("missing source")?;
+        .ok_or_else(|| invalid("missing semantic analysis"))?;
+    let text = analysis.text.ok_or_else(|| invalid("missing source"))?;
     let ast = &analysis.ast;
     let mut indices = vec![None; ast.nodes.len()];
     let declarations = ast
@@ -93,17 +102,19 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, &'static str> {
             name, params, body, ..
         } = &ast.nodes[id].syntax
         else {
-            return Err("expected function");
+            return Err(invalid("expected function"));
         };
         if &text[name.start..name.end] == "main" {
             entry = Some(index);
         }
-        let result = facts.types[id].ok_or("missing function type")?;
+        let result = facts.types[id].ok_or_else(|| invalid("missing function type"))?;
         let mut b = Builder {
             text,
             ast,
             facts,
             indices: &mut indices,
+            pending: Vec::new(),
+            cleanup_words: 0,
             current: 0,
             function: Function {
                 arity: params.len(),
@@ -113,10 +124,14 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, &'static str> {
             },
         };
         for &param in params {
-            let slot = b.local(b.ty(param)?);
+            let slot = b.local(b.ty(param).map_err(invalid)?);
             b.indices[param] = Some(slot);
         }
-        if b.statements(*body)? {
+        let fallthrough = b.statements(*body);
+        if b.cleanup_words > MAX_BRANCH_CLEARS {
+            return Err(CLEAR_LIMIT);
+        }
+        if fallthrough.map_err(invalid)? {
             b.end(Exit::Return(None));
         }
         functions.push(b.function);
@@ -124,7 +139,7 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, &'static str> {
     Ok(Program {
         layouts: facts.layouts.clone(),
         functions,
-        entry: entry.ok_or("missing main")?,
+        entry: entry.ok_or_else(|| invalid("missing main"))?,
     })
 }
 
@@ -134,6 +149,8 @@ struct Builder<'a> {
     facts: &'a Semantics,
     // Declarations have unique IDs throughout a checked file.
     indices: &'a mut [Option<usize>],
+    pending: Vec<Local>,
+    cleanup_words: usize,
     current: BlockId,
     function: Function,
 }
@@ -177,15 +194,36 @@ impl Builder<'_> {
             let node = &ast.nodes[s];
             match &node.syntax {
                 Syntax::Binding { value, .. } => {
-                    let src = self.expr(*value)?;
+                    let Some(src) = self.expr(*value)? else {
+                        return Ok(false);
+                    };
                     let slot = self.local(self.ty(s)?);
                     self.emit(slot, Op::Copy(src), node.span);
                     self.indices[s] = Some(slot);
                 }
                 Syntax::Assignment { op, value, .. } => {
                     let dest = self.resolve(s)?;
+                    let lhs = if op.kind == Kind::AddAssign {
+                        self.snapshot(s, dest)
+                    } else {
+                        dest
+                    };
+                    let mark = self.pending.len();
+                    if matches!(
+                        self.function.locals[dest],
+                        Type::Option(_) | Type::Struct(_)
+                    ) {
+                        self.retain(dest);
+                    }
                     let rhs = self.expr(*value)?;
-                    let operation = if matches!(self.function.locals[dest], Type::Struct(_)) {
+                    self.pending.truncate(mark);
+                    let Some(rhs) = rhs else {
+                        return Ok(false);
+                    };
+                    let operation = if matches!(
+                        self.function.locals[dest],
+                        Type::Struct(_) | Type::Option(_)
+                    ) {
                         if dest == rhs {
                             continue;
                         }
@@ -193,15 +231,32 @@ impl Builder<'_> {
                     } else if op.kind == Kind::Assign {
                         Op::Copy(rhs)
                     } else {
-                        Op::Binary(Kind::Plus, dest, rhs)
+                        Op::Binary(Kind::Plus, lhs, rhs)
                     };
                     self.emit(dest, operation, op.span);
                 }
                 Syntax::CallStatement(call) => {
-                    self.expr(*call)?;
+                    if self.expr(*call)?.is_none() {
+                        return Ok(false);
+                    }
                 }
                 Syntax::Return(value) => {
-                    let result = value.map(|v| self.expr(v)).transpose()?;
+                    let result = if let Some(v) = value {
+                        let Some(x) = self.expr(*v)? else {
+                            return Ok(false);
+                        };
+                        Some(x)
+                    } else {
+                        None
+                    };
+                    for i in (0..self.pending.len()).rev() {
+                        let x = self.pending[i];
+                        self.cleanup_words += self.function.locals[x].width(&self.facts.layouts)[1];
+                        if self.cleanup_words > MAX_BRANCH_CLEARS {
+                            return Err("cleanup budget exhausted");
+                        }
+                        self.emit(x, Op::EndBorrow, node.span);
+                    }
                     self.end(Exit::Return(result));
                     return Ok(false);
                 }
@@ -210,7 +265,9 @@ impl Builder<'_> {
                     then_block,
                     else_block,
                 } => {
-                    let test = self.expr(*condition)?;
+                    let Some(test) = self.expr(*condition)? else {
+                        return Ok(false);
+                    };
                     let yes = self.new_block();
                     let no = self.new_block();
                     self.end(Exit::Branch(test, yes, no));
@@ -239,20 +296,115 @@ impl Builder<'_> {
         Ok(true)
     }
 
-    fn expr(&mut self, id: NodeId) -> Result<Local, &'static str> {
+    fn snapshot(&mut self, id: NodeId, x: Local) -> Local {
+        // A later sibling can now assign to an earlier operand inside an arm block.
+        if let Some(Symbol::Declaration(target)) = self.facts.resolutions[id]
+            && self.facts.mutated_in_arm[target]
+        {
+            let copy = self.local(self.function.locals[x]);
+            self.emit(copy, Op::Copy(x), self.ast.nodes[id].span);
+            copy
+        } else {
+            x
+        }
+    }
+
+    fn match_expr(
+        &mut self,
+        id: NodeId,
+        input: NodeId,
+        arms: &[NodeId],
+    ) -> Result<Option<Local>, &'static str> {
+        let Some(src) = self.expr(input)? else {
+            return Ok(None);
+        };
+        let span = self.ast.nodes[id].span;
+        let tag = self.local(Type::Bool);
+        self.emit(tag, Op::IsSome(src), span);
+        let yes = self.new_block();
+        let no = self.new_block();
+        self.end(Exit::Branch(tag, yes, no));
+        let mut result = None;
+        let mut tails = [None; 2];
+        for (&arm, tail) in arms.iter().zip(&mut tails) {
+            let Syntax::Arm { binding, body, .. } = self.ast.nodes[arm].syntax else {
+                return Err("invalid arm");
+            };
+            self.current = if binding.is_some() { yes } else { no };
+            if let Some(ty) = self.facts.types[arm] {
+                let value = self.local(ty);
+                self.emit(value, Op::Payload(src), self.ast.nodes[arm].span);
+                self.indices[arm] = Some(value);
+            }
+            let op = if matches!(self.ast.nodes[body].syntax, Syntax::Block(_)) {
+                if !self.statements(body)? {
+                    continue;
+                }
+                Op::Unit
+            } else {
+                let Some(value) = self.expr(body)? else {
+                    continue;
+                };
+                Op::Copy(value)
+            };
+            let ty = self.ty(id)?;
+            let dest = *result.get_or_insert_with(|| self.local(ty));
+            self.emit(dest, op, span);
+            *tail = Some(self.current);
+        }
+        if result.is_some() {
+            let join = self.new_block();
+            for tail in tails.into_iter().flatten() {
+                self.function.blocks[tail].exit = Some(Exit::Jump(join));
+            }
+            self.current = join;
+        }
+        Ok(result)
+    }
+
+    fn retain(&mut self, x: Local) {
+        if self.function.locals[x].width(&self.facts.layouts)[1] != 0 {
+            self.pending.push(x);
+        }
+    }
+
+    // None means that all paths already returned. Do not allocate a dummy local.
+    fn expr(&mut self, id: NodeId) -> Result<Option<Local>, &'static str> {
+        let mark = self.pending.len();
+        macro_rules! operand {
+            ($child:expr) => {
+                match self.expr($child)? {
+                    Some(value) => value,
+                    None => {
+                        self.pending.truncate(mark);
+                        return Ok(None);
+                    }
+                }
+            };
+        }
         let node = &self.ast.nodes[id];
         let mut span = node.span;
         let op = match &node.syntax {
-            Syntax::Name => return self.resolve(id),
+            Syntax::Match { input, arms } => return self.match_expr(id, *input, arms),
+            Syntax::Name if self.facts.resolutions[id] == Some(Symbol::NoneConstructor) => {
+                Op::Option(None)
+            }
+            Syntax::Call { args, .. }
+                if self.facts.resolutions[id] == Some(Symbol::SomeConstructor) =>
+            {
+                Op::Option(Some(operand!(args[0])))
+            }
+            Syntax::Name => return Ok(Some(self.snapshot(id, self.resolve(id)?))),
             Syntax::Group(inner) => return self.expr(*inner),
             Syntax::Unit => Op::Unit,
             Syntax::Project { base, .. } => {
-                Op::Project(self.expr(*base)?, self.facts.projections[&id])
+                Op::Project(operand!(*base), self.facts.projections[&id])
             }
             Syntax::Construct { fields, .. } => {
                 let mut values = vec![0; fields.len()];
                 for ((_, value), &index) in fields.iter().zip(&self.facts.initializers[&id]) {
-                    values[index] = self.expr(*value)?;
+                    values[index] = operand!(*value);
+                    self.retain(values[index]);
                 }
                 Op::Construct(values)
             }
@@ -285,14 +437,16 @@ impl Builder<'_> {
                 Op::Str(s)
             }
             Syntax::Call { args, .. } => {
-                let args = args
-                    .iter()
-                    .map(|&a| self.expr(a))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let mut values = Vec::with_capacity(args.len());
+                for &arg in args {
+                    let value = operand!(arg);
+                    self.retain(value);
+                    values.push(value);
+                }
                 if self.facts.resolutions[id] == Some(Symbol::Print) {
-                    Op::Print(args[0])
+                    Op::Print(values[0])
                 } else {
-                    Op::Call(self.resolve(id)?, args)
+                    Op::Call(self.resolve(id)?, values)
                 }
             }
             Syntax::Unary { op, operand } => {
@@ -310,37 +464,41 @@ impl Builder<'_> {
                 {
                     Op::Int(i64::MIN)
                 } else {
-                    Op::Unary(op.kind, self.expr(*operand)?)
+                    Op::Unary(op.kind, operand!(*operand))
                 }
             }
             Syntax::Binary { op, left, right } => {
                 span = op.span;
-                let a = self.expr(*left)?;
+                let a = operand!(*left);
                 if matches!(op.kind, Kind::And | Kind::Or) {
                     let dest = self.local(Type::Bool);
                     self.emit(dest, Op::Copy(a), span);
                     let branch = self.current;
                     let eval = self.new_block();
                     self.current = eval;
-                    let b = self.expr(*right)?;
-                    self.emit(dest, Op::Copy(b), span);
+                    let rhs = self.expr(*right)?;
                     let join = self.new_block();
-                    self.end(Exit::Jump(join));
+                    if let Some(b) = rhs {
+                        self.emit(dest, Op::Copy(b), span);
+                        self.end(Exit::Jump(join));
+                    }
                     self.function.blocks[branch].exit = Some(if op.kind == Kind::And {
                         Exit::Branch(a, eval, join)
                     } else {
                         Exit::Branch(a, join, eval)
                     });
                     self.current = join;
-                    return Ok(dest);
+                    return Ok(Some(dest));
                 }
-                Op::Binary(op.kind, a, self.expr(*right)?)
+                self.retain(a);
+                Op::Binary(op.kind, a, operand!(*right))
             }
             _ => return Err("invalid expression"),
         };
+        self.pending.truncate(mark);
         let dest = self.local(self.ty(id)?);
         self.emit(dest, op, span);
-        Ok(dest)
+        Ok(Some(dest))
     }
 }
 
@@ -355,11 +513,15 @@ impl Program {
         if main.arity != 0 || main.result != Type::Unit {
             return Err(invalid("invalid entry signature"));
         }
-        if self.layouts.len() > crate::layout::MAX_STRUCTS {
+        if self.layouts.len() > crate::layout::MAX_LAYOUTS {
             return Err(CompileError::Limit("canonical type limit exceeded"));
         }
+        let mut options = std::collections::BTreeSet::new();
         for layout in &self.layouts {
-            let mut width = [0, 0];
+            if layout.option && (layout.fields.len() != 1 || !options.insert(layout.fields[0].ty)) {
+                return Err(invalid("invalid or duplicate Option layout"));
+            }
+            let mut width = [usize::from(layout.option), 0];
             let mut depth = 1;
             if layout.fields.len() > 64 || layout.depth > 32 {
                 return Err(invalid("invalid layout size"));
@@ -368,12 +530,14 @@ impl Program {
                 if field.offset != width {
                     return Err(invalid("invalid field offset"));
                 }
-                if let Type::Struct(i) = field.ty {
+                if let Type::Struct(i) | Type::Option(i) = field.ty {
                     let child = self
                         .layouts
                         .get(i)
                         .ok_or_else(|| invalid("unknown field type"))?;
-                    if child.depth >= layout.depth {
+                    if child.option != matches!(field.ty, Type::Option(_))
+                        || child.depth >= layout.depth
+                    {
                         return Err(invalid("invalid layout dependency"));
                     }
                     depth = depth.max(child.depth + 1);
@@ -401,7 +565,12 @@ impl Program {
             let mut words = 0;
             let mut args = 0;
             for (i, &ty) in f.locals.iter().enumerate() {
-                if matches!(ty,Type::Struct(id) if id>=self.layouts.len()) {
+                if let Type::Struct(id) | Type::Option(id) = ty
+                    && self
+                        .layouts
+                        .get(id)
+                        .is_none_or(|l| l.option != matches!(ty, Type::Option(_)))
+                {
                     return Err(invalid("unknown local type"));
                 }
                 let [s, m] = ty.width(&self.layouts);
@@ -409,7 +578,7 @@ impl Program {
                 if i < f.arity {
                     args += match ty {
                         Type::Unit => 0,
-                        Type::Struct(_) => 2,
+                        Type::Struct(_) | Type::Option(_) => 2,
                         _ => 1,
                     };
                 }
@@ -438,6 +607,8 @@ impl Function {
         let mut entry = vec![false; self.locals.len()];
         entry[..self.arity].fill(true);
         incoming[0] = Some(entry);
+        // Only a unique true edge from the matching tag test permits extraction.
+        let mut guards = vec![None; self.blocks.len()];
         for (i, block) in self.blocks.iter().enumerate() {
             let mut init = incoming[i].take().ok_or("unreachable block")?;
             let read = |n: Local, assigned: &[bool]| {
@@ -447,10 +618,29 @@ impl Function {
                     Err("invalid or uninitialized local")
                 }
             };
-            for inst in &block.instructions {
+            for (position, inst) in block.instructions.iter().enumerate() {
                 let ty = |n| read(n, &init);
                 let result = match &inst.op {
+                    Op::EndBorrow => ty(inst.dest)?,
                     Op::Unit => Type::Unit,
+                    Op::Option(payload) => {
+                        let Some(&Type::Option(i)) = self.locals.get(inst.dest) else {
+                            return Err("invalid Option destination");
+                        };
+                        if let Some(x) = payload
+                            && ty(*x)? != layouts[i].fields[0].ty
+                        {
+                            return Err("invalid Some payload");
+                        }
+                        Type::Option(i)
+                    }
+                    Op::IsSome(x) if matches!(ty(*x)?, Type::Option(_)) => Type::Bool,
+                    Op::Payload(x) if position == 0 && guards[i] == Some(*x) => {
+                        let Type::Option(j) = ty(*x)? else {
+                            return Err("invalid Option projection");
+                        };
+                        layouts[j].fields[0].ty
+                    }
                     Op::Construct(values) => {
                         let Some(&Type::Struct(i)) = self.locals.get(inst.dest) else {
                             return Err("invalid construction");
@@ -473,7 +663,9 @@ impl Function {
                         layouts[i].fields.get(*j).ok_or("invalid projection")?.ty
                     }
                     Op::Replace(x) => {
-                        if *x == inst.dest || !matches!(ty(inst.dest)?, Type::Struct(_)) {
+                        if *x == inst.dest
+                            || !matches!(ty(inst.dest)?, Type::Struct(_) | Type::Option(_))
+                        {
                             return Err("invalid replacement");
                         }
                         ty(*x)?
@@ -509,7 +701,9 @@ impl Function {
                     }
                     _ => return Err("invalid operand type"),
                 };
-                if matches!(result, Type::Struct(_)) && !matches!(inst.op, Op::Replace(_)) {
+                if matches!(result, Type::Struct(_) | Type::Option(_))
+                    && !matches!(inst.op, Op::Replace(_) | Op::EndBorrow)
+                {
                     let mut alias = false;
                     inst.inputs(|x| alias |= x == inst.dest);
                     if alias {
@@ -521,15 +715,17 @@ impl Function {
                 }
                 init[inst.dest] = true;
             }
-            let mut merge = |target: usize| -> Result<(), &'static str> {
+            let mut merge = |target: usize, guard: Option<Local>| -> Result<(), &'static str> {
                 if target <= i || target >= incoming.len() {
                     return Err("invalid control flow edge");
                 }
                 if let Some(existing) = &mut incoming[target] {
+                    guards[target] = None;
                     for (a, b) in existing.iter_mut().zip(&init) {
                         *a &= *b;
                     }
                 } else {
+                    guards[target] = guard;
                     incoming[target] = Some(init.clone());
                 }
                 Ok(())
@@ -540,13 +736,21 @@ impl Function {
                         return Err("invalid return type");
                     }
                 }
-                Exit::Jump(to) => merge(to)?,
+                Exit::Jump(to) => merge(to, None)?,
                 Exit::Branch(test, yes, no) => {
                     if read(test, &init)? != Type::Bool {
                         return Err("invalid branch condition");
                     }
-                    merge(yes)?;
-                    merge(no)?;
+                    let guard = match block.instructions.last() {
+                        Some(Instruction {
+                            dest,
+                            op: Op::IsSome(x),
+                            ..
+                        }) if *dest == test => Some(*x),
+                        _ => None,
+                    };
+                    merge(yes, guard)?;
+                    merge(no, None)?;
                 }
             }
         }
@@ -566,7 +770,9 @@ impl Instruction {
     fn inputs(&self, mut visit: impl FnMut(Local)) {
         match &self.op {
             Op::Unit | Op::Int(_) | Op::Bool(_) | Op::Str(_) => {}
-            Op::Project(x, _) => visit(*x),
+            Op::EndBorrow => visit(self.dest),
+            Op::Option(None) => {}
+            Op::Option(Some(x)) | Op::IsSome(x) | Op::Payload(x) | Op::Project(x, _) => visit(*x),
             Op::Replace(x) => {
                 visit(*x);
                 visit(self.dest);
@@ -587,6 +793,10 @@ impl Instruction {
             Op::Binary(Kind::Plus, ..) => f.locals[self.dest] == Type::Str,
             // Equality and print are synchronous leaves without heap access.
             Op::Unit
+            | Op::EndBorrow
+            | Op::Option(_)
+            | Op::IsSome(_)
+            | Op::Payload(_)
             | Op::Construct(_)
             | Op::Replace(_)
             | Op::Project(..)
@@ -622,10 +832,8 @@ impl Function {
                         *bit = a || b;
                         if a != b {
                             clears += self.locals[x].width(layouts)[1];
-                            if clears > 65536 {
-                                return Err(CompileError::Limit(
-                                    "native function exceeds 65536 branch root clears",
-                                ));
+                            if clears > MAX_BRANCH_CLEARS {
+                                return Err(CLEAR_LIMIT);
                             }
                             plans[if a { no } else { yes }].entry.push(x);
                         }
@@ -636,6 +844,12 @@ impl Function {
             let plan = &mut plans[i];
             for inst in block.instructions.iter().rev() {
                 let dest = inst.dest;
+                if matches!(inst.op, Op::EndBorrow) {
+                    clears += self.locals[dest].width(layouts)[1];
+                    if clears > MAX_BRANCH_CLEARS {
+                        return Err(CLEAR_LIMIT);
+                    }
+                }
                 let mut dead = Vec::new();
                 let mut alias = false;
                 inst.inputs(|x| {

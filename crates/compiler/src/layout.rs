@@ -1,6 +1,6 @@
 use crate::{Diagnostic, Span, Type};
 
-pub(crate) const MAX_STRUCTS: usize = 65_536 - 4; // Four primitive types.
+pub(crate) const MAX_LAYOUTS: usize = 65_536 - 4; // Four primitive types.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Field {
@@ -11,6 +11,7 @@ pub struct Field {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
+    pub option: bool,
     pub name: Span,
     pub fields: Vec<Field>,
     pub width: [usize; 2],
@@ -21,7 +22,7 @@ impl Type {
     /// Scalar words first, managed words second. Unit has no storage.
     pub fn width(self, layouts: &[Layout]) -> [usize; 2] {
         match self {
-            Self::Struct(i) => layouts[i].width,
+            Self::Struct(i) | Self::Option(i) => layouts[i].width,
             Self::Int | Self::Bool => [1, 0],
             Self::Str => [0, 1],
             Self::Unit => [0, 0],
@@ -63,10 +64,10 @@ fn visit(
     }
     active[i] = true;
     let mut depth = 1;
-    let mut width = [0; 2];
+    let mut width = [usize::from(layouts[i].option), 0];
     for j in 0..layouts[i].fields.len() {
         let ty = layouts[i].fields[j].ty;
-        if let Type::Struct(child) = ty {
+        if let Type::Struct(child) | Type::Option(child) = ty {
             visit(child, layouts, active, level.saturating_add(1))?;
             depth = depth.max(layouts[child].depth.saturating_add(1));
         }

@@ -1,4 +1,20 @@
-# Kurumi · Phase 5.5A accepted
+# Kurumi · Phase 5.5B accepted
+
+**State.** Niri (@notniri) accepted Phase 5.5B on 2026-12-19 and authorized its local commit against 760e67a. No tag or publication. [Stage contract](PHASE-5.5.md) and [ADR 004](adr/004-diverging-matches.md) record the scope and owner decision. All-returning matches satisfy an expected type. Independent inference without one fails with K1104. No bottom type.
+
+**Changes and audit targets.** Under crates/, compiler/src implements canonical Option layouts, suffixes, exhaustive matches, guarded payloads and continuation-aware MIR. Review return edges, alias-safe reads across arm assignments and EndBorrow ordering. native/src/lib.rs emits full-width tag checks and zeroed inactive ranges. cli/src/format.rs uses parser roles for angles and suffixes. No runtime or dependency changes. See compiler/tests/options.rs, cli/tests/native.rs and native/tests/aggregate*.
+
+**Independent evidence reported by Niri (@notniri).** The initial review blocked acceptance on one MEDIUM finding in check_match and projection handling. The focused re-review confirmed its resolution, passed all 11 Option tests and found no new blocking regression. Verdict READY FOR OWNER ACCEPTANCE. The broader results below are local.
+
+**Local correction.** compiler/src/semantic.rs now propagates mandatory-child divergence independently of missing types. Arm coverage, scopes and bodies are checked even when the payload type is unavailable. Projection and overloaded addition avoid dependent diagnostics. The three new compiler/tests/options.rs regressions failed before correction and passed afterward (11 focused tests). No MIR, runtime or ABI change. Locked offline gates passed with 108 tests per profile, including the [24-mode oracle](TESTING.md#phase-55-required-regressions), E-03 and internal E-04. E-02 reproduced. Stacked Borrows and Tree Borrows each passed 14 Rust runtime tests. Miri excludes C and generated code.
+
+**Limit observation.** Local debug CLI builds at (explicit ABI words, cleanup words) reported K1110 at (258, 65536) and the lowering cleanup limit at (258, 66048) and (256, 66048). All exited 1 without an executable. [Budgets](SECURITY.md#phase-55-budgets) specify no priority between simultaneous native violations. Keep bounded lowering before signature validation.
+
+**Open.** KRM-005 awaits Result and module identity. KRM-006/007 remain HIGH for further variants, propagation, async and foreign roots. KRM-009–014 retain their later gates. Full E-04 and E-05/E-06 remain outstanding. Public distribution requires clean-host and minimum glibc validation, RustSec review, binary redistribution licensing and owner approval.
+
+**Next.** Stop after B closure. Phase 5.5C requires explicit owner authorization. Preserve local AGENTS.md and skill changes. Leave the separate documentation workspace, extension repository and Karia untouched.
+
+## Phase 5.5A accepted · historical
 
 **State.** Neon approved phases 0–5 through local `23f22af` (0.1.0-alpha.1). Niri (@notniri) accepted Phase 5.5A after independent re-review and authorized its local commit. No tag or public compiler release.
 
@@ -11,8 +27,6 @@
 - **LOW.** Mode 5 reproduced a stale scalar 42 before detachment. native/src/lib.rs now clears both published ranges on rejected leave. Mode 14 checks all four words before terminal detachment. Optimized x86-64 PIE inspection showed two rollback calls before kr_fatal_v1. Running without compiler access printed BA.
 
 **Previously recorded local results.** No independent rerun counts were supplied. Locked offline gates passed, 95 tests per profile with no failures or ignored cases. E-02 reproduced, E-03 and internal E-04 passed. The [aggregate oracle](TESTING.md#phase-55-required-regressions) passed 15 scenarios per optimization setting. Stacked Borrows and Tree Borrows each passed all 14 Rust runtime tests. Neither model covers generated code or C. No dependency changes.
-
-**Next.** Stop here. Phase 5.5B requires independent architecture review and explicit owner approval. No further work, commits, additional experiments, dependencies, installations, publication or deployment authorized. Preserve the [approved foundation](#architecture-and-semantic-decisions-approved-by-niri-notniri). Public distribution still requires a clean host, minimum glibc validation, RustSec review, binary redistribution licensing and owner approval. Leave the separate documentation workspace, extension repository and Karia untouched.
 
 ## Focused review · 2026-12-18 · historical architecture findings
 

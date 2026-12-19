@@ -120,7 +120,7 @@ pub fn parse<'a>(path: &'a str, bytes: &'a [u8]) -> Analysis<'a> {
     let mut reports = diagnostic::Reports::default();
     lexer::scan(text, &mut result.tokens, &mut result.starts, &mut reports);
     if !reports.stopped() {
-        parser::parse(&result.tokens, &mut result.ast, &mut reports);
+        parser::parse(&mut result.tokens, &mut result.ast, &mut reports);
     }
     result.diagnostics = reports.finish();
     result

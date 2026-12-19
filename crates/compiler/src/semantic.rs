@@ -1,18 +1,21 @@
 use crate::{Ast, Diagnostic, Field, Kind, Layout, NodeId, Span, Syntax, diagnostic::Reports};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Type {
     Int,
     Bool,
     Str,
     Unit,
     Struct(usize),
+    Option(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Symbol {
     Print,
+    SomeConstructor,
+    NoneConstructor,
     Declaration(NodeId),
 }
 
@@ -24,7 +27,16 @@ pub struct Semantics {
     pub projections: BTreeMap<NodeId, usize>,
     pub initializers: BTreeMap<NodeId, Vec<usize>>,
     pub types: Vec<Option<Type>>,
+    pub mutated_in_arm: Vec<bool>,
     pub resolutions: Vec<Option<Symbol>>,
+}
+
+// Grouping preserves these two special contexts, other operands reset them.
+#[derive(Clone, Copy)]
+enum Position {
+    Ordinary,
+    Negated,
+    Arm,
 }
 
 struct Checker<'a> {
@@ -33,6 +45,11 @@ struct Checker<'a> {
     reports: &'a mut Reports,
     facts: Semantics,
     visible: BTreeMap<&'a str, Symbol>,
+    options: BTreeMap<Type, usize>,
+    result: Type,
+    in_body: bool,
+    arm_depth: usize,
+    diverges: Vec<bool>,
     locals: Vec<&'a str>,
 }
 
@@ -46,22 +63,29 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
             projections: BTreeMap::new(),
             initializers: BTreeMap::new(),
             types: vec![None; ast.nodes.len()],
+            mutated_in_arm: vec![false; ast.nodes.len()],
             resolutions: vec![None; ast.nodes.len()],
         },
         visible: BTreeMap::from([("print", Symbol::Print)]),
+        options: BTreeMap::new(),
+        result: Type::Unit,
+        in_body: false,
+        arm_depth: 0,
+        diverges: vec![false; ast.nodes.len()],
         locals: Vec::new(),
     };
     for &id in &ast.roots {
         let name = match ast.nodes[id].syntax {
             Syntax::Function { name, .. } => name,
             Syntax::Struct { name, .. } => {
-                if c.facts.layouts.len() == crate::layout::MAX_STRUCTS {
+                if c.facts.layouts.len() == crate::layout::MAX_LAYOUTS {
                     c.reports
                         .push(Diagnostic::limit(name, "canonical type limit exceeded"));
                     return c.facts;
                 }
                 c.facts.types[id] = Some(Type::Struct(c.facts.layouts.len()));
                 c.facts.layouts.push(Layout {
+                    option: false,
                     name,
                     fields: Vec::new(),
                     width: [0; 2],
@@ -158,7 +182,9 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
             c.declare(name, param, true);
         }
         let result = c.facts.types[id].expect("function signatures collected before bodies");
-        if !c.block(*body, result) && result != Type::Unit {
+        c.in_body = true;
+        c.result = result;
+        if !c.block(*body) && result != Type::Unit {
             c.error(
                 "K1009",
                 *name,
@@ -175,23 +201,84 @@ impl<'a> Checker<'a> {
         &self.text[span.start..span.end]
     }
 
+    fn option(&mut self, payload: Type, span: Span) -> Type {
+        if let Some(&i) = self.options.get(&payload) {
+            return Type::Option(i);
+        }
+        let layouts = &mut self.facts.layouts;
+        let i = layouts.len();
+        if i == crate::layout::MAX_LAYOUTS {
+            self.reports
+                .push(Diagnostic::limit(span, "canonical type limit exceeded"));
+            return Type::Unit;
+        }
+        // Forward declarations are completed by the signature layout pass.
+        // New applications in bodies have fully resolved children.
+        let depth = match payload {
+            Type::Option(j) | Type::Struct(j) => layouts[j].depth,
+            _ => 0,
+        };
+        let [scalar, managed] = payload.width(layouts);
+        if depth >= 32 || scalar + managed >= 256 {
+            self.reports.push(Diagnostic::limit(
+                span,
+                "Option exceeds aggregate depth or width limit",
+            ));
+            return Type::Unit;
+        }
+        layouts.push(Layout {
+            option: true,
+            name: span,
+            fields: vec![Field {
+                name: span,
+                ty: payload,
+                offset: [1, 0],
+            }],
+            width: [scalar + 1, managed],
+            depth: if self.in_body { depth + 1 } else { 0 },
+        });
+        self.options.insert(payload, i);
+        Type::Option(i)
+    }
+
     fn annotation(&mut self, id: NodeId) -> Type {
-        let ty = match self.slice(self.ast.nodes[id].span) {
-            "int" | "i64" => Type::Int,
-            "str" => Type::Str,
-            "bool" => Type::Bool,
-            "unit" => Type::Unit,
-            name => {
-                if let Some(Symbol::Declaration(target)) = self.visible.get(name)
-                    && matches!(self.ast.nodes[*target].syntax, Syntax::Struct { .. })
-                    && let Some(ty) = self.facts.types[*target]
-                {
-                    ty
-                } else {
-                    self.error("K1003", self.ast.nodes[id].span, "unknown type");
-                    return Type::Unit;
-                }
+        let node = &self.ast.nodes[id];
+        let ty = match &node.syntax {
+            Syntax::Nullable(inner) => {
+                let ty = self.annotation(*inner);
+                self.option(ty, node.span)
             }
+            Syntax::Application { name, args }
+                if self.slice(*name) == "Option" && args.len() == 1 =>
+            {
+                let ty = self.annotation(args[0]);
+                self.option(ty, node.span)
+            }
+            Syntax::Application { .. } => {
+                self.error("K1103", node.span, "only Option accepts one type argument");
+                Type::Unit
+            }
+            _ => match self.slice(node.span) {
+                "Option" => {
+                    self.error("K1103", node.span, "Option requires one type argument");
+                    Type::Unit
+                }
+                "int" | "i64" => Type::Int,
+                "str" => Type::Str,
+                "bool" => Type::Bool,
+                "unit" => Type::Unit,
+                name => {
+                    if let Some(Symbol::Declaration(target)) = self.visible.get(name)
+                        && matches!(self.ast.nodes[*target].syntax, Syntax::Struct { .. })
+                        && let Some(ty) = self.facts.types[*target]
+                    {
+                        ty
+                    } else {
+                        self.error("K1003", self.ast.nodes[id].span, "unknown type");
+                        return Type::Unit;
+                    }
+                }
+            },
         };
         self.facts.types[id] = Some(ty);
         ty
@@ -201,8 +288,14 @@ impl<'a> Checker<'a> {
         self.reports.push(Diagnostic::error(code, span, message));
     }
 
-    fn type_name(&self, ty: Type) -> &str {
-        match ty {
+    fn type_name(&self, mut ty: Type) -> String {
+        let mut depth = 0;
+        while let Type::Option(i) = ty {
+            depth += 1;
+            ty = self.facts.layouts[i].fields[0].ty;
+        }
+        let base = match ty {
+            Type::Option(_) => unreachable!("unwrapped above"),
             Type::Int => "int",
             Type::Str => "str",
             Type::Bool => "bool",
@@ -215,7 +308,8 @@ impl<'a> Checker<'a> {
                     name
                 }
             }
-        }
+        };
+        format!("{base}{}", "?".repeat(depth))
     }
 
     fn require(&mut self, span: Span, expected: Type, actual: Option<Type>) {
@@ -248,6 +342,10 @@ impl<'a> Checker<'a> {
                     Syntax::Function { name, .. }
                     | Syntax::Struct { name, .. }
                     | Syntax::Parameter { name, .. }
+                    | Syntax::Arm {
+                        binding: Some(name),
+                        ..
+                    }
                     | Syntax::Binding { name, .. } => name,
                     _ => unreachable!("only declarations enter scope"),
                 };
@@ -285,7 +383,7 @@ impl<'a> Checker<'a> {
         if let Symbol::Declaration(target) = self.resolve(id, name)?
             && matches!(
                 self.ast.nodes[target].syntax,
-                Syntax::Parameter { .. } | Syntax::Binding { .. }
+                Syntax::Arm { .. } | Syntax::Parameter { .. } | Syntax::Binding { .. }
             )
         {
             return Some(target);
@@ -294,7 +392,8 @@ impl<'a> Checker<'a> {
         None
     }
 
-    fn block(&mut self, id: NodeId, result: Type) -> bool {
+    fn block(&mut self, id: NodeId) -> bool {
+        let result = self.result;
         let ast = self.ast;
         let Syntax::Block(stmts) = &ast.nodes[id].syntax else {
             unreachable!("expected block")
@@ -314,8 +413,9 @@ impl<'a> Checker<'a> {
                 Syntax::Binding {
                     name, ty, value, ..
                 } => {
-                    let inferred = self.expr(*value, false);
                     let declared = ty.map(|t| self.annotation(t));
+                    let inferred = self.expr(*value, declared, Position::Ordinary);
+                    returned = self.diverges[*value];
                     if let Some(expected) = declared {
                         self.require(ast.nodes[*value].span, expected, inferred);
                     }
@@ -324,8 +424,16 @@ impl<'a> Checker<'a> {
                 }
                 Syntax::Assignment { name, op, value } => {
                     let target = self.variable(stmt, *name);
-                    let rhs = self.expr(*value, false);
+                    let rhs = self.expr(
+                        *value,
+                        target.and_then(|t| self.facts.types[t]),
+                        Position::Ordinary,
+                    );
+                    returned = self.diverges[*value];
                     if let Some(target) = target {
+                        if self.arm_depth > 0 {
+                            self.facts.mutated_in_arm[target] = true;
+                        }
                         if !matches!(
                             ast.nodes[target].syntax,
                             Syntax::Binding { mutable: true, .. }
@@ -342,7 +450,8 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Syntax::CallStatement(call) => {
-                    let ty = self.expr(*call, false);
+                    let ty = self.expr(*call, Some(Type::Unit), Position::Ordinary);
+                    returned = self.diverges[*call];
                     self.require(ast.nodes[*call].span, Type::Unit, ty);
                 }
                 Syntax::Conditional {
@@ -350,14 +459,16 @@ impl<'a> Checker<'a> {
                     then_block,
                     else_block,
                 } => {
-                    let ty = self.expr(*condition, false);
+                    let ty = self.expr(*condition, Some(Type::Bool), Position::Ordinary);
                     self.require(ast.nodes[*condition].span, Type::Bool, ty);
-                    let then_returns = self.block(*then_block, result);
-                    let else_returns = else_block.is_some_and(|e| self.block(e, result));
-                    returned = then_returns && else_returns;
+                    let then_returns = self.block(*then_block);
+                    let else_returns = else_block.is_some_and(|e| self.block(e));
+                    returned = self.diverges[*condition] || then_returns && else_returns;
                 }
                 Syntax::Return(value) => {
-                    let ty = value.map_or(Some(Type::Unit), |v| self.expr(v, false));
+                    let ty = value.map_or(Some(Type::Unit), |v| {
+                        self.expr(v, Some(result), Position::Ordinary)
+                    });
                     self.require(value.map_or(node.span, |v| ast.nodes[v].span), result, ty);
                     returned = true;
                 }
@@ -403,14 +514,17 @@ impl<'a> Checker<'a> {
             if self.reports.stopped() {
                 return None;
             }
-            let actual = self.expr(value, false);
+
             if let Some((index, expected)) = self.field(ty, label) {
+                let actual = self.expr(value, Some(expected), Position::Ordinary);
                 if seen[index] {
                     self.error("K1102", label, "duplicate initializer");
                 }
                 seen[index] = true;
                 order.push(index);
                 self.require(self.ast.nodes[value].span, expected, actual);
+            } else {
+                self.expr(value, None, Position::Ordinary);
             }
         }
         if let Some(field) = self.facts.layouts[i]
@@ -430,6 +544,9 @@ impl<'a> Checker<'a> {
     fn call(&mut self, id: NodeId, name: Span, args: &[NodeId]) -> Option<Type> {
         let ast = self.ast;
         let (params, result) = match self.resolve(id, name) {
+            Some(Symbol::SomeConstructor | Symbol::NoneConstructor) => {
+                unreachable!("constructors are resolved before function calls")
+            }
             Some(Symbol::Print) => (None, Some(Type::Unit)),
             Some(Symbol::Declaration(function)) => match &ast.nodes[function].syntax {
                 Syntax::Struct { .. } => {
@@ -465,12 +582,13 @@ impl<'a> Checker<'a> {
             if self.reports.stopped() {
                 break;
             }
-            let ty = self.expr(arg, false);
+
             let expected = match params {
                 Some(params) => params.get(i).and_then(|&id| self.facts.types[id]),
                 None if result.is_some() && i == 0 => Some(Type::Str),
                 None => None,
             };
+            let ty = self.expr(arg, expected, Position::Ordinary);
             if let Some(expected) = expected {
                 self.require(ast.nodes[arg].span, expected, ty);
             }
@@ -478,7 +596,102 @@ impl<'a> Checker<'a> {
         result
     }
 
-    fn expr(&mut self, id: NodeId, allow_min: bool) -> Option<Type> {
+    fn check_match(
+        &mut self,
+        id: NodeId,
+        input: NodeId,
+        arms: &[NodeId],
+        position: Position,
+        expected: Option<Type>,
+    ) -> Option<Type> {
+        let ast = self.ast;
+        // Coverage and lexical scope do not depend on knowing the payload type.
+        let payload = match self.expr(input, None, Position::Ordinary) {
+            Some(Type::Option(i)) => Some(self.facts.layouts[i].fields[0].ty),
+            Some(_) => {
+                self.error(
+                    "K1001",
+                    ast.nodes[input].span,
+                    "expected an Option to match",
+                );
+                None
+            }
+            None => None,
+        };
+        self.diverges[id] = self.diverges[input];
+        let mut seen = [None; 2];
+        let mut result = expected;
+        let mut continues = false;
+        for &arm in arms {
+            if self.reports.stopped() {
+                return None;
+            }
+            let Syntax::Arm {
+                pattern,
+                binding,
+                body,
+            } = ast.nodes[arm].syntax
+            else {
+                unreachable!("parsed arm")
+            };
+            let tag = match (self.slice(pattern), binding) {
+                ("Some", Some(_)) => Some(1),
+                ("None", None) => Some(0),
+                _ => {
+                    self.error("K1105", pattern, "expected Some(name) or None");
+                    None
+                }
+            };
+            if let Some(tag) = tag {
+                if let Some(first) = seen[tag] {
+                    let mut d = Diagnostic::error("K1105", pattern, "duplicate match arm");
+                    d.related = Some((first, "first matched here"));
+                    self.reports.push(d);
+                } else {
+                    seen[tag] = Some(pattern);
+                }
+            }
+            let mark = self.locals.len();
+            if let Some(name) = binding
+                && self.slice(name) != "_"
+            {
+                self.facts.types[arm] = tag.and(payload);
+                self.declare(name, arm, true);
+            }
+            self.arm_depth += 1;
+            let (returns, actual) = if matches!(ast.nodes[body].syntax, Syntax::Block(_)) {
+                (self.block(body), Some(Type::Unit))
+            } else {
+                let actual = self.expr(body, expected, Position::Arm);
+                (self.diverges[body], actual)
+            };
+            self.arm_depth -= 1;
+            self.leave(mark);
+            if !returns {
+                continues = true;
+                if let Some(t) = result {
+                    self.require(ast.nodes[body].span, t, actual);
+                } else {
+                    result = actual;
+                }
+            }
+        }
+        let span = ast.nodes[id].span;
+        if seen.contains(&None) {
+            self.error("K1105", span, "match requires both Some and None");
+            return None;
+        }
+        self.diverges[id] |= !continues;
+        // The input already has a diagnostic. Do not infer a usable result
+        // from an invalid match or report a second missing-context error.
+        payload?;
+        if !continues && expected.is_none() && !matches!(position, Position::Arm) {
+            self.error("K1104", span, "returning match requires an expected type");
+        }
+        result
+    }
+
+    fn expr(&mut self, id: NodeId, expected: Option<Type>, position: Position) -> Option<Type> {
         if self.reports.stopped() {
             return None;
         }
@@ -486,19 +699,25 @@ impl<'a> Checker<'a> {
         let node = &ast.nodes[id];
         let ty = match &node.syntax {
             Syntax::Unit => Some(Type::Unit),
+            Syntax::Construct { name, .. } if matches!(self.slice(*name), "Some" | "None") => {
+                self.error("K1103", *name, "use Some(value) or None");
+                None
+            }
             Syntax::Construct { name, fields } => {
                 self.resolve(id, *name)?;
                 self.construct(id, *name, fields)
             }
-            Syntax::Project { base, field } => {
-                let ty = self.expr(*base, false)?;
-                let (index, ty) = self.field(ty, *field)?;
-                self.facts.projections.insert(id, index);
-                Some(ty)
-            }
+            Syntax::Project { base, field } => self
+                .expr(*base, None, Position::Ordinary)
+                .and_then(|ty| self.field(ty, *field))
+                .map(|(index, ty)| {
+                    self.facts.projections.insert(id, index);
+                    ty
+                }),
             Syntax::Integer => {
                 // Only grouping may carry the extra magnitude through a unary minus.
-                let max = (i64::MAX as u64).saturating_add(u64::from(allow_min));
+                let max = (i64::MAX as u64)
+                    .saturating_add(u64::from(matches!(position, Position::Negated)));
                 let magnitude = self.slice(node.span).bytes().try_fold(0u64, |n, d| {
                     n.checked_mul(10)?.checked_add(u64::from(d - b'0'))
                 });
@@ -515,39 +734,98 @@ impl<'a> Checker<'a> {
             }
             Syntax::Boolean(_) => Some(Type::Bool),
             Syntax::String => Some(Type::Str),
+            Syntax::Match { input, arms } => self.check_match(id, *input, arms, position, expected),
+            Syntax::Name if self.slice(node.span) == "None" => {
+                self.facts.resolutions[id] = Some(Symbol::NoneConstructor);
+                if !matches!(expected, Some(Type::Option(_))) {
+                    self.error("K1104", node.span, "None requires an expected Option type");
+                    None
+                } else {
+                    expected
+                }
+            }
+            Syntax::Name if self.slice(node.span) == "Some" => {
+                self.error("K1103", node.span, "Some requires one argument");
+                None
+            }
+            Syntax::Call { name, args } if matches!(self.slice(*name), "Some" | "None") => {
+                if args.len() != 1 || self.slice(*name) != "Some" {
+                    self.error("K1103", *name, "use Some(value) or None");
+                    None
+                } else {
+                    self.facts.resolutions[id] = Some(Symbol::SomeConstructor);
+                    let payload = if let Some(Type::Option(i)) = expected {
+                        Some(self.facts.layouts[i].fields[0].ty)
+                    } else {
+                        None
+                    };
+                    self.expr(args[0], payload, Position::Ordinary)
+                        .map(|t| self.option(t, node.span))
+                }
+            }
             Syntax::Name => self
                 .variable(id, node.span)
                 .and_then(|target| self.facts.types[target]),
-            Syntax::Group(inner) => self.expr(*inner, allow_min),
+            Syntax::Group(inner) => self.expr(*inner, expected, position),
             Syntax::Call { name, args } => self.call(id, *name, args),
             Syntax::Unary { op, operand } => {
                 let negative = op.kind == Kind::Minus;
                 let expected = if negative { Type::Int } else { Type::Bool };
-                let actual = self.expr(*operand, negative);
+                let actual = self.expr(
+                    *operand,
+                    Some(expected),
+                    if negative {
+                        Position::Negated
+                    } else {
+                        Position::Ordinary
+                    },
+                );
                 self.require(ast.nodes[*operand].span, expected, actual);
                 Some(expected)
             }
             Syntax::Binary { left, op, right } => {
-                let lhs = self.expr(*left, false);
-                let rhs = self.expr(*right, false);
+                let context = match op.kind {
+                    Kind::Or | Kind::And => Some(Type::Bool),
+                    Kind::Plus | Kind::Eq | Kind::Ne => None,
+                    _ => Some(Type::Int),
+                };
+                let lhs = self.expr(*left, context, Position::Ordinary);
+                let rhs = self.expr(*right, context, Position::Ordinary);
                 let (operand, result) = match op.kind {
-                    Kind::Or | Kind::And => (Some(Type::Bool), Type::Bool),
-                    Kind::Lt | Kind::Le | Kind::Gt | Kind::Ge => (Some(Type::Int), Type::Bool),
+                    Kind::Or | Kind::And => (Some(Type::Bool), Some(Type::Bool)),
+                    Kind::Lt | Kind::Le | Kind::Gt | Kind::Ge => {
+                        (Some(Type::Int), Some(Type::Bool))
+                    }
                     Kind::Eq | Kind::Ne => {
-                        if matches!(lhs, Some(Type::Struct(_)))
-                            || matches!(rhs, Some(Type::Struct(_)))
+                        if matches!(lhs, Some(Type::Struct(_) | Type::Option(_)))
+                            || matches!(rhs, Some(Type::Struct(_) | Type::Option(_)))
                         {
-                            self.error("K1011", op.span, "struct values cannot be compared");
+                            self.error("K1011", op.span, "aggregate values cannot be compared");
                         } else if lhs == Some(Type::Unit) || rhs == Some(Type::Unit) {
                             self.error("K1011", op.span, "unit values cannot be compared");
                         } else if let Some(expected) = lhs {
                             self.require(ast.nodes[*right].span, expected, rhs);
                         }
-                        (None, Type::Bool)
+                        (None, Some(Type::Bool))
                     }
-                    Kind::Plus if lhs == Some(Type::Str) => (Some(Type::Str), Type::Str),
+                    // An unknown operand cannot select an overload.
+                    Kind::Plus if lhs.is_none() || rhs.is_none() => {
+                        for (child, ty) in [(*left, lhs), (*right, rhs)] {
+                            if let Some(ty) = ty
+                                && !matches!(ty, Type::Int | Type::Str)
+                            {
+                                self.error(
+                                    "K1001",
+                                    ast.nodes[child].span,
+                                    "expected int or str for '+'",
+                                );
+                            }
+                        }
+                        (None, None)
+                    }
+                    Kind::Plus if lhs == Some(Type::Str) => (Some(Type::Str), Some(Type::Str)),
                     Kind::Plus | Kind::Minus | Kind::Star | Kind::Slash | Kind::Percent => {
-                        (Some(Type::Int), Type::Int)
+                        (Some(Type::Int), Some(Type::Int))
                     }
                     _ => unreachable!("expected binary operator"),
                 };
@@ -555,9 +833,22 @@ impl<'a> Checker<'a> {
                     self.require(ast.nodes[*left].span, operand, lhs);
                     self.require(ast.nodes[*right].span, operand, rhs);
                 }
-                Some(result)
+                result
             }
             _ => unreachable!("expected syntax-checked expression"),
+        };
+        self.diverges[id] = match &node.syntax {
+            Syntax::Match { .. } => self.diverges[id],
+            Syntax::Group(x)
+            | Syntax::Unary { operand: x, .. }
+            | Syntax::Project { base: x, .. } => self.diverges[*x],
+            Syntax::Call { args, .. } => args.iter().any(|&x| self.diverges[x]),
+            Syntax::Construct { fields, .. } => fields.iter().any(|&(_, x)| self.diverges[x]),
+            Syntax::Binary { left, right, op } => {
+                self.diverges[*left]
+                    || (!matches!(op.kind, Kind::Or | Kind::And) && self.diverges[*right])
+            }
+            _ => false,
         };
         self.facts.types[id] = ty;
         ty

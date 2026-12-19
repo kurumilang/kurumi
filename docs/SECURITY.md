@@ -11,7 +11,7 @@ These limits were approved for Phase 1 (KRM-017). All byte offsets, counts and d
 | Source file size | `4 MiB` (`4,194,304` bytes) | Bounded read of at most `4,194,305` bytes before UTF-8 decoding | Abort reading immediately; emit a single `K0199` at byte span `0..0`; exit `1`. |
 | Token count | `250,000` tokens | Counts all emitted tokens including every `NL`, excluding terminal `EOF` | Stop lexing immediately on the `250,001`st token; emit `K0199` at its start offset; skip parsing. |
 | AST node count | `250,000` nodes | Counts functions, parameters, types, blocks, statements, expressions and error nodes | Stop parsing immediately on the `250,001`st node; emit `K0199` at the current token span; return partial AST. |
-| Syntax nesting depth | `128` levels | Counts active nesting of blocks, `if`/`else`, parenthesized expressions, calls, unary chains and binary-operator AST spine depth (each flat binary operator adds 1). Iterative sibling statements and top-level functions do not increment depth. | Depth `128` succeeds; attempting `129` stops parsing immediately and emits `K0199` at the offending token span. AST destruction must use `O(1)` stack (iterative drop or arena). |
+| Syntax nesting depth | `128` levels | Counts active nesting of blocks, `if`/`else`, parenthesized expressions, calls, unary chains, matches, type applications, nullable suffixes and binary-operator AST spine depth (each flat binary operator adds 1). Iterative sibling statements and top-level functions do not increment depth. | Depth `128` succeeds; attempting `129` stops parsing immediately and emits `K0199` at the offending token span. AST destruction must use `O(1)` stack (iterative drop or arena). |
 | Per-site recovery skips | `64` tokens | Tokens skipped in one parser recovery invocation | Stop parsing at the 65th token with terminal `K0199`. Allocate no error node, even if arena capacity remains. |
 | Per-file recovery skips | `2,048` tokens | Cumulative tokens skipped across all recovery invocations in one file | Stop parsing immediately; emit `K0199` at the current token span. |
 | Per-file recovery events | `100` events | Total parser recovery invocations in one file | Stop parsing immediately; emit `K0199` at the current token span. |
@@ -28,7 +28,7 @@ Semantic recursion follows syntax bounded by the 128-level parser check. Literal
 
 ## Phase 4C runtime limits
 
-See [object accounting](MEMORY-MODEL.md) and [frame obligations](ABI.md). The heap budget is not a process memory bound. Registration checks for duplicate frame addresses by walking the active chain, so its cost is linear in depth. The root plan uses bounded block-by-local live sets. Limit branch-specific root clears to 65,536 per function to bound code expansion. Frame capacity and pointer provenance remain trusted caller obligations. Frequent collections near the heap limit may cause long pauses.
+See [object accounting](MEMORY-MODEL.md) and [frame obligations](ABI.md). The heap budget is not a process memory bound. Registration checks for duplicate frame addresses by walking the active chain, so its cost is linear in depth. The root plan uses bounded block-by-local live sets. Limit branch-specific root clears (including managed words charged for abandoned operands on early returns) to 65,536 per function to bound code expansion. Frame capacity and pointer provenance remain trusted caller obligations. Frequent collections near the heap limit may cause long pauses.
 
 ## Phase 3B native limits
 

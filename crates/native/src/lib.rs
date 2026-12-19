@@ -103,7 +103,7 @@ fn emit(program: &Program, release: bool) -> Result<Vec<u8>> {
             }
         }
         sig.params.push(AbiParam::new(I64)); // result address
-        if matches!(f.result, Type::Struct(_)) {
+        if matches!(f.result, Type::Struct(_) | Type::Option(_)) {
             sig.params.push(AbiParam::new(I64));
         }
         sig.returns.push(AbiParam::new(I32));
@@ -157,7 +157,7 @@ fn emit(program: &Program, release: bool) -> Result<Vec<u8>> {
         }
         let mut arg = 1;
         for (local, &ty) in f.locals[..f.arity].iter().enumerate() {
-            if matches!(ty, Type::Struct(_)) {
+            if matches!(ty, Type::Struct(_) | Type::Option(_)) {
                 for (part, n) in ty.width(&program.layouts).into_iter().enumerate() {
                     if n != 0 {
                         let to = emitter.addr(local, part, 0);
@@ -189,7 +189,7 @@ fn emit(program: &Program, release: bool) -> Result<Vec<u8>> {
                 }
                 Exit::Return(result) => {
                     if let Some(x) = result
-                        && matches!(f.result, Type::Struct(_))
+                        && matches!(f.result, Type::Struct(_) | Type::Option(_))
                     {
                         let addresses = [params[params.len() - 2], output];
                         for (part, n) in f.result.width(&program.layouts).into_iter().enumerate() {
@@ -233,7 +233,7 @@ fn emit(program: &Program, release: bool) -> Result<Vec<u8>> {
 fn parts(ty: Type) -> &'static [cranelift_codegen::ir::Type] {
     match ty {
         Type::Unit => &[],
-        Type::Struct(_) => &[I64, I64],
+        Type::Struct(_) | Type::Option(_) => &[I64, I64],
         Type::Int | Type::Str => &[I64],
         Type::Bool => &[I8],
     }
@@ -450,7 +450,36 @@ impl Emitter<'_, '_> {
                 self.call(self.ids.copy, &[out, src, len, src, zero]);
                 return Ok(());
             }
-            Op::Unit => return Ok(()),
+            Op::Unit | Op::EndBorrow => return Ok(()),
+            Op::Option(payload) => {
+                let Type::Option(i) = self.f.locals[dest] else {
+                    return Err("invalid Option".into());
+                };
+                if let Some(src) = payload {
+                    let field = &self.layouts[i].fields[0];
+                    self.transfer(*src, [0; 2], dest, field.offset, field.ty);
+                    let one = self.b.ins().iconst(I64, 1);
+                    self.store(dest, one);
+                } else {
+                    for (part, n) in self.layouts[i].width.into_iter().enumerate() {
+                        if n != 0 {
+                            let addr = self.addr(dest, part, 0);
+                            self.words(addr, None, n);
+                        }
+                    }
+                }
+                return Ok(());
+            }
+            Op::IsSome(src) => {
+                let tag = self.load(*src);
+                let invalid = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThan, tag, 1);
+                self.reject_if(invalid, None);
+                self.b.ins().ireduce(I8, tag)
+            }
+            Op::Payload(src) => {
+                self.transfer(*src, [1, 0], dest, [0; 2], self.f.locals[dest]);
+                return Ok(());
+            }
             Op::Construct(values) => {
                 let Type::Struct(i) = self.f.locals[dest] else {
                     return Err("invalid constructor".into());
@@ -477,7 +506,7 @@ impl Emitter<'_, '_> {
                 return Ok(());
             }
             Op::Copy(src) | Op::Replace(src) => {
-                if matches!(self.f.locals[dest], Type::Struct(_)) {
+                if matches!(self.f.locals[dest], Type::Struct(_) | Type::Option(_)) {
                     self.transfer(*src, [0; 2], dest, [0; 2], self.f.locals[dest]);
                     return Ok(());
                 }
@@ -489,14 +518,14 @@ impl Emitter<'_, '_> {
             Op::Call(target, args) => {
                 let mut values = vec![self.context];
                 for &arg in args {
-                    if matches!(self.f.locals[arg], Type::Struct(_)) {
+                    if matches!(self.f.locals[arg], Type::Struct(_) | Type::Option(_)) {
                         self.range_args(arg, false, &mut values);
                     } else if self.f.locals[arg] != Type::Unit {
                         values.push(self.load(arg));
                     }
                 }
                 match self.f.locals[dest] {
-                    Type::Struct(_) => self.range_args(dest, true, &mut values),
+                    Type::Struct(_) | Type::Option(_) => self.range_args(dest, true, &mut values),
                     Type::Unit => values.push(self.b.ins().iconst(I64, 0)),
                     _ => {
                         let offset = self.offset(dest);

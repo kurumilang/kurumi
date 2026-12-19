@@ -1,6 +1,6 @@
 # Phase 5.5 · Stage contracts
 
-Baseline `23f22af`. Niri (@notniri) accepted A after independent implementation re-review. B–D remain proposals requiring independent review and owner approval. No new library, public ABI or general generic inference is required.
+Baseline `23f22af`. Niri (@notniri) accepted A after independent implementation re-review. Niri (@notniri) accepted B against 760e67a after focused independent re-review. C–D still require approval. No new library, public ABI or general generic inference is required.
 
 ## 5.5A · Structs and aggregate values
 
@@ -12,7 +12,7 @@ Extend MIR with construction, projection, range copies and initialization state.
 
 ## 5.5B · Option and matches
 
-Add the unary Option constructor and type suffix, tagged layout, exhaustive expression and statement matches. Verify canonical equality, nested Some(None) versus None, wrong arity, missing context, duplicate and missing arms, discard, shadowing, mixed returning arms and inactive-slot clearing on reassignment.
+Use the unary Option constructor, type suffix, tagged layout and exhaustive expression and statement matches. Apply the [approved inference rule](adr/004-diverging-matches.md). Verify canonical equality, nested Some(None) versus None, wrong arity, missing context, duplicate and missing arms, discard, shadowing, mixed returning arms and inactive-slot clearing on reassignment.
 
 ## 5.5C · Result and propagation
 

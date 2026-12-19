@@ -61,6 +61,8 @@ fn main() {
 
 - Phase 5.5A adds nominal value structs, labeled construction, field reads and `()`. For example, `struct Item { name: str }` defines the type of `Item(name: "tea")`. Fields are immutable. Replace a whole value through `var`. See the [reserved names](docs/SPEC.md#phase-55-syntax) before migrating older sources.
 
+- Phase 5.5B adds `Option<T>` (also `T?`). For `let name: str? = None`, use `match name { Some(s) => print(s), None => print("unknown") }`. Both variants are required.
+
 See the [specification](docs/SPEC.md), [grammar](docs/GRAMMAR.ebnf) and [type rules](docs/TYPE-SYSTEM.md). There are no modules, packages, async tasks, public native bindings or general-purpose standard library yet.
 
 ## Limits and review

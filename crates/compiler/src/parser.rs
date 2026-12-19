@@ -45,6 +45,20 @@ pub enum Syntax {
         ty: NodeId,
     },
     Type,
+    Application {
+        name: Span,
+        args: Vec<NodeId>,
+    },
+    Nullable(NodeId),
+    Match {
+        input: NodeId,
+        arms: Vec<NodeId>,
+    },
+    Arm {
+        pattern: Span,
+        binding: Option<Span>,
+        body: NodeId,
+    },
     Block(Vec<NodeId>),
     Binding {
         mutable: bool,
@@ -97,7 +111,7 @@ enum Context {
 type Parsed<T> = Result<T, ()>;
 
 struct Parser<'a> {
-    tokens: &'a [Token],
+    tokens: &'a mut [Token],
     pos: usize,
     ast: &'a mut Ast,
     reports: &'a mut Reports,
@@ -105,7 +119,7 @@ struct Parser<'a> {
     skips: usize,
 }
 
-pub(crate) fn parse(tokens: &[Token], ast: &mut Ast, reports: &mut Reports) {
+pub(crate) fn parse(tokens: &mut [Token], ast: &mut Ast, reports: &mut Reports) {
     let mut p = Parser {
         tokens,
         pos: 0,
@@ -162,7 +176,7 @@ impl Parser<'_> {
     }
     fn unexpected<T>(&mut self, message: &'static str) -> Parsed<T> {
         self.reports.push(Diagnostic::error(
-            if matches!(self.token().kind, Struct | Reserved) {
+            if matches!(self.token().kind, Struct | Match | Reserved) {
                 "K1100"
             } else {
                 "K0101"
@@ -326,12 +340,59 @@ impl Parser<'_> {
     }
 
     fn ty(&mut self) -> Parsed<NodeId> {
+        self.type_at(0)
+    }
+    fn type_at(&mut self, depth: usize) -> Parsed<NodeId> {
         let span = if self.at(Ident) {
             self.bump().span
         } else {
             self.need(Type, "expected a type")?
         };
-        self.node(span.start, Syntax::Type, 0)
+        let mut height = 0;
+        let mut id = if self.at(Lt) {
+            let nested = self.deeper(depth)?;
+            self.tokens[self.pos].kind = TypeOpen;
+            self.bump();
+            self.lines();
+            let mut args = Vec::new();
+            if !matches!(self.token().kind, Gt | Ge) {
+                loop {
+                    let arg = self.type_at(nested)?;
+                    height = height.max(self.ast.nodes[arg].height);
+                    args.push(arg);
+                    if !self.eat(Comma) {
+                        break;
+                    }
+                    self.lines();
+                }
+            }
+            self.lines();
+            match self.token().kind {
+                Gt => {
+                    self.tokens[self.pos].kind = TypeClose;
+                    self.bump();
+                }
+                Ge => {
+                    self.tokens[self.pos].kind = TypeCloseAssign;
+                }
+                _ => return self.unexpected("expected '>' after type argument"),
+            }
+            height += 1;
+            let id = self.node(span.start, Syntax::Application { name: span, args }, height)?;
+            if self.at(TypeCloseAssign) {
+                self.ast.nodes[id].span.end = self.token().span.start + 1;
+            }
+            id
+        } else {
+            self.node(span.start, Syntax::Type, 0)?
+        };
+        while self.at(Question) {
+            self.deeper(depth + height)?;
+            self.bump();
+            height += 1;
+            id = self.node(span.start, Syntax::Nullable(id), height)?;
+        }
+        Ok(id)
     }
     fn parameter(&mut self) -> Parsed<NodeId> {
         let name = self.need(Ident, "expected parameter name")?;
@@ -422,7 +483,12 @@ impl Parser<'_> {
             statements.push(result.or_else(|_| self.recover(Context::Block, start))?);
             self.lines();
         }
-        self.node(open.start, Syntax::Block(statements), 0)
+        let height = statements
+            .iter()
+            .map(|&id| self.ast.nodes[id].height)
+            .max()
+            .unwrap_or(0);
+        self.node(open.start, Syntax::Block(statements), height + 1)
     }
     fn statement(&mut self, depth: usize) -> Parsed<NodeId> {
         let t = self.token();
@@ -433,11 +499,13 @@ impl Parser<'_> {
                 let name = self.need(Ident, "expected binding name")?;
                 let ty = if self.eat(Colon) {
                     self.continuation();
-                    Some(self.ty()?)
+                    Some(self.type_at(depth)?)
                 } else {
                     None
                 };
-                self.need(Assign, "expected '=' in binding")?;
+                if !self.eat(TypeCloseAssign) {
+                    self.need(Assign, "expected '=' in binding")?;
+                }
                 self.continuation();
                 let value = self.expr(depth, 1)?;
                 Syntax::Binding {
@@ -461,6 +529,7 @@ impl Parser<'_> {
                     Syntax::Assignment { name, op, value }
                 }
             }
+            Match => Syntax::CallStatement(self.match_expr(depth)?),
             If => {
                 let nested = self.deeper(depth)?;
                 self.bump();
@@ -488,7 +557,26 @@ impl Parser<'_> {
             }
             _ => return self.unexpected("expected a statement"),
         };
-        self.node(start, kind, 0)
+        // Arm blocks nest inside expressions. Include their left spines when
+        // checking an enclosing chain, even though the parser loops over it.
+        let height = match &kind {
+            Syntax::Binding { value, .. }
+            | Syntax::Assignment { value, .. }
+            | Syntax::CallStatement(value)
+            | Syntax::Return(Some(value)) => self.ast.nodes[*value].height,
+            Syntax::Conditional {
+                condition,
+                then_block,
+                else_block,
+            } => {
+                1 + self.ast.nodes[*condition]
+                    .height
+                    .max(self.ast.nodes[*then_block].height)
+                    .max(else_block.map_or(0, |x| self.ast.nodes[x].height))
+            }
+            _ => 0,
+        };
+        self.node(start, kind, height)
     }
 
     fn call(&mut self, name: Span, depth: usize) -> Parsed<NodeId> {
@@ -517,10 +605,54 @@ impl Parser<'_> {
             .saturating_add(1);
         self.node(name.start, Syntax::Call { name, args }, height)
     }
+    fn match_expr(&mut self, depth: usize) -> Parsed<NodeId> {
+        let start = self.bump().span.start;
+        let nested = self.deeper(depth)?;
+        let input = self.expr(nested, 1)?;
+        self.need(LBrace, "expected '{' after match input")?;
+        let mut arms = Vec::new();
+        let mut height = self.ast.nodes[input].height;
+        self.lines();
+        while !self.eat(RBrace) {
+            let pattern = self.need(Ident, "expected an Option pattern")?;
+            let binding = if self.eat(LParen) {
+                self.lines();
+                let name = self.need(Ident, "expected a payload name or '_'")?;
+                self.lines();
+                self.need(RParen, "expected ')' after payload name")?;
+                Some(name)
+            } else {
+                None
+            };
+            self.need(FatArrow, "expected '=>' after pattern")?;
+            self.lines();
+            let body = if self.at(LBrace) {
+                self.block(nested)?
+            } else {
+                self.expr(nested, 1)?
+            };
+            height = height.max(self.ast.nodes[body].height);
+            arms.push(self.node(
+                pattern.start,
+                Syntax::Arm {
+                    pattern,
+                    binding,
+                    body,
+                },
+                0,
+            )?);
+            if !self.eat(Comma) && self.tokens[self.after_lines()].kind != RBrace {
+                return self.unexpected("expected ',' or '}' after match arm");
+            }
+            self.lines();
+        }
+        self.node(start, Syntax::Match { input, arms }, height + 1)
+    }
     fn expr(&mut self, depth: usize, min: u8) -> Parsed<NodeId> {
         let t = self.token();
         let start = t.span.start;
         let mut left = match t.kind {
+            Match => self.match_expr(depth)?,
             Minus | Bang => {
                 let nested = self.deeper(depth)?;
                 let op = self.bump();
@@ -608,7 +740,7 @@ mod tests {
         let mut ast = Ast::default();
         let mut reports = Reports::default();
         let mut p = Parser {
-            tokens: &[eof],
+            tokens: &mut [eof],
             pos: 0,
             ast: &mut ast,
             reports: &mut reports,
@@ -636,7 +768,7 @@ mod tests {
         let mut ast = Ast::default();
         let mut reports = Reports::default();
         let mut p = Parser {
-            tokens: &tokens,
+            tokens: &mut tokens,
             pos: 0,
             ast: &mut ast,
             reports: &mut reports,
@@ -661,7 +793,7 @@ mod tests {
         let mut ast = Ast::default();
         let mut reports = Reports::default();
         let mut p = Parser {
-            tokens: &[eof],
+            tokens: &mut [eof],
             pos: 0,
             ast: &mut ast,
             reports: &mut reports,
