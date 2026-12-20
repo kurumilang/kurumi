@@ -20,18 +20,39 @@ fn handle(file: &File) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
 }
 
+fn procfs_error(error: io::Error) -> io::Error {
+    io::Error::other(format!(
+        "Kurumi requires procfs access at /proc/self/fd: {error}"
+    ))
+}
+
+// Only a missing child of a reachable descriptor can mean a missing import.
+fn lookup_error(descriptor: &Path, error: io::Error) -> io::Error {
+    match std::fs::read_link(descriptor) {
+        Ok(_) => error,
+        Err(reason) => procfs_error(reason),
+    }
+}
+
 fn pin(parent: &File, name: &OsStr, directory: bool) -> io::Result<File> {
+    let descriptor = handle(parent);
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(O_PATH | O_NOFOLLOW)
-        .open(handle(parent).join(name))?;
+        .open(descriptor.join(name))
+        .map_err(|error| lookup_error(&descriptor, error))?;
     let meta = file.metadata()?;
     if meta.is_symlink() || (directory && !meta.is_dir()) || (!directory && !meta.is_file()) {
         return Err(io::Error::other(
             "expected a regular source or directory without symlinks",
         ));
     }
-    if name != ".." && std::fs::read_link(handle(&file))?.file_name() != Some(name) {
+    if name != ".."
+        && std::fs::read_link(handle(&file))
+            .map_err(procfs_error)?
+            .file_name()
+            != Some(name)
+    {
         return Err(io::Error::other("source path spelling or identity changed"));
     }
     Ok(file)
@@ -85,7 +106,9 @@ impl Sources {
             }
             dir = file;
         };
-        let file = File::open(handle(&pinned)).map_err(io::Error::other)?;
+        let descriptor = handle(&pinned);
+        let file = File::open(&descriptor)
+            .map_err(|error| lookup_error(&descriptor, io::Error::other(error)))?;
         let before = file.metadata()?;
         let key = (before.dev(), before.ino());
         if self.files.contains_key(&key) {
@@ -117,6 +140,56 @@ fn read_snapshot(mut file: &File, before: &Metadata, limit: usize) -> io::Result
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn unavailable_descriptor_is_not_a_missing_import() {
+        let tmp = crate::staging::Staging::new(&std::env::temp_dir()).unwrap();
+        let dir = File::open(&tmp.0).unwrap();
+        let missing = |descriptor: &Path| {
+            let error = File::open(descriptor.join("absent.krm")).unwrap_err();
+            lookup_error(descriptor, error)
+        };
+        assert_eq!(missing(&handle(&dir)).kind(), io::ErrorKind::NotFound);
+        let unavailable = missing(&tmp.0.join("unmounted"));
+        assert_eq!(unavailable.kind(), io::ErrorKind::Other);
+        assert!(
+            unavailable
+                .to_string()
+                .contains("requires procfs access at /proc/self/fd")
+        );
+    }
+
+    #[test]
+    fn import_after_entry_requires_procfs() {
+        let tmp = crate::staging::Staging::new(&std::env::temp_dir()).unwrap();
+        fs::write(tmp.0.join("lib.krm"), "pub fn f(){}").unwrap();
+        let mut sources = Sources {
+            root: File::open(&tmp.0).unwrap(),
+            files: BTreeMap::new(),
+        };
+        // Preload the entry so a masked procfs reaches the import lookup.
+        let mut text = String::new();
+        let result = kurumi_compiler::check_project("main.krm", &mut text, |name, limit| {
+            if name == "main.krm" {
+                return Ok(b"import lib.f\nfn main(){f()}".to_vec());
+            }
+            assert_eq!(name, "lib.krm");
+            sources.read(Path::new(name), limit)
+        });
+        if Path::new("/proc/self/fd").try_exists().unwrap() {
+            let analysis = result.unwrap();
+            assert!(analysis.diagnostics.is_empty());
+            assert_eq!(sources.files.len(), 1);
+        } else {
+            let error = result.expect_err("procfs failure became a source diagnostic");
+            assert_eq!(error.kind(), io::ErrorKind::Other);
+            assert!(
+                error
+                    .to_string()
+                    .contains("requires procfs access at /proc/self/fd")
+            );
+        }
+    }
 
     #[test]
     fn pinned_directory_and_snapshot_survive_replacement() {

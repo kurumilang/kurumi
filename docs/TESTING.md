@@ -143,3 +143,11 @@ From 0461fb2, run `cargo test --locked --offline -p kurumi-compiler --test modul
 Local workspace gates passed with 132 tests per profile, zero failed or ignored. The native oracle retained all 37 scenarios and replayed modes 24–35 across modules in both optimization settings (49 runs per setting). E-02 including negative controls passed. E-03 and internal E-04 ran in the workspace. All 45 cached dependency archives matched Cargo.lock. The isolated nightly-2026-12-10 Miri runs passed 14 Rust runtime tests each under Stacked Borrows and Tree Borrows. This excludes C and generated code.
 
 Two release builds in different directories of `import ops.value as read` with `fn main(){print(read())}` and `pub fn value()->str{return "D"+"✓"}` in ops.krm produced identical dynamically linked x86-64 PIE bytes. The private source table was in .rodata. Replacing the imported body with `return missing()` gave byte-identical K1003 output at ops.krm:1:28 from different working directories. The existing binary still printed D✓ and returned 0 with PATH=/nonexistent. This is same-host evidence.
+
+## PA-C · CLI hardening regressions
+
+Run the CLI source tests and native integration regressions with locked offline Cargo. Inspect generated debug and optimized ELFs with `readelf -W -l -d -S -r`. Require GNU_RELRO and BIND_NOW or FLAGS_1 NOW. Check all bytes of .got, any .got.plt and each eight-byte JUMP_SLOT/GLOB_DAT destination through the last fully protected page. Missing GNU readelf must fail explicitly. Retain PIE, non-executable stack and no writable executable segments or unsafe search paths.
+
+For each CLI profile, invoke check, fmt, build and run with an existing source but an empty /proc in an isolated mount namespace. Require empty stdout, status 2 and stderr naming the /proc/self/fd prerequisite. With normal procfs, missing entry and denied file remain I/O failures without that hint. Missing imports remain K1107/1. Preserve symlink rejection, alias detection and pinned snapshots. See [replacement validation](PA-C.md#replacement-candidate-gates).
+
+Run the [paired C5 controls](PA-C.md#replacement-candidate-gates) for entry and import access. A masked entry alone cannot exercise the import path. Record the exact test count and procfs state.

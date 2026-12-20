@@ -54,7 +54,7 @@ pub fn native(analysis: &Analysis<'_>, path: &Path, release: bool, run: bool) ->
             "-Werror",
             "-fPIE",
             "-pie",
-            "-Wl,--gc-sections,-u,kr_alloc_v1,-z,text,-z,noexecstack",
+            "-Wl,--gc-sections,-u,kr_alloc_v1,-z,text,-z,noexecstack,-z,relro,-z,now",
             "support.c",
             "program.o",
             "libkurumi.a",

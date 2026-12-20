@@ -83,6 +83,26 @@ AI-generated specifications, analysis, documentation and future code must not be
 | 2026-12-19 | PA-B focused reconciliation | OpenAI Codex | Preserved evidence outside target, replayed cryptographic checks through cached verifier code after CLI refresh failure, verified 756 vendor files, examined scanner paths and checked fat-LTO stripping. Submitted [dispositions](PA-B.md#deepseek-review-disposition) for targeted review. |
 | 2026-12-19 | PA-B targeted re-review and acceptance | Niri (@notniri) | Accepted the independent CONDITIONAL PASS and completed PA-B. Accepted M1 scanner residuals for the frozen snapshot only and M3 verification scope with documented limits. No HIGH or CRITICAL waiver. |
 | 2026-12-19 | PA-B closure | OpenAI Codex | Recorded the owner conditions and retained PA-001, PA-004 and the KRM release gates. Checked documentation and preserved evidence without new scans or builds. |
+| 2026-12-19 | PA-C1 host and base images | Niri (@notniri) | Authorized host Podman installation separately and ran rootless image acquisition and environment probes in the network-enabled terminal. |
+| 2026-12-19 | PA-C1 input verification | OpenAI Codex | Prepared and verified the Git snapshot and isolation helpers. Checked local package signatures, OCI descriptors and stored config bytes. Recorded [environment evidence](PA-C.md). |
+| 2026-12-20 | PA-C1 provisioning | Niri (@notniri) | Resolved the host overlay and stale runtime directory issues and ran the verified preparation helper to completion. |
+| 2026-12-20 | PA-C1 reconciliation | OpenAI Codex | Compared the archive with Git, checked nine stored manifest/config pairs, reviewed APT signature records, replayed Rust signature verification and matched three inventories to Cargo.lock. No compatibility execution. |
+| 2026-12-20 | PA-C2 execution | Niri (@notniri) | Ran the pinned helpers in three clean environments. Preserved logs and compiler binaries. |
+| 2026-12-20 | PA-C2 evidence review | OpenAI Codex | Prepared helpers and verified manifests, test counts, artifact identities, ELF requirements and resource records. No repeat build or C3 execution. |
+| 2026-12-20 | PA-C3 reference | OpenAI Codex | Verified the Ubuntu candidate, ran the Arch reference smoke test with a private environment and prepared the checksum-pinned clean-host helper. |
+| 2026-12-20 | PA-C3 clean execution | Niri (@notniri) | Ran the verified helper sequentially on three runtime bases and three native images. |
+| 2026-12-20 | PA-C3 evidence | OpenAI Codex | Verified manifests, transfers, inventories, loader output, 57 command statuses and native smoke outputs. No independent rerun or release decision. |
+| 2026-12-20 | PA-C4 preparation | OpenAI Codex | Prepared isolated compatibility fixtures and verified helper syntax and input hashes. No container results claimed. |
+| 2026-12-20 | PA-C4 execution | Niri (@notniri) | Ran the verified offline matrix on three pinned native images with the frozen Ubuntu 22.04 candidate. |
+| 2026-12-20 | PA-C4 evidence | OpenAI Codex | Verified manifests, transfers, 309 command outcomes, raw byte equality and filesystem snapshots. Recorded host-dependent executable hashes. No cross-host execution or rerun. |
+| 2026-12-20 | PA-C5 execution | Niri (@notniri) | Ran the pinned portability helper and targeted negative continuation. The initial header mask failed at OCI startup and was retained. |
+| 2026-12-20 | PA-C5 analysis | OpenAI Codex | Prepared helpers, diagnosed tmpfs copy-up, verified the 42 producer hashes and 126 runtime outcomes, inspected ELF differences and documented the independent VM procedure. No VM run. |
+| 2026-12-20 | PA-C VM preparation | OpenAI Codex | Inspected host capabilities and local package metadata, checked the official published ISO digest and syntax-checked the staged procedure. No image or package acquisition, VM execution or compiler changes. |
+| 2026-12-20 | PA-C local corrections | OpenAI Codex | Added explicit linker hardening and descriptor diagnostics with targeted tests. Recorded pre-fix failures, 134 passing tests per profile, ELF inspections and isolated procfs checks in [PA-C](PA-C.md#local-remediation-evidence). This local run preceded independent review. |
+| 2026-12-20 | PA-C host installation | Niri (@notniri) | Reported completion of the approved 22-package Arch transaction and its standard hooks. |
+| 2026-12-20 | PA-C review handoff | OpenAI Codex | Compared installed identities, checked file presence and QEMU tool listings, recorded the SDL blocker and verified the preserved patch and evidence manifest. No new builds, VM or package changes. |
+| 2026-12-20 | PA-C initial independent review | DeepSeek V4.1 Flash, reported by Niri (@notniri) | CONDITIONAL PASS on the original fixes. Verified 61/61 records and 4/4 tests on Arch. Five LOW items. No CRITICAL, HIGH or MEDIUM findings. |
+| 2026-12-20 | PA-C review follow-up | OpenAI Codex | Strengthened ELF and import regressions, checked C2 manifest requirements and package metadata. Local 135/135 per profile, masked procfs and negative ELF controls in the [supplement](PA-C.md#independent-review-disposition). D-4 and D-5 await owner disposition. No replacement build. |
 
 ## Experimental evidence
 
@@ -109,3 +129,11 @@ AI-generated specifications, analysis, documentation and future code must not be
 | Phase 5.5D | **Accepted by Niri (@notniri)** | Baseline 0461fb2. Approved [missing-module and canonical duplicate handling](adr/006-module-imports.md). Local D commit authorized after independent review. No Phase 6 or Public Alpha authorization. |
 | PA-A | **Accepted by Niri (@notniri)** | Accepted readiness assessment against 9b6aa2d. Approved the release decisions and official installer scope. Contract and local documentation commit approved. PA-B only authorized next. |
 | PA-B | **Accepted by Niri (@notniri)** | [Snapshot conditions](PA-B.md#deepseek-review-disposition) satisfied. Dedicated local documentation and evidence commit authorized. PA-D and PA-F obligations remain. No later stage or publication authorized. |
+| PA-C1 | **Accepted by Niri (@notniri)** | Environment preparation only. Separate authorization covers Podman and required dependencies. No QEMU installation, compiler builds, compatibility matrix or commit. |
+| PA-C2 | **Accepted by Niri (@notniri)** | Sequential offline source builds, debug and release workspace tests and compiler inspection. |
+| PA-C3 | **Accepted by Niri (@notniri)** | Exact prebuilt candidate, CLI and native prerequisite checks. |
+| PA-C4 | **Accepted by Niri (@notniri)** | Language and CLI behavior in three native environments. |
+| PA-C5 containers | **Accepted by Niri (@notniri)** | Portability matrix accepted. Results apply only to the original candidate. |
+| PA-C corrections | **Authorized by Niri (@notniri)** | Full RELRO, procfs diagnostics, local validation and replacement planning only. |
+| PA-C independent VM | **Preparation authorized by Niri (@notniri)** | The approved 22-package Arch transaction is complete. Additional packages require approval. No ISO download, VM creation, guest networking, execution or PA-D authorization. |
+| PA-C replacement | **Authorized by Niri (@notniri)** | D-1–3 accepted locally. D-4–5 conditionally accepted as scope limits. Correction commit, source freeze, sequential C2–C5 and the exact qemu-ui-opengl addition approved. VM and PA-D still gated. |

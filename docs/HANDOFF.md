@@ -1,10 +1,18 @@
-# Kurumi · PA-B accepted and completed
+# Kurumi · PA-C replacement source freeze
+
+Niri (@notniri) accepted D-1 through D-3 following DeepSeek’s conditional pass and local [follow-up](PA-C.md#independent-review-disposition). D-4 and D-5 are accepted Alpha scope limitations. Revisit concurrent mutation before expanding the security model and Linux-specific flags before OS or linker expansion.
+
+Authorized from PA-B 16794dc2994e89e5b10d9f9027d4c0bdf8151628: commit only the two CLI fixes, tests and PA-C documentation, freeze the new source, then run [C2–C5](PA-C.md#replacement-candidate-gates) sequentially with independent checks between stages. Stop on failure. Preserve the separate replacement manifests and all historical evidence under ~/.local/share/kurumi-evidence/, including failed probes. Exclude AGENTS.md and local skills.
+
+Only the matching qemu-ui-opengl addition is approved. Verify SDL after installation. ISO, VM, PA-D and publication remain unauthorized. PA-001–006 and KRM-005/006/007 remain open.
+
+## PA-B accepted · historical
 
 On 2026-12-19 Niri (@notniri) accepted the independent CONDITIONAL PASS after targeted re-review. [M1 and M3](PA-B.md#deepseek-review-disposition) are satisfied for the frozen PA-B snapshot only. No security waiver or distribution approval. Preserve the target evidence and the backup at ~/.local/share/kurumi-evidence/pa-b.AszCbqns/.
 
 **Still open.** PA-001 requires fresh RustSec and OSV checks at PA-F using remediated tools where feasible. PA-004 requires qualified review of GCC and glibc obligations, actual archive and downstream notice reconciliation at PA-D and final verification at PA-F. KRM-005 and HIGH KRM-006/007 remain open under the [release contract](RELEASE.md). Independent candidate verification and separate Alpha-only owner acceptance remain mandatory.
 
-Stop before PA-C. No push, signing, publication or deployment authorized.
+No push, signing, publication or deployment authorized.
 
 ## PA-A accepted · historical
 

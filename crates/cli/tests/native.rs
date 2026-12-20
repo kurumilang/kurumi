@@ -58,6 +58,107 @@ impl Drop for Project {
     }
 }
 
+fn assert_hardened_elf(program: &Path) {
+    let elf = Command::new("readelf")
+        .env("LC_ALL", "C")
+        .args(["-W", "-h", "-l", "-d", "-S", "-r"])
+        .arg(program)
+        .output()
+        .expect("ELF inspection requires GNU readelf (binutils) on PATH");
+    assert!(
+        elf.status.success(),
+        "readelf failed for {}: {}",
+        program.display(),
+        String::from_utf8_lossy(&elf.stderr)
+    );
+    let report = String::from_utf8(elf.stdout).unwrap();
+    let mut loads = 0;
+    let mut nx = false;
+    let mut dynamic = false;
+    let mut pie = false;
+    let mut now = false;
+    let mut relro = None;
+    let mut got = false;
+    let mut slots = false;
+    let mut protected = Vec::new();
+    let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap();
+
+    // GNU readelf -W keeps each segment, section and relocation on one line.
+    for line in report.lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        match fields.as_slice() {
+            ["Type:", "DYN", ..] => dynamic = true,
+            ["LOAD" | "GNU_STACK", _, _, _, _, _, flags @ .., _] => {
+                let flags = flags.concat();
+                if fields[0] == "LOAD" {
+                    loads += 1;
+                    assert!(!(flags.contains('W') && flags.contains('E')), "W+X: {line}");
+                } else {
+                    nx = flags == "RW";
+                }
+            }
+            ["GNU_RELRO", _, address, _, _, size, ..] => {
+                let start = hex(address);
+                relro = Some(start..start.checked_add(hex(size)).unwrap());
+            }
+            [_, "(FLAGS_1)", flags @ ..] => {
+                pie = flags.contains(&"PIE");
+                now |= flags.contains(&"NOW");
+            }
+            [offset, _, "R_X86_64_JUMP_SLOT" | "R_X86_64_GLOB_DAT", ..] => {
+                slots = true;
+                protected.push((hex(offset), 8, line));
+            }
+            _ => {}
+        }
+        now |= fields.contains(&"BIND_NOW") || fields.contains(&"(BIND_NOW)");
+        for tag in ["TEXTREL", "(TEXTREL)", "(RPATH)", "(RUNPATH)"] {
+            assert!(!fields.contains(&tag), "unexpected dynamic tag: {line}");
+        }
+        // Section indices may occupy one or two columns.
+        if let Some(i) = fields
+            .iter()
+            .position(|s| matches!(*s, ".got" | ".got.plt"))
+            && fields.get(i + 1) == Some(&"PROGBITS")
+        {
+            got |= fields[i] == ".got";
+            protected.push((hex(fields[i + 2]), hex(fields[i + 4]), line));
+        }
+    }
+    assert!(
+        loads > 0 && nx && dynamic && pie,
+        "LOAD count={loads}, NX={nx}, DYN={dynamic}, PIE={pie}"
+    );
+    assert!(now, "missing immediate binding (BIND_NOW or NOW)");
+    assert!(got && slots, "missing GOT or dynamic relocation targets");
+    let range = relro.expect("missing GNU_RELRO segment");
+    // The loader protects only complete trailing pages on Linux x86-64.
+    let protected_end = range.end & !4095;
+    for (start, size, line) in protected {
+        assert!(
+            size > 0
+                && start >= range.start
+                && start
+                    .checked_add(size)
+                    .is_some_and(|end| end <= protected_end),
+            "outside GNU_RELRO {range:#x?}: {line}"
+        );
+    }
+}
+
+#[test]
+fn generated_executables_have_full_relro() {
+    let p = Project::new("relro");
+    for release in [false, true] {
+        let program = p.build(r#"fn main(){print("ready")}"#, release);
+        assert_hardened_elf(&program);
+        let output = Command::new(program).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"ready\n");
+        assert!(output.stderr.is_empty());
+    }
+}
+
 #[test]
 fn literals_and_output() {
     let p = Project::new("strings");
@@ -711,6 +812,13 @@ fn main(){
 fn module_resolution_failures_and_aliases() {
     use std::os::unix::fs::PermissionsExt;
     let p = Project::new("modules");
+    let absent = p.cli(&["check", "missing.krm"]);
+    assert_eq!(absent.status.code(), Some(2));
+    let err = String::from_utf8(absent.stderr).unwrap();
+    assert!(
+        err.contains("missing.krm") && !err.contains("procfs"),
+        "{err}"
+    );
     let main = p.0.join("main.krm");
     let lib = p.0.join("lib.krm");
     fs::write(&main, "import lib.f\nfn main(){f()}").unwrap();
@@ -732,7 +840,11 @@ fn module_resolution_failures_and_aliases() {
     let out = denied.output().unwrap();
     fs::set_permissions(&lib, fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(out.status.code(), Some(2), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stderr).contains("Permission denied"));
+    let denied = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        denied.contains("Permission denied") && !denied.contains("procfs"),
+        "{denied}"
+    );
     fs::write(&main, "import lib.f as x\nimport lib.f as y\nfn main(){}").unwrap();
     let out = p.cli(&["check", "main.krm"]);
     assert_eq!(out.status.code(), Some(1));
