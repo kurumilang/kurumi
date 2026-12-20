@@ -1,6 +1,8 @@
 # PA-C · Linux x86-64 GNU validation
 
-C1 through C5 container results below describe the accepted **pre-remediation** candidate only. Both CLI corrections require [fresh candidate evidence](#replacement-candidate-gates). Do not run the VM recipe against the old compiler or payload. The [release contract](RELEASE.md#clean-host-matrix) remains in force.
+**[PA-C accepted by Niri (@notniri)](#final-acceptance) on 2026-12-20 for e2a20ac.**
+
+Original C1 through C5 container results below describe the accepted **pre-remediation** candidate only. For the corrected candidate see [replacement results](#replacement-c5-portability). Do not run the VM recipe against the old compiler or payload. The [release contract](RELEASE.md#clean-host-matrix) remains in force.
 
 **C1 complete on 2026-12-20.** Owner accepted C1 and authorized C2 including debug and release workspace tests. The C1 evidence manifest `c1.sha256` has SHA-256 `35c1c6896f014b37c34c8120b9fcdbac052a66f38d79eb8a93eed2b0e4f25727`. These local checksums record observations, not signed attestations.
 
@@ -152,9 +154,9 @@ C3 already verified missing cc. On Ubuntu 22.04, noexec TMPDIR, absent headers (
 
 The original header probe failed before startup (Podman 125, crun ENOSPC). OCI metadata shows tmpcopyup on a 1 MiB /usr/include tmpfs. Disabling copy-up with notmpcopyup succeeded at the same size. Preserve the inactive failed container identified by headers-ubuntu-22.04/container. The continuation allowed only that specific stopped container and ran only headers, linker and procfs. Do not prune it or bypass future preflight failures.
 
-## Independent Ubuntu 22.04 VM procedure · approval required
+## Independent Ubuntu 22.04 VM procedure · offline execution approved
 
-The owner approved the original 22 packages and later authorized only the matching single-package OpenGL addition. ISO acquisition, VM creation, execution and any guest network remain separately gated. Before use replace every historical path and digest below with the independently verified replacement values, including the candidate, manifests and expected outputs. Use an independent reviewer, a new empty working directory, two vCPUs, 4 GiB RAM, a 16 GiB sparse disk and up to 22 GiB additional disk including ISO, payload and logs. Check the aggregate 45 GiB budget before starting. No host passthrough, shared directories, guest agent, USB forwarding or validation network. Use unprivileged TCG even if KVM works. Record versions and keep logs in a private directory outside the repository. Reserve 16 GiB for the sparse raw disk, 2 GiB for the installer, 1 GiB for staging and media, 3 GiB for logs, tools and margin. Stop before exceeding 22 GiB additional or 45 GiB total.
+The owner approved the original 22 packages and later authorized only the matching single-package OpenGL addition. The owner accepted replacement C5 and approved verified ISO acquisition and offline VM execution. The owner subsequently authorized one temporary provisioning NAT session for native prerequisites only. The procedure below pins the replacement candidate. Recheck resources and signatures before use. Use an independent reviewer, a new empty working directory, two vCPUs, 4 GiB RAM, a 16 GiB sparse disk and up to 22 GiB additional disk including ISO, payload and logs. Check the aggregate 45 GiB budget before starting. No host passthrough, shared directories, guest agent, USB forwarding or validation network. Use unprivileged TCG even if KVM works. Record versions and keep logs in a private directory outside the repository. Reserve 16 GiB for the sparse raw disk, 2 GiB for the installer, 1 GiB for staging and media, 3 GiB for logs, tools and margin. Stop before exceeding 22 GiB additional or 45 GiB total.
 
 Host observation (2026-12-20): Arch 7.3.9-arch1-1, Ryzen 9 270, 16 logical CPUs, AMD-V/SVM and kvm_amd/kvm loaded. KVM registered as 10:232. The sandbox hides /dev/kvm. Earlier C1 access is historical. Recheck permissions in the owner terminal without changing them. RAM 14.91 GiB total, about 6.2 GiB available, about 651 GiB free disk. Recheck before boot and allow at least 6 GiB available. This is a local headroom recommendation.
 
@@ -175,9 +177,11 @@ pacman -Sp --needed --print-format '%n %v %s' qemu-system-x86 qemu-ui-sdl libiso
 
 QEMU 11.1.4 advertises tcg, mshv, nitro and kvm. Both qemu64 (machine-dependent alias) and qemu64-v1 appear in CPU help. xorriso 1.5.8.pl02 responded. Available RAM was 6.64 GiB and free disk 649.49 GiB. Help output does not establish accelerator usability, CPU flags or device access. No VM was started.
 
-**Block before using the SDL recipe.** The installed qemu-ui-sdl 11.1.4-1 includes ui-sdl.so and its SDL libraries resolve. QEMU -display help listed only none, including with a clean environment. The module imports GL symbols and ui-opengl.so is absent. [Upstream SDL registration](https://github.com/qemu/qemu/blob/master/ui/sdl2.c) declares the OpenGL module dependency for GL-enabled builds. Missing qemu-ui-opengl is the likely cause. The read-only transaction preview lists only qemu-ui-opengl 11.1.4-1 (26,076 bytes download, 87.03 KiB installed). The owner separately approved that exact addition. Stop on transaction drift. Console changes require approval. Confirm sdl in display help before relying on it. Do not rerun the original installation.
+**SDL preflight updated.** With qemu-ui-opengl 11.1.4-1 installed, QEMU advertises SDL even under a clean environment. Display operation in a running guest remains untested.
 
 CPU contract: pin the installed QEMU version and record machine version, full command and guest flags. Use [QEMU's named model](https://www.qemu.org/docs/master/system/qemu-cpu-models.html) [qemu64](https://github.com/qemu/qemu/blob/master/target/i386/cpu.c) under TCG with SVM, BMI and AVX disabled. Expect long mode, NX, SSE/SSE2, SSE3 (pni) and CX16. Require no SSSE3, SSE4.1/4.2, BMI1/2, AVX family or nested virtualization. Stop on mismatched features. This exercises non-BMI1 TZCNT encodings and excludes AVX dispatch. It does not establish a universal x86-64 floor.
+
+**Media verification, 2026-12-20.** Under ~/.local/share/kurumi-evidence/vm.Vajk0Gxl/, preserve the first DNS failure and media.MSs6SMGh/ (evidence.sha256 digest 36032e624845a49b80d108573b57caa033e07ec90600244b7e3c4c81c199c6e7). All 16 entries verified. Local gpgv replay matched the pinned signer and original status. The signed ISO digest below matched 2,136,926,208 bytes. Use install-offline.sh for this verified media, with pc-i440fx-11.1 pinned. Do not repeat acquisition. The ISO package indexes do not supply gcc or libc6-dev. The minimal layer manifest includes binutils. Check the actual guest inventory before provisioning. No guest results yet.
 
 1. Follow [Ubuntu image verification](https://documentation.ubuntu.com/security/software-integrity/image-verification/) and the [Jammy release directory](https://releases.ubuntu.com/22.04/). Independently authenticate the Ubuntu CD Image Automatic Signing Key (2012) before use. Run in Bash only after approval. Reject any unexpected key, expired or revoked signature, changed image or missing checksum.
 
@@ -213,25 +217,17 @@ printf '%q ' "${vm[@]}" > offline-command
 "${vm[@]}" -boot d -cdrom "$iso" -no-reboot
 ```
 
-2. Install Ubuntu Server offline on the blank virtual disk only. No installer update, SSH, optional snaps or development packages. Use a disposable local account. Power off. For native prerequisites request separate approval for a provisioning-only NAT session before any test media is attached. No inbound forwarding. If not approved, stop and prepare an independently authenticated offline package bundle. Never enable networking during validation.
+2. The owner completed offline Ubuntu Server installation. The installer reported a /cdrom unmount failure at shutdown. After Enter, QEMU exited 0 with empty stderr. The installed system subsequently booted.
 
-Host provisioning command only: `"${base[@]}" -nic user,model=virtio-net-pci -boot c`. In the disposable guest check that the configured repositories are official Jammy archives and require successful APT signature validation. Download only, retain signed indexes and package digests, then power off. The host remains unchanged.
+For the approved provisioning session only, use prepare-packages.sh in vm.Vajk0Gxl. It boots the existing disk with user-mode IPv4 NAT, no inbound forwarding and a read-only CD containing only provisioning/fetch.sh. No Kurumi media. The guest operator mounts /dev/sr0 read-only and runs the script as the disposable user. Temporary network configuration under /run expires on shutdown. The helper uses signed Jammy main, updates and security indexes and download-only APT with isolated lists and archives under /var/tmp/kurumi-apt. Preserve ~/pa-c-apt/session.log, package inventories and both SHA-256 lists. Stop on error. The owner’s offline precheck screenshot showed DOWNLOAD ONLY PASS, 33 verified archives, Ubuntu 22.04.5, kernel 5.15.0-119-generic, glibc 2.35, two CPUs with the expected feature checks and loopback only. Both QEMU sessions exited 0. Guest logs still require independent review. All subsequent boots must use -nic none.
 
-```bash
-set -eu
-sudo apt-get -o APT::Update::Error-Mode=any update
-sudo apt-get --download-only --no-install-recommends install gcc libc6-dev binutils
-sha256sum /var/cache/apt/archives/*.deb > "$HOME/debs.sha256"
-sha256sum /var/lib/apt/lists/*InRelease > "$HOME/indexes.sha256"
-sudo poweroff
-```
-
-Return to the same host Bash session. Verify the C5 review manifest and payload before staging. Set E to the C1 evidence root. Prepare read-only data media with no program sources. The independent reviewer must compare the payload manifest digest out of band.
+The prepared runtime.sh uses payload.iso with the additional run.sh test driver. The following manual staging recipe is for reference only. Do not recreate existing media. Verify the C5 review manifest and payload before staging. Set E to the replacement evidence root. Prepare read-only data media with no program sources. The independent reviewer must compare the payload manifest digest out of band.
 
 ```bash
-E="$HOME/.local/share/kurumi-evidence/pa-c.ZtacQKE7"
-(cd "$E"; echo "69ee9d08dffa4dcf35fad8051d31d9599d77d2e938ce5f9eb76cfa589cd5b0a8  c5-review/SHA256SUMS" | sha256sum -c -; sha256sum --quiet -c c5-review/SHA256SUMS)
-run="$E/c5.Hig4ehmq"
+E="$HOME/.local/share/kurumi-evidence/pa-c.ZtacQKE7/replacement.7tvMPDui"
+run="$E/c5/c5.T6V5JkXz"
+(cd "$run"; echo 'a161fe0bee27e672350525c718f1101b10eac1f5126da7b828248ddb8cede40f  SHA256SUMS' | sha256sum -c -; sha256sum --quiet -c SHA256SUMS)
+(cd "$run/payload"; test "$(wc -l < SHA256SUMS)" -eq 42; sha256sum --quiet -c SHA256SUMS)
 mkdir media
 cp -R "$run/payload" media/
 mkdir media/expected
@@ -283,14 +279,18 @@ sha256sum -c guest.sha256
 ```
 
 
+The owner’s runtime screenshot reported 42/42 matches (30 successes, 12 expected failures with status 70). QEMU used -nic none and exited 0 with empty stderr. These observations do not replace independent inspection of the logs in the guest. The prepared cli.sh uses cli.iso with test.sh and the verified C2 binary. It checks the earlier logs and runs the following CLI procedure. Manual commands are for reference only.
+
 4. After 42 matches preserve logs and shut down the guest. In the host Bash session prepare separate compiler media, checking both copies. Do not attach the runtime media.
 
 ```bash
-candidate=83d58c25a7520745dd7224255988c3b49d14e95325f22b10b3e95d7126eaa3a5
-c2="$E/c2.CNA0HSsU/ubuntu-22.04"
+candidate=1e3124a9a5460e6a66322c9167e887c9e4aa9db9de96bdaf565462f923806225
+c2="$E/c2-v3/c2.LoKDiHrJ/ubuntu-22.04"
 echo "$candidate  $c2/kurumi" | sha256sum -c -
 mkdir cli
-cp "$c2/kurumi" "$c2/results/version.out" "$c2/results/help.out" "$E/source/examples/answer.krm" cli/
+cp "$c2/kurumi" "$c2/results/version.out" "$c2/results/help.out" cli/
+(cd "$E/freeze"; echo 'e689b070049b4e8adb0de8859aac2026146a377f472d037c6cd3b5bfb85a991a  SHA256SUMS' | sha256sum -c -; sha256sum --quiet -c SHA256SUMS)
+tar -xOf "$E/freeze/source.tar" examples/answer.krm > cli/answer.krm
 echo "$candidate  cli/kurumi" | sha256sum -c -
 echo "$candidate  $c2/kurumi" | sha256sum -c -
 (cd cli; sha256sum kurumi answer.krm version.out help.out > files.sha256)
@@ -311,7 +311,7 @@ cp -R /mnt/. .
 sha256sum files.sha256
 # Compare with the host value before continuing.
 sha256sum -c files.sha256
-echo '83d58c25a7520745dd7224255988c3b49d14e95325f22b10b3e95d7126eaa3a5  kurumi' | sha256sum -c -
+echo '1e3124a9a5460e6a66322c9167e887c9e4aa9db9de96bdaf565462f923806225  kurumi' | sha256sum -c -
 test "$(ls /sys/class/net)" = lo
 mkdir logs
 capture() {
@@ -338,7 +338,8 @@ test ! -s logs/missing.out
 test ! -e answer
 sha256sum -c "$HOME/debs.sha256"
 sha256sum -c "$HOME/indexes.sha256"
-sudo apt-get --no-download --no-install-recommends install gcc libc6-dev binutils 2>&1 | tee logs/apt
+dir=/var/tmp/kurumi-apt
+sudo apt-get -o "Dir::Etc::sourcelist=$dir/jammy.list" -o Dir::Etc::sourceparts=- -o "Dir::State::lists=$dir/lists/" -o "Dir::Cache::archives=$dir/archives/" --no-download --no-remove --no-install-recommends install gcc libc6-dev binutils 2>&1 | tee logs/apt
 { uname -a; lscpu; getconf GNU_LIBC_VERSION; cc --version; ld --version; dpkg-query -W; } > logs/native
 test "$(getconf GNU_LIBC_VERSION)" = 'glibc 2.35'
 for tool in rustc cargo; do if command -v "$tool"; then exit 1; fi; done
@@ -384,11 +385,11 @@ Preserve the parent manifest above and its supplement at `~/.local/share/kurumi-
 - **D-4 · accepted scope limitation.** Concurrent mutation of the source tree is outside the trusted-directory model. Descriptor pinning and frozen file bytes provide no atomic multi-file snapshot. Reassess before expanding the security model. Keep no-follow, identity and containment checks. Do not fall back to unchecked path reads.
 - **D-5 · accepted scope limitation.** The linker flags, ELF tests and procfs prerequisite target Linux x86-64 GNU. Revisit linker support, platform hardening equivalents and descriptor handling before adding any OS or linker. No portability waiver.
 
-The local pacman preview selected only extra/qemu-ui-opengl 11.1.4-1 x86_64 (26,076 bytes download, 89,120 installed). All declared dependencies including qemu-common at that version and the pixman ABI are satisfied. No declared conflicts or replacements. This is the smallest indicated addition for the current SDL route. Recheck the transaction before the approved install and require QEMU to advertise SDL afterward. Resolution remains unverified.
+The local pacman preview selected only extra/qemu-ui-opengl 11.1.4-1 x86_64 (26,076 bytes download, 89,120 installed). All declared dependencies including qemu-common at that version and the pixman ABI are satisfied. No declared conflicts or replacements. This is the smallest indicated addition for the current SDL route. Subsequent inspection confirmed installation and SDL enumeration.
 
 ## Replacement candidate gates
 
-The owner authorized the correction commit, freeze and sequential C2–C5 revalidation. Stop on failure and verify each stage before proceeding. VM execution remains gated. Preserve every historical evidence directory, including the failed header container. Only the two CLI fixes change production behavior. The old candidate cannot qualify the replacement.
+The owner authorized the correction commit, freeze and sequential C2–C5 revalidation. Stop on failure and verify each stage before proceeding. The owner subsequently approved offline VM execution. Preserve every historical evidence directory, including the failed header container. Only the two CLI fixes change production behavior. The old candidate cannot qualify the replacement.
 
 1. **Freeze after explicit acceptance and commit authorization.** Review the CLI patch against the supplement, excluding unrelated AGENTS.md and local skills. Record the new approved commit and tree with `git rev-parse HEAD HEAD^{tree}`. In a fresh evidence root archive exactly that revision with `git archive --format=tar HEAD > "$root/source.tar"` from the repository root. Check the embedded commit with git get-tar-commit-id. Hash the archive, extracted sources, fixtures and revised helpers. Require Cargo.lock SHA-256 `1d9a322f8d1386c0ac289ae9aed97a0efa10e26edd13c79f53ff6525538e2265`. Refresh all source-bearing Rust layers from clean inputs with Rust 1.100.1 and 45 verified archives. Reuse only verified C1 base/native pins and inventories. Apply the reboot preflight and whitelist only the recorded stopped container. Preserve the 45 GiB ceiling, sequential offline operation, UID 10001, no host mounts or developer caches. Retain failed attempts separately.
 2. **C2.** Use the C2 commands above on Ubuntu 22.04, Ubuntu 24.04 and Debian 12 Slim with empty targets, two jobs and two test threads. Require 135 debug and 135 release per row (810 total), zero skipped or failed. Preserve release binaries, compiler reports including disassembly, tool versions, loader, symbol versions, CPU notes, resources and raw logs. Require D-2 on each row and bind all row manifests in the top manifest. In the Ubuntu 22.04 build retain the matching unit runner from `cargo test --locked --offline -j 2 -p kurumi --bin kurumi --no-run --message-format=json` (unique test-profile compiler-artifact executable) with its digest for D-3 only. Independently review the three rows before pinning the exact Ubuntu 22.04 release compiler. Check hashes before and after each transfer and use. Never strip or relink.
@@ -396,4 +397,73 @@ The owner authorized the correction commit, freeze and sequential C2–C5 revali
 4. **C4.** Repeat 103 commands per native row (309 total). Compare exact streams, statuses, filesystem effects, diagnostics, GC pressure, OOM and runtime failures against the frozen oracles. Record every difference.
 5. **C5.** Rebuild answer, factorial, modules, result, pressure, oom and faulta in both profiles on all three producers. Include explicit RELRO and NOW in the driver trace. Require 42 distinct artifact records, D-1 on every file, and the C5 loader, symbol, ISA, startup, metadata and link-input review above. Reconcile changed notices. Execute each unchanged file on all three clean runtime-only bases (126 exact oracle matches). No compiler, source, test harness or build tools in these targets. Repeat invalid libc on each base (127), noexec temporary storage, missing headers with notmpcopyup and absent linker (2, no published output).
 6. **C5 procfs controls.** In separate Ubuntu 22.04 native probes, check a valid entry importing an existing file. Require normal success, then K1107/1 with only the imported file missing. With both files present and /proc masked, assert /proc/self/fd absent and require CLI status 2, empty stdout and a prerequisite diagnostic naming /proc/self/fd. Run the pinned unit runner with `--exact sources::tests::import_after_entry_requires_procfs` normally and masked. Require exactly one pass each, proving a valid import then an I/O error with the prerequisite hint, never a missing-module diagnostic. Preserve mount checks, hashes, streams and statuses separately from CLI results.
-7. **Independent VM.** After review and separate permission, substitute only verified replacement paths, manifests and oracles in the Ubuntu 22.04.5 procedure above. Verify signed media, TCG qemu64, two vCPUs, 4 GiB RAM, 16 GiB disk within 22 GiB additional space, no host shares or validation network. Execute all 42 payloads before compiler media, then the unchanged CLI and native probes. Preserve guest CPU, kernel, glibc, loader and exact results. Require independent reconciliation and owner acceptance. No universal CPU, kernel or glibc floor follows. PA-001 through PA-006 and KRM-005/006/007 retain their gates. PA-D is unauthorized.
+7. **Independent VM.** Use only verified replacement paths, manifests and oracles in the approved Ubuntu 22.04.5 procedure above. Verify signed media, TCG qemu64, two vCPUs, 4 GiB RAM, 16 GiB disk within 22 GiB additional space, no host shares or validation network. Execute all 42 payloads before compiler media, then the unchanged CLI and native probes. Preserve guest CPU, kernel, glibc, loader and exact results. Require independent reconciliation and owner acceptance. No universal CPU, kernel or glibc floor follows. PA-001 through PA-006 and KRM-005/006/007 retain their gates. PA-D is unauthorized.
+
+## Replacement C2 verification and C3 reference
+
+Source e2a20acf43f6f3cc9d4981071581b250663342c4, archive SHA-256 `9149b2cbf2d8b0cce070b60956f4d12e4ccbde578f912796002431169f99f5d1`. Paths below are relative to `~/.local/share/kurumi-evidence/pa-c.ZtacQKE7/replacement.7tvMPDui/`. Preserve both stops. In c2.uPk8KiWo the root-owned 0400 inputs blocked UID 10001 before compilation. v2 used root:10001 with mode 0440 and verified access. In c2-v2/c2.02L8tRAX all 270 Ubuntu 22.04 tests passed before inventory comparison stopped. C1 appended the ld path to dpkg output. v3 checked that path independently in each matching image and required byte equality for the combined inventory. It recovered the stopped row and its binaries without rerunning those tests.
+
+Owner execution, local evidence review. `c2-v3/c2.LoKDiHrJ/SHA256SUMS` SHA-256 `82bf37f7ac65b322132a34c6ad4096796d6f59daa1c72c0702375cc615f9412d`. All three row manifests, frozen source and 45 crate checks per distribution verified. Identical dependency graphs. Each profile had 135 individual passes across 19 harness summaries per distribution, 810 passes with none failed, ignored or filtered. Maximum sampled evidence storage 17,438,707,712 bytes.
+
+| Producer | Release compiler SHA-256 | Row seconds | Sampled peak RSS KiB |
+|---|---|---:|---:|
+| Ubuntu 22.04 | `1e3124a9a5460e6a66322c9167e887c9e4aa9db9de96bdaf565462f923806225` | 140 | 1557848 |
+| Ubuntu 24.04 | `7ccfe094a50bfa311bc868d15482faf3eb9df4695b815484409d41b5cc03aa30` | 144 | 1575116 |
+| Debian 12 Slim | `f7270d1c29b01a5200c7608d01b14f4f2848de65b8cc7e3a2520eba232effc99` | 144 | 1521280 |
+
+All three passed the D-1 hardened ELF checks and D-2 report checks. Each x86-64 PIE imports libc.so.6, libgcc_s.so.1 and ld-linux-x86-64.so.2. Highest strong imports GLIBC_2.34 and GCC_4.2.0. Highest weak GLIBC version 2.30 except Ubuntu 24.04 (2.39, pidfd_getpid and pidfd_spawnp). Disassembly includes specialized crc32fast AVX2/AVX512 paths. No ISA floor or minimum supported glibc inferred.
+
+C3 pins the Ubuntu 22.04 binary. Arch reference `c3/arch.NpDRl8hJ` manifest SHA-256 `b9481ca315bab243d85fc39d875ff9454bfa09adef7921f6734f58eb9231795b`. All 11 outcomes matched under env -i, including unformatted check exit 1, direct execution and run. Installed host tools remain visible. Six isolated rows verified below. QEMU now lists SDL with qemu-ui-opengl 11.1.4-1 installed. Offline VM execution was subsequently authorized.
+
+### Replacement C3 clean environments
+
+Owner-run evidence in `c3/c3.oDDgJTfh`, manifest SHA-256 `fd02489a0711dd01afe6fda7a90d0ead47d68f67069405b56a2e602a372686ca`. Verified all six manifests, image IDs, package inventories, transfers, loader output and raw CLI outcomes. The pinned compiler ran on glibc 2.35, 2.39 and 2.36. Each base passed eight checks without Rust, Cargo or cc, including missing cc exit 2 with no output artifact. Each native row passed eleven checks without Rust or Cargo. Direct execution and run both emitted Kurumi followed by LF. All 57 expected statuses matched. The three generated file hashes verified locally within their rows. No cross-target or minimum kernel inference.
+
+Regenerated the 89 C4 fixture files from the frozen archive and verified byte equality of the fixture tar with the historical input.
+
+### Replacement C4 behavior
+
+Owner execution in `c4/c4.un81fbhh`, manifest SHA-256 `abdcc736574af847110a5c75388f8e6afa775f7c9d5589c91a630ce419762ad6`. Verified the manifest hierarchy, three native image identities, compiler transfers, raw outcomes and fixture oracles. Each of Ubuntu 22.04, Ubuntu 24.04 and Debian 12 Slim recorded 64 successes, 11 status 1 diagnostics, six status 2 rejections and 22 status 70 failures. All 309 commands agreed across rows, including 120 debug/release program executions. All 363 raw files per row matched byte for byte without normalization. All 57 before/after pairs per row matched. Elapsed seconds 7/6/6, peak sampled evidence storage 14,348,734,464 bytes. The generated executables are assessed separately in C5.
+
+The replacement C5 helper uses the frozen native test's ELF checker on the host, before runtime transfer. Syntax and manifest checks passed. A historical Ubuntu probe passed and a historical Debian partial RELRO probe failed as expected. These are checker controls only. See the completed container checks below.
+
+### Replacement C5 portability
+
+Niri (@notniri) ran the isolated matrix on 2026-12-20. Under the replacement root, `c5/c5.T6V5JkXz/SHA256SUMS` has SHA-256 `a161fe0bee27e672350525c718f1101b10eac1f5126da7b828248ddb8cede40f` (966 entries). The separate local recheck in `c5/review/` has manifest digest `8e61839475b5b41187d3ae9bc9d9e9baa09a6f2e266e80b96497098e355b9648`. Elapsed 36 s, peak sampled evidence storage 14,961,799,168 bytes. Both historical stops and the original C5 header failure remain preserved.
+
+Each producer supplied seven programs in both profiles. All 42 hashes matched the corresponding replacement C4 files. Every producer/target pair passed 14/14, including loader resolution, status and byte-exact output. The 126 unique executions include 90 successes and 36 expected status 70 outcomes. Runtime images had no compiler, development headers, source or test runner.
+
+- All 42 ELF64 x86-64 PIEs passed D-1, including Debian. Each has NOW, GNU_RELRO covering the GOT and relocation targets, NX stack, no W+X loads, TEXTREL or embedded search paths. GCC driver previews contain explicit relro and now. Recorded startup and library input hashes match the historical inputs per producer. The 42 build IDs are distinct. No new per-object attribution or legal clearance follows.
+- All require libc.so.6 and ld-linux-x86-64.so.2 without dynamic GCC imports. Highest strong GLIBC versions are 2.34 for Ubuntu 22.04 and 2.35 for Ubuntu 24.04 and Debian 12 (the latter two import _dl_find_object). Weak imports reach 2.34. All ran on 2.35. Baseline ISA notes, no observed AVX mnemonics and 30 TZCNT decodes per file motivated the restricted CPU trial documented below.
+- Invalid libc yielded 127 on all bases. Ubuntu 22.04 noexec, hidden headers and linker rejection each yielded 2. Normal entry succeeded and genuine missing import gave K1107/1. Masked entry gave the procfs prerequisite diagnostic and 2. Both exact import test runs passed with one test selected each, exercising real module lookup after preloading entry bytes. The CLI cannot reach import lookup when the entry itself fails.
+
+C2–C5 container validation passed for this snapshot. The owner subsequently accepted C5. The [final decision](#final-acceptance) covers the subsequent VM and review.
+
+**Review replay (LOW-2).** Use the C locale for the entire process so that the checker receives the expected English GNU readelf labels. The working directory supplies matrix.tsv and the relative paths to C4. Keep Python assertions enabled. Do not edit the hash-protected checker or redirect output into the evidence tree.
+
+```bash
+(
+  cd "$HOME/.local/share/kurumi-evidence/pa-c.ZtacQKE7/replacement.7tvMPDui/c5/c5.T6V5JkXz" || exit 1
+  LC_ALL=C python3 -E -B ../review/check.py
+)
+```
+
+## Replacement VM review
+
+2026-12-20, owner-operated Ubuntu 22.04.5, kernel 5.15.0-119-generic, restricted qemu64 under TCG. Both validation launches used `-nic none`. The runtime screen shows 42/42. The subsequent CLI screen shows 13/13 using the unchanged C2 Ubuntu 22.04 compiler. Before native provisioning the loader, version, help, check and fmt checks succeeded and missing cc returned 2. Cached guest-only installation with --no-download changed libc6 from 2.35-0ubuntu3.8 to 2.35-0ubuntu3.19. Debug and release builds, both loader checks, both executions and run succeeded after that transition. Do not attribute these native checks to the original libc patch level or infer universal CPU, kernel or libc minima.
+
+Review under `~/.local/share/kurumi-evidence/vm.Vajk0Gxl/`. Check `review/observations.sha256` (SHA-256 `20820ee070283d3087e44c4aeda5c6b76105e1a8de0686ee776320cbe92dc7e5`), then runtime-tools.sha256 and cli-tools.sha256 from that directory. Compare the two preserved screenshots with the guest manifests. Both QEMU exits were 0 with empty stderr. CLI ended 2026-12-20 09:24:49 UTC. Owner execution and local evidence reconciliation are complete. The [final review](#final-acceptance) followed this local reconciliation.
+
+The review package is in `review/` under the VM root. Start with REVIEW.md and verify SHA256SUMS (259 entries, digest `1d599159689361b5b7257f954fe6ee9f936c9b7067a69a1cec3164d9a6c75592`). Local reconciliation covered 135 manifests and 8,691 entries including nested duplicates. Two initial path resolution errors are retained in audit.log. The historical C5 review and archived PA-B reference passed from their respective roots.
+
+Read-only debugfs extraction from a temporary sparse copy of the stopped guest volume yielded 247 matching log entries. Guest vm-results.sha256 digest `dc7ffcef8a8fcc317736e84475a234ce37832466ee2b1f9c62f448c8a665b4f3` matches the screen. Local comparison confirmed all 42 runtime streams and statuses, the 13 CLI outcomes and both guest native hashes against Jammy C5. Inspect the exported records without rebooting. Keep PA-001–006 and KRM-005/006/007 open pending their separate gates.
+
+## Final acceptance
+
+On 2026-12-20 Niri (@notniri) reported DeepSeek’s independent **READY FOR OWNER ACCEPTANCE** verdict and granted final PA-C acceptance for `e2a20acf43f6f3cc9d4981071581b250663342c4`. The review reported 0 CRITICAL, 0 HIGH, 0 MEDIUM and 2 LOW findings. Counts in the execution sections describe owner runs and local checks. No additional independent test runs are inferred from the verdict.
+
+- LOW-1 addressed in [PROVENANCE](PROVENANCE.md). Initial preparation limits, later execution and temporary package download permission, offline completion and acceptance are recorded separately.
+- LOW-2 addressed by the [C5 replay instructions](#replacement-c5-portability). The preserved checker and evidence are unchanged.
+- D-4 and D-5 remain **open as conditionally accepted scope limitations**. Concurrent source-tree mutation is excluded from the Alpha security model. Reassess before expanding that model. Reassess Linux linker flags before adding any OS or linker.
+
+PA-C is closed for this snapshot only. No universal CPU, kernel or glibc minimum follows. PA-001–006 and KRM-005/006/007 remain open. Release artifacts require their own verification and approval. Only [PA-D planning](PA-D.md) is authorized.

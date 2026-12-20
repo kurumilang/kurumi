@@ -1,10 +1,12 @@
-# Kurumi · PA-C replacement source freeze
+# Kurumi · PA-C accepted · PA-D planning only
+
+Niri (@notniri) closed [PA-C](PA-C.md#final-acceptance) on 2026-12-20 for `e2a20acf43f6f3cc9d4981071581b250663342c4`. DeepSeek returned **READY FOR OWNER ACCEPTANCE** with two LOW documentation findings and no CRITICAL, HIGH or MEDIUM findings. LOW-1 records the later VM authorization and completion. LOW-2 documents the [C5 locale requirement](PA-C.md#replacement-c5-portability). Preserve all evidence, including failed probes, stopped containers and the unchanged review scripts.
+
+[Replacement C2](PA-C.md#replacement-c2-verification-and-c3-reference) verified for e2a20ac, 810/810. C3 verified (57/57 isolated, 11/11 Arch). [C4 verified](PA-C.md#replacement-c4-behavior), 309/309. [C5 verified](PA-C.md#replacement-c5-portability), 42/42 hardened ELFs, 126/126 executions and negative controls. Niri (@notniri) accepted C5 and authorized the verified Ubuntu 22.04.5 ISO and offline VM. Owner-acquired media verified (16/16 and local gpgv replay). Owner-run provisioning and offline precheck complete (guest screenshot, QEMU exit 0). Temporary NAT is over. Guest screen reported 42/42 ELF checks passed, QEMU exited 0. Guest screen reported 13/13 CLI checks passed. Both shutdown records verified (exit 0, empty stderr). All 247 guest log hashes matched. See the [VM review package](PA-C.md#replacement-vm-review). Temporary guest network permission expired.
 
 Niri (@notniri) accepted D-1 through D-3 following DeepSeek’s conditional pass and local [follow-up](PA-C.md#independent-review-disposition). D-4 and D-5 are accepted Alpha scope limitations. Revisit concurrent mutation before expanding the security model and Linux-specific flags before OS or linker expansion.
 
-Authorized from PA-B 16794dc2994e89e5b10d9f9027d4c0bdf8151628: commit only the two CLI fixes, tests and PA-C documentation, freeze the new source, then run [C2–C5](PA-C.md#replacement-candidate-gates) sequentially with independent checks between stages. Stop on failure. Preserve the separate replacement manifests and all historical evidence under ~/.local/share/kurumi-evidence/, including failed probes. Exclude AGENTS.md and local skills.
-
-Only the matching qemu-ui-opengl addition is approved. Verify SDL after installation. ISO, VM, PA-D and publication remain unauthorized. PA-001–006 and KRM-005/006/007 remain open.
+**Next decision.** [PA-D plan](PA-D.md) only. No implementation, commit, signing, push or publication is authorized. PA-001–006 and KRM-005/006/007 remain open. The tested glibc 2.35 environment does not finalize the release floor.
 
 ## PA-B accepted · historical
 

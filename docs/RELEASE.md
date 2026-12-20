@@ -4,6 +4,8 @@
 
 **PA-B accepted by Niri (@notniri).** [The snapshot](PA-B.md) records both scanner results, native provenance and the preliminary redistribution review. The [notice draft](DEPENDENCIES.md) lists the required companion license files. PA-001 and PA-004 remain open. Repeat both audits at PA-F with fresh data and remediated tools where feasible. The accepted gates below are unchanged.
 
+**PA-C accepted by Niri (@notniri).** [Compatibility evidence](PA-C.md#final-acceptance) covers the tested snapshot. PA-002 and PA-003 remain open for the final artifacts. [PA-D](PA-D.md) is at planning only.
+
 ## Release identity and scope
 
 | Property | Contract |
