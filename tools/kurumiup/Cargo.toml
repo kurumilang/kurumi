@@ -1,0 +1,17 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "kurumiup"
+version = "0.1.0-alpha.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+default-run = "kurumiup"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs", "process"] }

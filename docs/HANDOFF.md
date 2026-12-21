@@ -1,4 +1,16 @@
-# Kurumi · PA-C accepted · PA-D planning only
+# Kurumi · PA-F1 decision pending · freeze pending
+
+**Current** · [F1 decision brief](PA-F1-decision.md). Network results technically accepted. Niri (@notniri) approved [kurumilang/kurumi](PA-F1-decision.md#release-repository-decision--2026-12-21). Four exact initial trust inputs accepted. Enforceable ref controls and actual Kurumi certificate match pending. No F2.
+
+Stay private on GitHub Free. [Owner decisions and trust steps](PA-F1-decision.md#owner-decision-packet--free-organization-plan) and [PA-004 report](LICENSE-INVENTORY.md#pa-004-review-report) are proposals. Separate owner decisions required for public visibility and protection activation. Local history review recorded below. No Kurumi release authority enabled.
+
+Niri (@notniri) is sole release authority. Keep independent technical audits without a second human vote. Rust and bootstrap changes bind time, selection and signer constraints while remaining disabled. [First trust procedure](PA-F1-decision.md#independent-trust-ceremony--completed) uses the independently signed Arch package. Niri (@notniri) reported native ownership and signed Arch v16 comparison passed. Four digests match the correction manifest. The owner approved these exact hashes only. See the [candidate and privacy decision](PA-F1-decision.md#candidate-inventory-and-privacy-disposition). The local privacy review under ~/.local/share/kurumi-evidence/pa-f1-privacy.VSmOhnse/ found personal paths and attribution metadata. Resolve disclosures before publication. Recheck the final delta. No Git history changes or F2.
+
+**Historical** · [F1 preparation lab](PA-F1-lab.md) · launcher and link fixtures only. Network acquisition, real verification and fresh scans blocked. No F2 approval.
+
+F1 network follow-up · 2026-12-21. Owner-terminal helper ~/.local/share/kurumi-evidence/pa-f1-network.ogbo78Ww/f1.py (SHA-256 9ad06669d0e6ff56497ea204101eee65435f2c121e0546c705c101a74f0cc34a). Sandbox IPv4 and IPv6 socket creation returned EPERM before DNS. The locally removed libcrypto-awslc.so.1 was recovered for cargo-audit only from a pinned signed Arch cache without installation. Both adapters passed on the old RustSec snapshot. Await a user-terminal run and review its fresh manifest, network results and trust prerequisites. The [upstream KMS procedure](https://docs.sigstore.dev/cosign/system_config/installation/) checks the Cosign publisher, not Kurumi keyless identity. The v16 pin plus CDN and GitHub agreement cannot confer independent owner trust. MEDIUM-1, PA-001 and PA-004 remain open. No F2.
+
+2026-12-21 follow-up result · pa-f1-net-20261221T140300Z-q3_4hgba verified 62/62. Both RustSec and OSV scans passed for each workspace. The helper's artifact.pub pin transcription error blocked Cosign. See ~/.local/share/kurumi-evidence/pa-f1-network.ogbo78Ww/fix/RESULT.md and SHA256SUMS. Corrected the pin from earlier signed targets in a separate copy. Reused downloaded evidence offline. OpenSSL KMS, Cosign v3.1.7 KMS and upstream keyless verification passed. Wrong bytes, identity and issuer rejected. No need to rerun the original script. Both deprecated flags retained. Independent initial owner trust, final frozen scans, Kurumi signatures and clean host acceptance remain open. No F2.
 
 Niri (@notniri) closed [PA-C](PA-C.md#final-acceptance) on 2026-12-20 for `e2a20acf43f6f3cc9d4981071581b250663342c4`. DeepSeek returned **READY FOR OWNER ACCEPTANCE** with two LOW documentation findings and no CRITICAL, HIGH or MEDIUM findings. LOW-1 records the later VM authorization and completion. LOW-2 documents the [C5 locale requirement](PA-C.md#replacement-c5-portability). Preserve all evidence, including failed probes, stopped containers and the unchanged review scripts.
 
@@ -6,7 +18,11 @@ Niri (@notniri) closed [PA-C](PA-C.md#final-acceptance) on 2026-12-20 for `e2a20
 
 Niri (@notniri) accepted D-1 through D-3 following DeepSeek’s conditional pass and local [follow-up](PA-C.md#independent-review-disposition). D-4 and D-5 are accepted Alpha scope limitations. Revisit concurrent mutation before expanding the security model and Linux-specific flags before OS or linker expansion.
 
-**Next decision.** [PA-D plan](PA-D.md) only. No implementation, commit, signing, push or publication is authorized. PA-001–006 and KRM-005/006/007 remain open. The tested glibc 2.35 environment does not finalize the release floor.
+**PA-D decision.** On 2026-12-20 Niri (@notniri) accepted [PA-D1–D5 technically](PA-D.md#technical-acceptance) after DeepSeek returned READY FOR OWNER ACCEPTANCE (0 CRITICAL, 0 HIGH, 2 MEDIUM, 2 LOW). Baseline c736c11 plus the recorded D3 overlay and D4 staging. Preserve both builds and ~/.local/share/kurumi-evidence/pa-d5.M70JcXet/REVIEW.md. PA-F must qualify the changed compiler and capture complete maps for both builds. Script identities and scan limitations are documented. No legal acceptance. PA-001–006 and KRM-005/006/007 stay open, including PA-004’s six manifest-only checks and GCC/glibc obligations.
+
+**Current decision.** Niri (@notniri) accepted [PA-E technically](PA-E.md#technical-closure) on 2026-12-21 following DeepSeek’s READY FOR OWNER ACCEPTANCE. Follow-up 63/63, corrections 49/49, prior debug and release 37/37 each. LOW-6 table placement corrected. LOW-4 remains documented. Production trust stays disabled.
+
+**Next decision.** Niri (@notniri) accepted F1 inventory, the Jammy baseline, independent manager Alpha version, GitHub Actions keyless, release.yml and the exact GitHub issuer. See [F1 preparation](PA-F1-preparation.md). Four targeted fixture cases passed. Cosign 3.1.7 is a candidate only. Resolve PA-001/004, repository and signer, verifier and roots, immutable launcher, map instrumentation and commit before freeze. All prior gates and MEDIUM-1–3 remain open. F2 is unauthorized.
 
 ## PA-B accepted · historical
 

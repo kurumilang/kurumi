@@ -1,0 +1,46 @@
+#!/bin/sh
+# Place an identical copy in each private run beside its empty links/ directory.
+set -eu
+export LC_ALL=C
+driver=/usr/bin/gcc
+self=$(readlink -f "$0")
+root=$(dirname "$self")/links
+test -d "$root" && test ! -L "$root" || exit 111
+dir=$(mktemp -d "$root/link.XXXXXXXX")
+printf '%s\0' "$@" >"$dir/argv"
+pwd -P >"$dir/cwd"
+sha256sum "$self" "$driver" /usr/bin/ld.bfd >"$dir/tools"
+out= need=no link=yes
+for arg do
+    if test "$need" = yes; then
+        test -n "$arg" || exit 112
+        out=$arg
+        need=no
+        continue
+    fi
+    case "$arg" in
+        -o) test -z "$out" || exit 112; need=yes ;;
+        -c|-S|-E|-M|-MM|--version|-dump*|-print-*) link=no ;;
+        @*|*,@*|*-Map*|-Wl,-M|-Xlinker|-o?*|--output*|-fuse-ld=gold|-fuse-ld=lld|-fuse-ld=mold) exit 112 ;;
+    esac
+done
+test "$need" = no || exit 112
+if test "$link" = no; then
+    echo nonlink >"$dir/kind"
+    status=0
+    "$driver" "$@" || status=$?
+    echo "$status" >"$dir/status"
+    exit "$status"
+fi
+test -n "$out" || out=a.out
+echo link >"$dir/kind"
+realpath -m -- "$out" >"$dir/path"
+status=0
+"$driver" "$@" "-Wl,-Map,$dir/raw.map" || status=$?
+echo "$status" >"$dir/status"
+test "$status" = 0 || exit "$status"
+test -s "$out" && test ! -L "$out" && test -s "$dir/raw.map" || exit 113
+grep -qx 'Linker script and memory map' "$dir/raw.map"
+grep -q '^OUTPUT(' "$dir/raw.map"
+sha256sum <"$out" >"$dir/elf.sha256"
+(cd "$dir"; sha256sum argv cwd tools kind path status raw.map elf.sha256 >record)

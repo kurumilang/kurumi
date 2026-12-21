@@ -1,0 +1,11 @@
+Kurumi
+Copyright (c) 2026 Kurumi contributors
+
+SPDX-License-Identifier: MIT OR Apache-2.0
+
+Kurumi's original code is available at your choice under the MIT License
+(see LICENSE-MIT) or the Apache License, Version 2.0 (see LICENSE-APACHE).
+
+Third-party material retains its own terms. See THIRD-PARTY-NOTICES.md,
+docs/DEPENDENCIES.md and the accompanying license files. The choice above
+does not relicense those components.
