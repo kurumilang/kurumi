@@ -1,6 +1,8 @@
 # Kurumi · PA-F1 decision pending · freeze pending
 
-**Current** · [F1 decision brief](PA-F1-decision.md). Network results technically accepted. Niri (@notniri) approved [kurumilang/kurumi](PA-F1-decision.md#release-repository-decision--2026-12-21). Four exact initial trust inputs accepted. Enforceable ref controls and actual Kurumi certificate match pending. No F2.
+**Current** · Private push accepted at 4270b85a50452b3c25ab9d05f09811c15ad569fa. [Split F1–F4 order](PA-F.md#approved-split--scope-and-invalidation) and [local recipe](../tools/release/README.md) prepared against that baseline. No source freeze or hosted execution. Reconcile the final delta, toolchain and transport before freeze. Separate commit, push and F2 authority required.
+
+**Earlier decisions** · [F1 decision brief](PA-F1-decision.md). Network results technically accepted. Niri (@notniri) approved [kurumilang/kurumi](PA-F1-decision.md#release-repository-decision--2026-12-21). Four exact initial trust inputs accepted. Enforceable ref controls and actual Kurumi certificate match pending. No F2.
 
 Stay private on GitHub Free. [Owner decisions and trust steps](PA-F1-decision.md#owner-decision-packet--free-organization-plan) and [PA-004 report](LICENSE-INVENTORY.md#pa-004-review-report) are proposals. Separate owner decisions required for public visibility and protection activation. Local history review recorded below. No Kurumi release authority enabled.
 

@@ -1,13 +1,16 @@
-name: Kurumi release preflight
-# PA-F1 only. No checkout, build, third-party actions, OIDC or release writes.
-# KURUMI_RECORD_SHA256 mirrors the owner's external qualification record.
-# It prevents accidental substitution, but is mutable and grants no authority.
-# Record = compact sorted ASCII JSON, no trailing LF. Asset rows in contract order.
+name: Kurumi release verification
+# No checkout, build, publication or candidate execution. See docs/PA-F.md.
 on:
   workflow_dispatch:
     inputs:
+      phase:
+        description: Select a single operation
+        type: choice
+        options: [check, probe, sign]
+        default: check
+        required: true
       record:
-        description: Owner-reviewed qualification JSON for the exact tested artifact
+        description: Canonical owner-reviewed source or qualification JSON
         required: true
         type: string
 
@@ -24,11 +27,15 @@ jobs:
       contents: read
       actions: read
     steps:
-      - name: Check the owner, protected tag, workflow and immutable tested bytes
+      - &verify
+        name: Bind owner, protected source and phase-specific record
         shell: bash
         env:
+          PHASE: ${{ inputs.phase }}
+          APPROVAL: ${{ secrets.KURUMI_APPROVED_RUN }}
           TOKEN: ${{ github.token }}
           RECORD: ${{ inputs.record }}
+          PROBE_DIGEST: ${{ vars.KURUMI_PROBE_SHA256 }}
           EXPECTED: ${{ vars.KURUMI_RECORD_SHA256 }}
           REPO_ID: ${{ github.repository_id }}
           ACTOR_ID: ${{ github.actor_id }}
@@ -67,11 +74,13 @@ jobs:
           r = json.loads(raw)
           require(json.dumps(r, sort_keys=True, separators=(",", ":")).encode() == raw,
                   "noncanonical or duplicate fields")
-          for key in ("artifact_id", "run_id", "attempt", "expires"):
-              require(type(r[key]) is int and r[key] > 0, "invalid numeric selector")
-          for key in ("recipe_sha256", "evidence_sha256", "transport_sha256"):
-              require(re.fullmatch("[0-9a-f]{64}", r[key]) and int(r[key], 16), "invalid digest")
-          require(r["attempt"] == 1 and time.time() < r["expires"], "stale qualification")
+          phase = e["PHASE"]
+          require(phase in ("probe", "check", "sign") and r["phase"] == phase, "phase")
+          require(type(r["expires"]) is int and time.time() < r["expires"], "stale record")
+          if e["GITHUB_JOB"] != "preflight":
+              require(e["GITHUB_JOB"] == phase and phase != "check"
+                      and e.pop("APPROVAL") == f"{phase}:{e['GITHUB_RUN_ID']}:{sha(raw)}",
+                      "missing one-run owner approval")
 
           # Only fixed API routes and validated integer IDs. Never forward a token manually.
           gh_env = {"GH_TOKEN": e["TOKEN"], "PATH": e["PATH"], "HOME": e["HOME"],
@@ -85,6 +94,11 @@ jobs:
               return result if binary else json.loads(result)
 
           def check_ref():
+              live = json.loads(subprocess.check_output(["gh", "api", "repos/" + repo], env=gh_env,
+                                                        stderr=subprocess.DEVNULL))
+              require(live["visibility"] == "public" and live["private"] is False
+                      and not live["fork"] and live["full_name"] == repo
+                      and str(live["id"]) == e["REPO_ID"], "live repository")
               obj = api("git/ref/" + ref[5:])["object"]
               require(obj["sha"] == r["tag_oid"], "tag changed")
               if obj["type"] == "tag":
@@ -96,6 +110,32 @@ jobs:
           check_ref()
           tree = api("git/commits/" + commit)["tree"]["sha"]
           workflow_hash = sha(api(f"contents/{path}?ref={commit}", True))
+          source = dict(phase=phase, repository=repo, repository_id=e["REPO_ID"],
+                        owner_id=e["ACTOR_ID"], commit=commit, tree=tree, ref=ref,
+                        tag_oid=r["tag_oid"], workflow_sha256=workflow_hash,
+                        signer="https://github.com/" + workflow, issuer=issuer, expires=r["expires"])
+          require(all(r.get(k) == value for k, value in source.items()), "source mismatch")
+          print("Review", phase, commit, tree, sha(raw), e["GITHUB_RUN_ID"])
+
+          def stage(name, data):
+              if e["GITHUB_JOB"] != "preflight":
+                  with (Path(e["RUNNER_TEMP"]) / name).open("xb") as f:
+                      f.write(data)
+
+          if phase == "probe":
+              require(r == source, "probe accepts source fields only")
+              stage("challenge", b"kurumi-public-identity-probe-v1\n")
+              raise SystemExit(0)
+
+          require(re.fullmatch("[0-9a-f]{64}", r["probe_evidence_sha256"])
+                  and int(r["probe_evidence_sha256"], 16)
+                  and r["probe_evidence_sha256"] == e["PROBE_DIGEST"], "unaccepted probe")
+          for key in ("artifact_id", "run_id", "attempt", "expires"):
+              require(type(r[key]) is int and r[key] > 0, "invalid numeric selector")
+          for key in ("recipe_sha256", "evidence_sha256", "transport_sha256"):
+              require(re.fullmatch("[0-9a-f]{64}", r[key]) and int(r[key], 16), "invalid digest")
+          require(r["attempt"] == 1 and time.time() < r["expires"], "stale qualification")
+
           run = api(f"actions/runs/{r['run_id']}")
           require(run["repository"]["id"] == run["head_repository"]["id"] == int(e["REPO_ID"])
                   and run["head_sha"] == commit and run["head_branch"] == "main"
@@ -142,16 +182,13 @@ jobs:
                       data = z.read(item)
                       require(len(data) == item.file_size, "short member")
                       rows.append([role, name, len(data), sha(data)])
-                      if name in (names[0], names[5], names[7]):
+                      if name in (names[0], names[5], helper, names[7]):
                           small[name] = data
 
           # Exact equality binds every tested byte to the independently retained record.
-          expected = {k: r[k] for k in ("artifact_id", "run_id", "attempt", "tag_oid", "expires",
+          expected = {k: r[k] for k in ("artifact_id", "run_id", "attempt", "probe_evidence_sha256",
                                         "recipe_sha256", "evidence_sha256", "transport_sha256")}
-          expected.update(repository=repo, repository_id=e["REPO_ID"], owner_id=e["ACTOR_ID"],
-                          commit=commit, tree=tree, ref=ref, workflow_sha256=workflow_hash,
-                          signer="https://github.com/" + workflow, issuer=issuer, compiler=v,
-                          manager=m, target=target, assets=rows)
+          expected.update(source, compiler=v, manager=m, target=target, assets=rows)
           require(r == expected, "qualification tuple or tested payload changed")
           checks = "".join(f"{h}  {n}\n" for _, n, _, h in rows[:5])
           header = f"kurumi-release-v1\n{v}\n{m}\n{target}\n{commit}\n"
@@ -163,16 +200,67 @@ jobs:
           require(small[names[7]] == desc.encode(), "helper binding")
           check_ref()
           require(time.time() < r["expires"], "expired during checks")
-          print("Preflight only", commit, tree, sha(raw), e["GITHUB_RUN_ID"], e["GITHUB_RUN_ATTEMPT"])
+          for name in (names[5], helper, names[7]):
+              stage(name, small[name])
+          stage("checked.sha256", "".join(f"{sha(small[n])}  {n}\n"
+                                         for n in (names[5], helper, names[7])).encode())
           PY
 
-      # A dispatch and mutable repository settings cannot attest effective rules,
-      # owner approval, real certificate SAN/issuer, or offline verification.
-      # Future separately approved sign and publish jobs must each repeat these
-      # byte checks, bind this run, and use distinct protected owner environments.
-      # Verify both helper bundles and the checksum bundle, freeze signed bytes,
-      # qualify MEDIUM-1/2/3, then verify draft and public assets by ID and SHA-256.
-      - name: Deny promotion while production gates are open
+  probe:
+    needs: preflight
+    if: inputs.phase == 'probe' && github.event.repository.visibility == 'public'
+    environment: certificate-probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - *verify
+      - &cosign
+        name: Verify the pinned Cosign executable
+        shell: bash
         run: |
-          echo "::error::Preflight only. Signing and publication are disabled."
-          exit 1
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --proto '=https' --proto-redir '=https' --max-time 90 \
+            https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64 -o cosign
+          echo '51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe  cosign' | sha256sum -c -
+          chmod 500 cosign
+      - name: F4a fixed public challenge only
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          printf 'kurumi-public-identity-probe-v1\n' | cmp - challenge
+          ./cosign sign-blob --yes --bundle probe.sigstore.json challenge
+          sha256sum challenge probe.sigstore.json
+          base64 -w0 probe.sigstore.json
+          echo
+
+  sign:
+    needs: preflight
+    if: inputs.phase == 'sign' && github.event.repository.visibility == 'public'
+    environment: signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - *verify
+      - *cosign
+      - name: F4b sign only the three qualified inputs, never publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          helper=kurumi-manual-0.1.0-alpha.1-x86_64-unknown-linux-gnu
+          for name in SHA256SUMS "$helper" "$helper.release.v1"; do
+            sha256sum --quiet -c checked.sha256
+            ./cosign sign-blob --yes --bundle "$name.sigstore.json" "$name"
+            sha256sum "$name" "$name.sigstore.json"
+            base64 -w0 "$name.sigstore.json"
+            echo
+          done

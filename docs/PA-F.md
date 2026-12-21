@@ -1,12 +1,20 @@
 # PA-F · Public Alpha candidate qualification plan
 
-**Plan accepted. Only [F1 inventory and decisions](PA-F1.md) authorized. Final freeze pending.** [PA-E technical acceptance](PA-E.md#technical-closure) leaves [all release gates](RELEASE.md#mandatory-release-gates) open. The owner must approve F2 and later execution separately. Obtain separate authorization for new dependencies, system packages, external services, spending, signing, transparency submission, commits, pushes and publication. PA-G requires its own decision.
+**Plan accepted. Local F1 preparation authorized. Final freeze pending.** [PA-E technical acceptance](PA-E.md#technical-closure) leaves [all release gates](RELEASE.md#mandatory-release-gates) open. The owner must approve F2 and later execution separately. Obtain separate authorization for new dependencies, system packages, external services, spending, signing, transparency submission, commits, pushes and publication. PA-G requires its own decision.
 
 ## Before final freeze
 
 Repository and workflow selected. Resolve enforcement of the immutable ref policy with Niri (@notniri). Record the exact certificate identity and OIDC issuer, approved Cosign version and executable SHA-256, independently provisioned trusted root digest, expiry, clock rules, certificate and transparency evidence, rotation and compromise response. Niri (@notniri) approved GitHub Actions keyless, release.yml and `https://token.actions.githubusercontent.com`. See [F1 preparation](PA-F1-preparation.md) for the outstanding decisions. The [exact verifier and trust baseline](PA-F1-decision.md#independent-initial-trust--accepted) is approved. The Kurumi certificate identity remains unapproved. Never infer these from artifacts or accept patterns. Keep production disabled until reviewed inputs are available. If signing needs a hosted workflow, agree on the authorization and immutable source transport before scheduling it.
 
 ## Stage order and authorization
+
+### Approved split · scope and invalidation
+
+This order supersedes the earlier linear schedule. F1 freezes source and recipes. F2/F3 first qualify only the compiler and independent inputs. F4a authenticates a fixed challenge. The deferred F2/F3 gates then cover both independent complete tool builds and the exact packages. Only F4b may sign the qualified production bytes. Neither probe nor qualification grants publication rights. See the [local recipe](../tools/release/README.md).
+
+Before visibility changes, clear the privacy review of the complete outgoing history, hosted data and logs, the source redistribution review including PA-004, and security review. Obtain separate consent to go public, enable and test effective protections, create the immutable tag after freeze, and disclose the probe publicly. Never send private data to Sigstore. The sole owner reviews the exact source and run. Independent technical audits remain mandatory.
+
+A change to C, tree, workflow, tools, dependencies, selection, recipes, maps or artifact bytes invalidates downstream evidence. Stop, re-freeze and repeat affected gates. Never retarget an existing tag. PA-001–006, KRM-005/006/007 and MEDIUM-1/2/3 remain open. PA-004 requires separate legal acceptance.
 
 ### F1 · Candidate inputs and readiness
 
@@ -30,7 +38,11 @@ For **PA-001**, scan both final locks with approved cargo-audit and OSV-Scanner 
 
 For **PA-004**, reconcile final maps and actual archive contents with PA-D and Kurumiup inventories. Separate tools from distributed code, static and dynamic components and generated-program obligations. Include Rust std, Cranelift, embedded runtime, GCC startup objects and libgcc, glibc, sysroot contributions and helper dependencies. Obtain review of six manifest-only cases, GCC Runtime Library Exception and glibc LGPL 6(b). Verify both project licenses, notices, attribution, applicable source or relinking obligations and independent reviewer access to license evidence. Unresolved legal issues block publication.
 
-### F4 · Actual artifact authentication
+### F4a · Public challenge and deferred qualification
+
+After the source-only checks, authenticate the probe independently offline against the predeclared SAN, issuer and roots. Reconcile authenticated provenance against C and the exact workflow, repository ID, ref and run. Reject missing evidence, wrong issuer, wrong identity, tampering and network fallback. Obtain owner acceptance of the observed match before any production rendering. Repeat F2/F3 for the deferred tools in both roots, including full link maps, ABI, security, licenses and final package checks. No production signing before acceptance of those results.
+
+### F4b · Actual artifact authentication
 
 **MEDIUM-1 / PA-006.** After separate signing authorization, sign the frozen checksum manifest and preserve its bundle. An independent verifier must authenticate the manifest before trusting hashes and authenticate the script and manager before first execution. Require the exact approved pins, bundle, certificate, timestamp and transparency evidence offline. Reject wrong identity and issuer separately, wrong roots or verifier, expired policy, invalid clock, altered records, payloads or bundles, duplicate names, missing tools and online fallback. Record actual arguments, clock, digests, network controls, streams and statuses without credentials.
 
