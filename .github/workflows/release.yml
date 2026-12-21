@@ -1,0 +1,178 @@
+name: Kurumi release preflight
+# PA-F1 only. No checkout, build, third-party actions, OIDC or release writes.
+# KURUMI_RECORD_SHA256 mirrors the owner's external qualification record.
+# It prevents accidental substitution, but is mutable and grants no authority.
+# Record = compact sorted ASCII JSON, no trailing LF. Asset rows in contract order.
+on:
+  workflow_dispatch:
+    inputs:
+      record:
+        description: Owner-reviewed qualification JSON for the exact tested artifact
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: kurumi-release
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check the owner, protected tag, workflow and immutable tested bytes
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+          RECORD: ${{ inputs.record }}
+          EXPECTED: ${{ vars.KURUMI_RECORD_SHA256 }}
+          REPO_ID: ${{ github.repository_id }}
+          ACTOR_ID: ${{ github.actor_id }}
+          TRIGGER: ${{ github.triggering_actor }}
+          PROTECTED: ${{ github.ref_protected }}
+          VISIBILITY: ${{ github.event.repository.visibility }}
+        run: |
+          python3 -I - <<'PY'
+          import hashlib, json, os, re, resource, stat, subprocess, tempfile, time, zipfile
+          from pathlib import Path
+
+          e = os.environ
+          repo = "kurumilang/kurumi"
+          v, m = "0.1.0-alpha.1", "0.1.0-alpha.1"
+          target = "x86_64-unknown-linux-gnu"
+          ref = "refs/tags/v" + v
+          path = ".github/workflows/release.yml"
+          workflow = f"{repo}/{path}@{ref}"
+          commit = e["GITHUB_SHA"]
+          issuer = "https://token.actions.githubusercontent.com"
+          sha = lambda b: hashlib.sha256(b).hexdigest()
+
+          def require(ok, reason):
+              if not ok:
+                  raise SystemExit("Rejected: " + reason)
+
+          require(e["GITHUB_REPOSITORY"] == repo and e["GITHUB_SERVER_URL"] == "https://github.com"
+                  and e["GITHUB_EVENT_NAME"] == "workflow_dispatch" and e["VISIBILITY"] == "public"
+                  and e["GITHUB_ACTOR"] == e["TRIGGER"] == "notniri"
+                  and e["GITHUB_RUN_ATTEMPT"] == "1", "repository, owner or rerun")
+          require(e["GITHUB_REF"] == ref and e["PROTECTED"] == "true"
+                  and e["GITHUB_WORKFLOW_REF"] == workflow and e["GITHUB_WORKFLOW_SHA"] == commit,
+                  "tag or workflow context")
+          raw = e["RECORD"].encode("ascii")
+          require(sha(raw) == e["EXPECTED"], "missing or changed external record")
+          r = json.loads(raw)
+          require(json.dumps(r, sort_keys=True, separators=(",", ":")).encode() == raw,
+                  "noncanonical or duplicate fields")
+          for key in ("artifact_id", "run_id", "attempt", "expires"):
+              require(type(r[key]) is int and r[key] > 0, "invalid numeric selector")
+          for key in ("recipe_sha256", "evidence_sha256", "transport_sha256"):
+              require(re.fullmatch("[0-9a-f]{64}", r[key]) and int(r[key], 16), "invalid digest")
+          require(r["attempt"] == 1 and time.time() < r["expires"], "stale qualification")
+
+          # Only fixed API routes and validated integer IDs. Never forward a token manually.
+          gh_env = {"GH_TOKEN": e["TOKEN"], "PATH": e["PATH"], "HOME": e["HOME"],
+                    "GH_NO_UPDATE_NOTIFIER": "1"}
+          def api(route, binary=False):
+              args = ["gh", "api", f"repos/{repo}/{route}"]
+              if binary:
+                  args += ["-H", "Accept: application/vnd.github.raw+json"]
+              result = subprocess.check_output(args, env=gh_env,
+                                               stderr=subprocess.DEVNULL)
+              return result if binary else json.loads(result)
+
+          def check_ref():
+              obj = api("git/ref/" + ref[5:])["object"]
+              require(obj["sha"] == r["tag_oid"], "tag changed")
+              if obj["type"] == "tag":
+                  obj = api("git/tags/" + obj["sha"])["object"]
+              require(obj["type"] == "commit" and obj["sha"] == commit, "tag target")
+              main = api("branches/main")
+              require(main["protected"] is True and main["commit"]["sha"] == commit, "main moved")
+
+          check_ref()
+          tree = api("git/commits/" + commit)["tree"]["sha"]
+          workflow_hash = sha(api(f"contents/{path}?ref={commit}", True))
+          run = api(f"actions/runs/{r['run_id']}")
+          require(run["repository"]["id"] == run["head_repository"]["id"] == int(e["REPO_ID"])
+                  and run["head_sha"] == commit and run["head_branch"] == "main"
+                  and run["event"] in ("push", "workflow_dispatch") and run["run_attempt"] == 1
+                  and run["status"] == "completed" and run["conclusion"] == "success",
+                  "unqualified run")
+          route = f"actions/artifacts/{r['artifact_id']}"
+          artifact = api(route)
+          require(artifact["id"] == r["artifact_id"] and artifact["expired"] is False
+                  and artifact["workflow_run"]["id"] == run["id"] == r["run_id"]
+                  and artifact["workflow_run"]["head_sha"] == commit
+                  and artifact["digest"] == "sha256:" + r["transport_sha256"]
+                  and 0 < artifact["size_in_bytes"] <= 420 * 1024**2, "artifact binding")
+
+          helper = f"kurumi-manual-{m}-{target}"
+          # Flat transport only. Launcher is separate from both distribution contracts.
+          names = ["release.v1", f"kurumiup-{m}.sh", f"kurumiup-{m}-{target}",
+                   f"kurumi-{v}-source.tar.gz", f"kurumi-{v}-{target}.tar.gz",
+                   "SHA256SUMS", helper, helper + ".release.v1", "kurumi-launch"]
+          roles = ["descriptor", "bootstrap", "manager", "source", "binary",
+                   "checksums", "helper", "helper-metadata", "launcher"]
+          limits = [512, 64, 65536, 65536, 131072, 4, 65536, 4, 65536]
+          rows, small = [], {}
+          with tempfile.TemporaryDirectory() as tmp:
+              archive = Path(tmp) / "tested.zip"
+              cap = artifact["size_in_bytes"]
+              resource.setrlimit(resource.RLIMIT_FSIZE, (cap, cap))
+              with archive.open("xb") as out:
+                  subprocess.run(["gh", "api", f"repos/{repo}/{route}/zip"], check=True,
+                                 stdout=out, stderr=subprocess.DEVNULL,
+                                 env=gh_env)
+              with archive.open("rb") as f:
+                  require(archive.stat().st_size == artifact["size_in_bytes"]
+                          and hashlib.file_digest(f, "sha256").hexdigest() == r["transport_sha256"],
+                          "transport changed")
+              with zipfile.ZipFile(archive) as z:
+                  require(sorted(z.namelist()) == sorted(names), "missing, extra or duplicate member")
+                  for role, name, cap in zip(roles, names, limits, strict=True):
+                      item = z.getinfo(name)
+                      require(item.orig_filename == name and 0 < item.file_size <= cap * 1024
+                              and stat.S_IFMT(item.external_attr >> 16) in (0, stat.S_IFREG)
+                              and item.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                              and not item.flag_bits & 1, "unsafe transport member")
+                      data = z.read(item)
+                      require(len(data) == item.file_size, "short member")
+                      rows.append([role, name, len(data), sha(data)])
+                      if name in (names[0], names[5], names[7]):
+                          small[name] = data
+
+          # Exact equality binds every tested byte to the independently retained record.
+          expected = {k: r[k] for k in ("artifact_id", "run_id", "attempt", "tag_oid", "expires",
+                                        "recipe_sha256", "evidence_sha256", "transport_sha256")}
+          expected.update(repository=repo, repository_id=e["REPO_ID"], owner_id=e["ACTOR_ID"],
+                          commit=commit, tree=tree, ref=ref, workflow_sha256=workflow_hash,
+                          signer="https://github.com/" + workflow, issuer=issuer, compiler=v,
+                          manager=m, target=target, assets=rows)
+          require(r == expected, "qualification tuple or tested payload changed")
+          checks = "".join(f"{h}  {n}\n" for _, n, _, h in rows[:5])
+          header = f"kurumi-release-v1\n{v}\n{m}\n{target}\n{commit}\n"
+          header += "".join(f"{size} {n}\n" for _, n, size, _ in rows[1:5])
+          require(small[names[5]] == checks.encode() and small[names[0]].startswith(header.encode()),
+                  "compiler manifest or selection")
+          _, _, size, digest = rows[6]
+          desc = f"kurumi-manual-release-v1\n{m}\n{target}\n{commit}\n{r['expires']}\n{size} {digest} {helper}\n"
+          require(small[names[7]] == desc.encode(), "helper binding")
+          check_ref()
+          require(time.time() < r["expires"], "expired during checks")
+          print("Preflight only", commit, tree, sha(raw), e["GITHUB_RUN_ID"], e["GITHUB_RUN_ATTEMPT"])
+          PY
+
+      # A dispatch and mutable repository settings cannot attest effective rules,
+      # owner approval, real certificate SAN/issuer, or offline verification.
+      # Future separately approved sign and publish jobs must each repeat these
+      # byte checks, bind this run, and use distinct protected owner environments.
+      # Verify both helper bundles and the checksum bundle, freeze signed bytes,
+      # qualify MEDIUM-1/2/3, then verify draft and public assets by ID and SHA-256.
+      - name: Deny promotion while production gates are open
+        run: |
+          echo "::error::Preflight only. Signing and publication are disabled."
+          exit 1
