@@ -65,7 +65,8 @@ jobs:
 
           require(e["GITHUB_REPOSITORY"] == repo and e["GITHUB_SERVER_URL"] == "https://github.com"
                   and e["GITHUB_EVENT_NAME"] == "workflow_dispatch" and e["VISIBILITY"] == "public"
-                  and e["GITHUB_ACTOR"] == e["TRIGGER"] == "notniri"
+                  and e["ACTOR_ID"] == "283932871"
+                  and e["GITHUB_ACTOR"] and e["GITHUB_ACTOR"] == e["TRIGGER"]
                   and e["GITHUB_RUN_ATTEMPT"] == "1", "repository, owner or rerun")
           require(e["GITHUB_REF"] == ref and e["PROTECTED"] == "true"
                   and e["GITHUB_WORKFLOW_REF"] == workflow and e["GITHUB_WORKFLOW_SHA"] == commit,
@@ -95,6 +96,13 @@ jobs:
               result = subprocess.check_output(args, env=gh_env,
                                                stderr=subprocess.DEVNULL)
               return result if binary else json.loads(result)
+
+          # Only preflight needs to read this run. Privileged jobs also reject all reruns.
+          if e["GITHUB_JOB"] == "preflight":
+              current = api("actions/runs/" + e["GITHUB_RUN_ID"])
+              require(current["id"] == int(e["GITHUB_RUN_ID"]) and current["run_attempt"] == 1
+                      and current["actor"]["id"] == current["triggering_actor"]["id"] == int(e["ACTOR_ID"]),
+                      "dispatch identity")
 
           def check_ref():
               live = json.loads(subprocess.check_output(["gh", "api", "repos/" + repo], env=gh_env,

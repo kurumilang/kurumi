@@ -21,8 +21,8 @@ concurrency:
 jobs:
   transfer:
     if: >-
-      github.repository == 'kurumilang/kurumi' && github.actor == 'notniri' &&
-      github.triggering_actor == 'notniri' && github.run_attempt == '1' &&
+      github.repository == 'kurumilang/kurumi' && github.actor_id == '283932871' &&
+      github.triggering_actor == github.actor && github.run_attempt == '1' &&
       github.ref == 'refs/heads/main' &&
       ((inputs.mode == 'transfer-test' && github.event.repository.private == true) ||
        (inputs.mode == 'qualify' && github.event.repository.private == false && github.ref_protected))
@@ -74,7 +74,8 @@ jobs:
           require(json.dumps(r, sort_keys=True, separators=(",", ":")).encode() == raw, "canonical JSON")
           require(e["GITHUB_SERVER_URL"] == "https://github.com" and e["GITHUB_REPOSITORY"] == repo
                   and e["GITHUB_EVENT_NAME"] == "workflow_dispatch" and e["GITHUB_RUN_ATTEMPT"] == "1"
-                  and e["GITHUB_ACTOR"] == e["TRIGGER"] == "notniri"
+                  and e["ACTOR_ID"] == "283932871"
+                  and e["GITHUB_ACTOR"] and e["GITHUB_ACTOR"] == e["TRIGGER"]
                   and e["GITHUB_REF"] == "refs/heads/main" and (test or e["PROTECTED"] == "true")
                   and e["GITHUB_WORKFLOW_REF"] == f"{repo}/{path}@refs/heads/main"
                   and e["GITHUB_WORKFLOW_SHA"] == commit and re.fullmatch("[0-9a-f]{40}", commit),

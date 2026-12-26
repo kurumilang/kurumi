@@ -35,7 +35,7 @@ def transport(files):
 
 class Workflow(unittest.TestCase):
     def setUp(self):
-        self.source = dict(phase="probe", repository=REPO, repository_id="1", owner_id="2",
+        self.source = dict(phase="probe", repository=REPO, repository_id="1", owner_id="283932871",
                            commit=COMMIT, tree="b"*40, ref=REF, tag_oid=COMMIT,
                            workflow_sha256=sha(WORKFLOW), signer=SIGNER, issuer=ISSUER,
                            expires=2_000_000_000)
@@ -57,9 +57,11 @@ class Workflow(unittest.TestCase):
             "/git/ref/"+REF[5:]: dict(object=dict(sha=COMMIT, type="commit")),
             "/branches/main": dict(protected=True, commit=dict(sha=COMMIT)),
             "/git/commits/"+COMMIT: dict(tree=dict(sha=self.source["tree"])),
+            "/actions/runs/3": dict(id=3, run_attempt=1, actor=dict(id=283932871),
+                                    triggering_actor=dict(id=283932871)),
             "/actions/workflows/6": dict(id=6, state="active", path=PRODUCER),
             "/actions/runs/7": dict(id=7, display_title="Kurumi qualify "+"f"*64, workflow_id=6, path=PRODUCER,
-                                     actor=dict(id=2), triggering_actor=dict(id=2),
+                                     actor=dict(id=283932871), triggering_actor=dict(id=283932871),
                                      repository=dict(id=1), head_repository=dict(id=1),
                                      head_sha=COMMIT, head_branch="main", event="workflow_dispatch",
                                      run_attempt=1, status="completed", conclusion="success"),
@@ -72,7 +74,7 @@ class Workflow(unittest.TestCase):
 
     def response(self, cmd, **kwargs):
         route = cmd[2].removeprefix("repos/"+REPO)
-        if route.startswith("/actions/"):
+        if route.startswith("/actions/") and route != "/actions/runs/3":
             self.assertNotEqual(os.environ["PHASE"], "probe")
         if route.startswith("/contents/"):
             return PRODUCER_BYTES if PRODUCER in route else WORKFLOW
@@ -86,10 +88,10 @@ class Workflow(unittest.TestCase):
         raw = json.dumps(record, sort_keys=True, separators=(",", ":"))
         approval = "" if job == "preflight" else f"{job}:3:{sha(raw.encode())}"
         env = dict(GITHUB_REPOSITORY=REPO, GITHUB_SERVER_URL="https://github.com",
-                   GITHUB_EVENT_NAME="workflow_dispatch", VISIBILITY="public", GITHUB_ACTOR="notniri",
-                   TRIGGER="notniri", GITHUB_RUN_ATTEMPT="1", GITHUB_REF=REF, PROTECTED="true",
+                   GITHUB_EVENT_NAME="workflow_dispatch", VISIBILITY="public", GITHUB_ACTOR="0xniri",
+                   TRIGGER="0xniri", GITHUB_RUN_ATTEMPT="1", GITHUB_REF=REF, PROTECTED="true",
                    GITHUB_WORKFLOW_REF=SIGNER.removeprefix("https://github.com/"),
-                   GITHUB_WORKFLOW_SHA=COMMIT, GITHUB_SHA=COMMIT, REPO_ID="1", ACTOR_ID="2",
+                   GITHUB_WORKFLOW_SHA=COMMIT, GITHUB_SHA=COMMIT, REPO_ID="1", ACTOR_ID="283932871",
                    GITHUB_RUN_ID="3", TOKEN="", HOME="/nonexistent", PATH="/nonexistent",
                    GITHUB_JOB=job, RECORD=raw, PHASE=record["phase"], EXPECTED=sha(raw.encode()),
                    APPROVAL=approval, PRODUCER_DIGEST=sha(PRODUCER_BYTES), PROBE_DIGEST="e"*64)
@@ -114,6 +116,14 @@ class Workflow(unittest.TestCase):
         self.assertEqual(result.pop("checked.sha256"),
                          "".join(f"{sha(self.files[n])}  {n}\n" for n in names).encode())
         self.assertEqual(result, {n:self.files[n] for n in names})
+
+    def test_dispatch_identity(self):
+        self.verify("preflight", self.source, GITHUB_ACTOR="renamed", TRIGGER="renamed")
+        with self.assertRaisesRegex(SystemExit, "owner"):
+            self.verify("preflight", dict(self.source, owner_id="5"), ACTOR_ID="5")
+        for key in ("actor", "triggering_actor"):
+            with patch.dict(self.api["/actions/runs/3"][key], id=5), self.assertRaisesRegex(SystemExit, "identity"):
+                self.verify("preflight", self.source)
 
     def test_authorization(self):
         for key, value in dict(VISIBILITY="private", PROTECTED="false", GITHUB_RUN_ATTEMPT="2",

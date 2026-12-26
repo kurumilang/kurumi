@@ -29,13 +29,13 @@ class Transfer(unittest.TestCase):
         self.api[RUN].update(status="in_progress", conclusion=None)
         self.env = dict(GITHUB_REPOSITORY=REPO, GITHUB_SERVER_URL="https://github.com",
                         GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_RUN_ATTEMPT="1",
-                        GITHUB_ACTOR="notniri", TRIGGER="notniri", GITHUB_REF="refs/heads/main",
+                        GITHUB_ACTOR="0xniri", TRIGGER="0xniri", GITHUB_REF="refs/heads/main",
                         GITHUB_WORKFLOW_REF=f"{REPO}/{PRODUCER}@refs/heads/main",
                         GITHUB_SHA=COMMIT, GITHUB_WORKFLOW_SHA=COMMIT, GITHUB_RUN_ID="7",
-                        REPO_ID="1", ACTOR_ID="2", PROTECTED="false", PRODUCER=sha(PRODUCER_BYTES),
+                        REPO_ID="1", ACTOR_ID="283932871", PROTECTED="false", PRODUCER=sha(PRODUCER_BYTES),
                         MODE="transfer-test", PROBE="", TOKEN="", PATH="/nonexistent",
                         HOME="/nonexistent")
-        self.record = dict(mode="transfer-test", repository=REPO, repository_id="1", owner_id="2",
+        self.record = dict(mode="transfer-test", repository=REPO, repository_id="1", owner_id="283932871",
                            commit=COMMIT, producer_id=6, producer_path=PRODUCER,
                            producer_sha256=self.env["PRODUCER"], until=NOW+600)
         self.draft = {}
@@ -57,9 +57,9 @@ class Transfer(unittest.TestCase):
         for i, (n, data) in enumerate(self.consumer.files.items(), 10):
             self.draft[f"/releases/assets/{i}"] = data
             assets.append(dict(id=i, name=n, digest="sha256:"+sha(data), size=len(data),
-                               state="uploaded", uploader=dict(id=2)))
+                               state="uploaded", uploader=dict(id=283932871)))
         self.api["/releases/9"] = dict(id=9, draft=True, published_at=None, assets=assets,
-                                      author=dict(id=2), tag_name=consumer.REF.split("/")[-1])
+                                      author=dict(id=283932871), tag_name=consumer.REF.split("/")[-1])
         self.bind()
 
     def route(self, cmd):
@@ -126,6 +126,16 @@ class Transfer(unittest.TestCase):
         record = dict(self.consumer.record, phase="check", transfer_sha256=receipt["transfer_sha256"],
                       transport_sha256=receipt["transport_sha256"])
         self.assertEqual(self.consumer.verify("preflight", record), {})
+
+    def test_dispatch_identity(self):
+        self.execute(GITHUB_ACTOR="renamed", TRIGGER="renamed")
+        for key in ("actor", "triggering_actor"):
+            with patch.dict(self.api[RUN][key], id=5), self.assertRaisesRegex(SystemExit, "run"):
+                self.execute()
+        self.record["owner_id"] = "5"
+        self.bind()
+        with self.assertRaisesRegex(SystemExit, "dispatch"):
+            self.execute(ACTOR_ID="5")
 
     def test_authority(self):
         for k, value in dict(GITHUB_ACTOR="other", TRIGGER="other", ACTOR_ID="5", EXPECTED="",
