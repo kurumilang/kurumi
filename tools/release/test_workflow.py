@@ -20,7 +20,8 @@ CODE = compile(textwrap.dedent(WORKFLOW.decode().split("python3 -I - <<'PY'\n")[
 REPO = "kurumilang/kurumi"
 COMMIT = "a" * 40
 REF = "refs/tags/v" + V
-PRODUCER = ".github/workflows/fixture.yml"
+PRODUCER = ".github/workflows/qualify.yml"
+PRODUCER_BYTES = (Path(__file__).resolve().parents[2] / PRODUCER).read_bytes()
 ROLES = "descriptor bootstrap manager source binary checksums helper helper-metadata launcher".split()
 
 
@@ -44,9 +45,9 @@ class Workflow(unittest.TestCase):
                              {"source": {"Cargo.lock": b"lock"}, "binary": {"bin/kurumi": b"elf"}})
         self.data = transport(self.files)
         self.record = dict(self.source, phase="sign", run_id=7, artifact_id=8, attempt=1,
-                           producer_id=6, producer_path=PRODUCER, producer_sha256=sha(b"producer"),
+                           producer_id=6, producer_path=PRODUCER, producer_sha256=sha(PRODUCER_BYTES),
                            artifact_name=f"kurumi-{V}-{TARGET}-qualified",
-                           transport_sha256=sha(self.data), recipe_sha256="c"*64,
+                           transfer_sha256="f"*64, transport_sha256=sha(self.data), recipe_sha256="c"*64,
                            evidence_sha256="d"*64, probe_evidence_sha256="e"*64,
                            compiler=V, manager=M, target=TARGET,
                            assets=[[role, k, len(v), sha(v)]
@@ -57,12 +58,13 @@ class Workflow(unittest.TestCase):
             "/branches/main": dict(protected=True, commit=dict(sha=COMMIT)),
             "/git/commits/"+COMMIT: dict(tree=dict(sha=self.source["tree"])),
             "/actions/workflows/6": dict(id=6, state="active", path=PRODUCER),
-            "/actions/runs/7": dict(id=7, workflow_id=6, path=PRODUCER,
+            "/actions/runs/7": dict(id=7, display_title="Kurumi qualify "+"f"*64, workflow_id=6, path=PRODUCER,
                                      actor=dict(id=2), triggering_actor=dict(id=2),
                                      repository=dict(id=1), head_repository=dict(id=1),
                                      head_sha=COMMIT, head_branch="main", event="workflow_dispatch",
                                      run_attempt=1, status="completed", conclusion="success"),
-            "/actions/artifacts/8": dict(id=8, name=self.record["artifact_name"], expired=False,
+            "/actions/runs/7/artifacts": dict(total_count=1, artifacts=[dict(id=8)]),
+            "/actions/artifacts/8": dict(id=8, expires_at="2033-01-01T00:00:00Z", name=self.record["artifact_name"], expired=False,
                 workflow_run=dict(id=7, repository_id=1, head_repository_id=1,
                                   head_branch="main", head_sha=COMMIT),
                 digest="sha256:"+sha(self.data), size_in_bytes=len(self.data))
@@ -73,7 +75,7 @@ class Workflow(unittest.TestCase):
         if route.startswith("/actions/"):
             self.assertNotEqual(os.environ["PHASE"], "probe")
         if route.startswith("/contents/"):
-            return b"producer" if PRODUCER in route else WORKFLOW
+            return PRODUCER_BYTES if PRODUCER in route else WORKFLOW
         return json.dumps(self.api[route]).encode()
 
     def download(self, cmd, stdout, **kwargs):
@@ -90,7 +92,7 @@ class Workflow(unittest.TestCase):
                    GITHUB_WORKFLOW_SHA=COMMIT, GITHUB_SHA=COMMIT, REPO_ID="1", ACTOR_ID="2",
                    GITHUB_RUN_ID="3", TOKEN="", HOME="/nonexistent", PATH="/nonexistent",
                    GITHUB_JOB=job, RECORD=raw, PHASE=record["phase"], EXPECTED=sha(raw.encode()),
-                   APPROVAL=approval, PRODUCER_DIGEST=sha(b"producer"), PROBE_DIGEST="e"*64)
+                   APPROVAL=approval, PRODUCER_DIGEST=sha(PRODUCER_BYTES), PROBE_DIGEST="e"*64)
         env.update(extra)
         with tempfile.TemporaryDirectory() as t, patch.dict(os.environ, dict(env, RUNNER_TEMP=t), clear=True), \
                 patch.object(subprocess, "check_output", self.response), patch.object(subprocess, "run", self.download), \
@@ -132,10 +134,11 @@ class Workflow(unittest.TestCase):
         for route, changes in [
             ("", dict(private=True, fork=True)),
             ("/actions/workflows/6", dict(id=5, path="other", state="disabled")),
-            ("/actions/runs/7", dict(workflow_id=5, path="other", head_sha="0"*40, event="pull_request",
+            ("/actions/runs/7", dict(display_title="Kurumi transfer-test "+"f"*64, workflow_id=5, path="other", head_sha="0"*40, event="pull_request",
                                      triggering_actor=dict(id=1), head_repository=dict(id=9),
                                      run_attempt=2, conclusion="failure")),
-            ("/actions/artifacts/8", dict(name="other", expired=True, digest="wrong", id=2)),
+            ("/actions/runs/7/artifacts", dict(total_count=2, artifacts=[dict(id=9)])),
+            ("/actions/artifacts/8", dict(expires_at="2020-01-01T00:00:00Z", name="kurumi-transfer-test-7", expired=True, digest="wrong", id=2)),
         ]:
             for key,value in changes.items():
                 with self.subTest(route=route, key=key), patch.dict(self.api[route], {key:value}), \

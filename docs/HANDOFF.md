@@ -1,6 +1,6 @@
 # Kurumi · PA-F1 decision pending · freeze pending
 
-**Current** · Local F1 baseline 192e937b9931773d27abae17108a76c0478817d1, tree 107c61bd8e6a662df53d08ec05d16dbbefe295c9. The last owner-confirmed private push remains 4270b85a50452b3c25ab9d05f09811c15ad569fa. [Recipe corrections](../tools/release/README.md) require review. There is no producer workflow yet. Keep the [freeze checklist](PA-F.md#f1-freeze-checklist) open. No source freeze, F2 or hosted execution.
+**Current** · Local F1 corrections 234981472943c9a3b9ce138750f5458f2a95af73, tree 9b8fd344de8b4166aecfbe3661c53529986c6420. Last owner-confirmed private push 4270b85a50452b3c25ab9d05f09811c15ad569fa. [F1-01 transport](../tools/release/README.md#artifact-producer-gate) is pending review. Only synthetic local transfers have run. Hosted private exercise, draft access, TUF refresh and production qualification remain unverified. Keep the [freeze checklist](PA-F.md#f1-freeze-checklist), PA-001–006 including PA-004, MEDIUM-1/2/3 and KRM-005/006/007 open. No freeze or F2.
 
 **Earlier decisions** · [F1 decision brief](PA-F1-decision.md). Network results technically accepted. Niri (@notniri) approved [kurumilang/kurumi](PA-F1-decision.md#release-repository-decision--2026-12-21). Four exact initial trust inputs accepted. Enforceable ref controls and actual Kurumi certificate match pending. No F2.
 

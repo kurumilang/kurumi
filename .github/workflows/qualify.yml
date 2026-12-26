@@ -1,0 +1,265 @@
+name: Kurumi artifact transport
+run-name: Kurumi ${{ inputs.mode }} ${{ vars.KURUMI_TRANSFER_SHA256 }}
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Private inert transfer or public qualification
+        type: choice
+        options: [transfer-test, qualify]
+        required: true
+      record:
+        description: Canonical reviewed transfer JSON, never credentials
+        type: string
+        required: true
+
+permissions: {}
+concurrency:
+  group: kurumi-transport
+  cancel-in-progress: false
+
+jobs:
+  transfer:
+    if: >-
+      github.repository == 'kurumilang/kurumi' && github.actor == 'notniri' &&
+      github.triggering_actor == 'notniri' && github.run_attempt == '1' &&
+      github.ref == 'refs/heads/main' &&
+      ((inputs.mode == 'transfer-test' && github.event.repository.private == true) ||
+       (inputs.mode == 'qualify' && github.event.repository.private == false && github.ref_protected))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Validate dispatch and stage approved bytes
+        id: stage
+        shell: bash
+        env:
+          STEP: stage
+          TOKEN: ${{ github.token }}
+          RECORD: ${{ inputs.record }}
+          EXPECTED: ${{ vars.KURUMI_TRANSFER_SHA256 }}
+          MODE: ${{ inputs.mode }}
+          TRIGGER: ${{ github.triggering_actor }}
+          REPO_ID: ${{ github.repository_id }}
+          ACTOR_ID: ${{ github.actor_id }}
+          PROTECTED: ${{ github.ref_protected }}
+          PROBE: ${{ vars.KURUMI_PROBE_SHA256 }}
+          PRODUCER: ${{ vars.KURUMI_PRODUCER_SHA256 }}
+        run: &transfer |
+          python3 -I - <<'PY'
+          import datetime, hashlib, json, os, re, resource, stat, subprocess, time, zipfile
+          from pathlib import Path
+
+          def require(ok, reason):
+              if not ok:
+                  raise SystemExit("Rejected: " + reason)
+
+          def digest(value):
+              return hashlib.sha256(value).hexdigest()
+
+          def valid(value):
+              return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) and int(value, 16)
+
+          def positive(value):
+              return type(value) is int and value > 0
+
+          e = os.environ
+          repo, path = "kurumilang/kurumi", ".github/workflows/qualify.yml"
+          mode, commit, raw = e["MODE"], e["GITHUB_SHA"], e["RECORD"].encode()
+          test = mode == "transfer-test"
+          require((test or mode == "qualify") and digest(raw) == e["EXPECTED"], "owner record")
+          r = json.loads(raw)
+          require(json.dumps(r, sort_keys=True, separators=(",", ":")).encode() == raw, "canonical JSON")
+          require(e["GITHUB_SERVER_URL"] == "https://github.com" and e["GITHUB_REPOSITORY"] == repo
+                  and e["GITHUB_EVENT_NAME"] == "workflow_dispatch" and e["GITHUB_RUN_ATTEMPT"] == "1"
+                  and e["GITHUB_ACTOR"] == e["TRIGGER"] == "notniri"
+                  and e["GITHUB_REF"] == "refs/heads/main" and (test or e["PROTECTED"] == "true")
+                  and e["GITHUB_WORKFLOW_REF"] == f"{repo}/{path}@refs/heads/main"
+                  and e["GITHUB_WORKFLOW_SHA"] == commit and re.fullmatch("[0-9a-f]{40}", commit),
+                  "dispatch")
+          run_id, rid, owner = map(int, (e["GITHUB_RUN_ID"], e["REPO_ID"], e["ACTOR_ID"]))
+          wid = r["producer_id"]
+          require(positive(wid) and min(run_id, rid, owner) > 0, "IDs")
+          require(positive(r["until"]) and time.time() < r["until"] <= time.time() + 3600, "dispatch window")
+          approved = dict(mode=mode, repository=repo, repository_id=str(rid), owner_id=str(owner),
+                          commit=commit, producer_id=wid, producer_path=path,
+                          producer_sha256=e["PRODUCER"], until=r["until"])
+          env = {"GH_TOKEN": e["TOKEN"], "PATH": e["PATH"], "HOME": e["HOME"], "GH_NO_UPDATE_NOTIFIER": "1"}
+
+          def api(route="", raw=False):
+              args = ["gh", "api", "repos/" + repo + route]
+              if raw:
+                  args += ["-H", "Accept: application/vnd.github.raw+json"]
+              data = subprocess.check_output(args, env=env, stderr=subprocess.DEVNULL)
+              return data if raw else json.loads(data)
+
+          def identity():
+              live = api()
+              require(live["full_name"] == repo and live["id"] == rid and live["private"] is test
+                      and live["visibility"] == ("private" if test else "public")
+                      and live["fork"] is False and live["default_branch"] == "main", "repository")
+              main = api("/branches/main")
+              require(main["commit"]["sha"] == commit and (test or main["protected"] is True), "main")
+              wf = api(f"/actions/workflows/{wid}")
+              require(wf["id"] == wid and wf["state"] == "active" and wf["path"] == path
+                      and digest(api(f"/contents/{path}?ref={commit}", True)) == e["PRODUCER"], "workflow")
+              run = api(f"/actions/runs/{run_id}")
+              require(run["id"] == run_id and run["workflow_id"] == wid and run["path"] == path
+                      and run["display_title"] == f"Kurumi {mode} {digest(raw)}"
+                      and run["head_branch"] == "main" and run["head_sha"] == commit
+                      and run["repository"]["id"] == run["head_repository"]["id"] == rid
+                      and run["triggering_actor"]["id"] == run["actor"]["id"] == owner
+                      and run["event"] == "workflow_dispatch" and run["run_attempt"] == 1
+                      and run["status"] == "in_progress" and run["conclusion"] is None, "run")
+
+          identity()
+          root = Path(e["RUNNER_TEMP"])
+          folder = root / "payload"
+          verify = e["STEP"] == "readback"
+          require(verify or e["STEP"] == "stage", "step")
+          if not verify:
+              folder.mkdir(mode=0o700)
+
+          def download(route, dest, size, expected):
+              prior = resource.getrlimit(resource.RLIMIT_FSIZE)
+              try:
+                  resource.setrlimit(resource.RLIMIT_FSIZE, (size, prior[1]))
+                  with dest.open("xb") as out:
+                      subprocess.run(["gh", "api", "repos/" + repo + route, "-H", "Accept: application/octet-stream"],
+                                     stdout=out, check=True, env=env, stderr=subprocess.DEVNULL)
+              finally:
+                  resource.setrlimit(resource.RLIMIT_FSIZE, prior)
+              with dest.open("rb") as src:
+                  require(dest.stat().st_size == size and hashlib.file_digest(src, "sha256").hexdigest() == expected,
+                          "download size or digest")
+
+          v, m, target = "0.1.0-alpha.1", "0.1.0-alpha.1", "x86_64-unknown-linux-gnu"
+          if test:
+              require(r == approved, "test fields")
+              name = f"kurumi-transfer-test-{run_id}"
+              body = f"kurumi-inert-transfer-v1 {commit} {run_id}\n".encode()
+              fixed = {"probe.txt": body, "manifest.sha256": f"{digest(body)}  probe.txt\n".encode()}
+              rows = [["test", n, len(b), digest(b)] for n, b in fixed.items()]
+              if not verify:
+                  for n, data in fixed.items():
+                      with (folder / n).open("xb") as f:
+                          f.write(data)
+          else:
+              name = f"kurumi-{v}-{target}-qualified"
+              helper = f"kurumi-manual-{m}-{target}"
+              names = ["release.v1", f"kurumiup-{m}.sh", f"kurumiup-{m}-{target}",
+                       f"kurumi-{v}-source.tar.gz", f"kurumi-{v}-{target}.tar.gz",
+                       "SHA256SUMS", helper, helper + ".release.v1", "kurumi-launch"]
+              roles = "descriptor bootstrap manager source binary checksums helper helper-metadata launcher".split()
+              caps = [512, 64, 65536, 65536, 131072, 4, 65536, 4, 65536]
+              rows, ids, draft = r["assets"], r["asset_ids"], r["draft_id"]
+              approved.update(assets=rows, asset_ids=ids, draft_id=draft, expires=r["expires"],
+                              evidence_sha256=r["evidence_sha256"], recipe_sha256=r["recipe_sha256"],
+                              probe_evidence_sha256=e["PROBE"], tag_oid=r["tag_oid"])
+              require(r == approved and positive(r["expires"]) and r["until"] <= r["expires"]
+                      and positive(draft) and type(ids) is list and all(map(positive, ids))
+                      and len(set(ids)) == len(names) and type(rows) is list
+                      and all(valid(approved[k]) for k in ("probe_evidence_sha256", "recipe_sha256", "evidence_sha256")),
+                      "qualification inputs")
+              tag = api("/git/ref/tags/v" + v)["object"]
+              require(tag["sha"] == r["tag_oid"], "tag moved")
+              if tag["type"] == "tag":
+                  tag = api("/git/tags/" + tag["sha"])["object"]
+              require(tag["type"] == "commit" and tag["sha"] == commit, "tag target")
+              release = api(f"/releases/{draft}")
+              require(release["draft"] is True and release["id"] == draft and release["published_at"] is None
+                      and release["author"]["id"] == owner and release["tag_name"] == "v" + v
+                      and len(release["assets"]) == len(names), "draft")
+              assets = {a["id"]: a for a in release["assets"]}
+              for row, aid, role, n, cap in zip(rows, ids, roles, names, caps, strict=True):
+                  a = assets[aid]
+                  require(row[:2] == [role, n] and len(row) == 4 and positive(row[2])
+                          and row[2] <= cap * 1024 and valid(row[3]) and a["name"] == n
+                          and a["size"] == row[2] and a["digest"] == "sha256:" + row[3]
+                          and a["state"] == "uploaded" and a["uploader"]["id"] == owner, "draft asset")
+              if not verify:
+                  for (_, n, size, h), aid in zip(rows, ids, strict=True):
+                      download(f"/releases/assets/{aid}", folder / n, size, h)
+              checks = "".join(f"{h}  {n}\n" for _, n, _, h in rows[:5])
+              header = f"kurumi-release-v1\n{v}\n{m}\n{target}\n{commit}\n"
+              header += "".join(f"{size} {n}\n" for _, n, size, _ in rows[1:5])
+              desc = f"kurumi-manual-release-v1\n{m}\n{target}\n{commit}\n{r['expires']}\n"
+              desc += f"{rows[6][2]} {rows[6][3]} {helper}\n"
+              require((folder / names[0]).read_bytes().startswith(header.encode())
+                      and rows[5][3] == digest(checks.encode()) and rows[7][3] == digest(desc.encode()), "manifest")
+
+          require(r == approved, "record fields")
+          require(time.time() < r["until"], "window closed")
+          if not verify:
+              require(sorted(p.name for p in folder.iterdir()) == sorted(row[1] for row in rows), "staging")
+              for _, n, length, expected in rows:
+                  f = folder / n
+                  require(stat.S_ISREG(f.lstat().st_mode) and f.stat().st_size == length, "staged file")
+                  with f.open("rb") as src:
+                      require(hashlib.file_digest(src, "sha256").hexdigest() == expected, "staged bytes")
+              with open(e["GITHUB_OUTPUT"], "a") as out:
+                  print(f"name={name}", file=out)
+          else:
+              aid, h = int(e["ARTIFACT_ID"]), e["ARCHIVE_SHA"]
+              require(positive(aid) and valid(h), "upload outputs")
+              route = f"/actions/artifacts/{aid}"
+              listing = api(f"/actions/runs/{run_id}/artifacts")
+              require(listing["total_count"] == 1 and len(listing["artifacts"]) == 1
+                      and listing["artifacts"][0]["id"] == aid, "ambiguous upload")
+              a = api(route)
+              origin = a["workflow_run"]
+              size = a["size_in_bytes"]
+              require(a["expires_at"].endswith("Z") and a["id"] == aid and a["name"] == name and a["expired"] is False
+                      and datetime.datetime.fromisoformat(a["expires_at"]).timestamp() > time.time()
+                      and origin["id"] == run_id and origin["repository_id"] == origin["head_repository_id"] == rid
+                      and origin["head_branch"] == "main" and origin["head_sha"] == commit
+                      and a["digest"] == "sha256:" + h and positive(size)
+                      and size <= (4096 if test else 420 << 20), "artifact")
+              archive = root / "received.zip"
+              download(route + "/zip", archive, size, h)
+              with zipfile.ZipFile(archive) as z:
+                  require(sorted(z.namelist()) == sorted(row[1] for row in rows), "ZIP inventory")
+                  for _, n, length, expected in rows:
+                      item = z.getinfo(n)
+                      require(item.orig_filename == n and item.file_size == length
+                              and stat.S_IFMT(item.external_attr >> 16) in (0, stat.S_IFREG)
+                              and item.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                              and not item.flag_bits & 1 and digest(z.read(item)) == expected, "ZIP member")
+              identity()
+              require(time.time() < min(r["until"], datetime.datetime.fromisoformat(a["expires_at"]).timestamp()),
+                      "expired during readback")
+              print(json.dumps(dict(mode=mode, run_id=run_id, artifact_id=aid, artifact_name=name,
+                                    transport_sha256=h, size=size, transfer_sha256=digest(raw), assets=rows)))
+          PY
+      - name: Upload one immutable ZIP
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.stage.outputs.name }}
+          path: ${{ runner.temp }}/payload/
+          archive: true
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: false
+          include-hidden-files: false
+          retention-days: 1
+      - name: Check remote identity and read back the exact ZIP
+        id: readback
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+          RECORD: ${{ inputs.record }}
+          EXPECTED: ${{ vars.KURUMI_TRANSFER_SHA256 }}
+          MODE: ${{ inputs.mode }}
+          TRIGGER: ${{ github.triggering_actor }}
+          REPO_ID: ${{ github.repository_id }}
+          ACTOR_ID: ${{ github.actor_id }}
+          PROTECTED: ${{ github.ref_protected }}
+          PROBE: ${{ vars.KURUMI_PROBE_SHA256 }}
+          PRODUCER: ${{ vars.KURUMI_PRODUCER_SHA256 }}
+          STEP: readback
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARCHIVE_SHA: ${{ steps.upload.outputs.artifact-digest }}
+        run: *transfer

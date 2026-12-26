@@ -45,7 +45,7 @@ jobs:
           VISIBILITY: ${{ github.event.repository.visibility }}
         run: |
           python3 -I - <<'PY'
-          import hashlib, json, os, re, resource, stat, subprocess, tempfile, time, zipfile
+          import datetime, hashlib, json, os, re, resource, stat, subprocess, tempfile, time, zipfile
           from pathlib import Path
 
           e = os.environ
@@ -136,13 +136,13 @@ jobs:
                   and r["probe_evidence_sha256"] == e["PROBE_DIGEST"], "unaccepted probe")
           for key in ("producer_id", "artifact_id", "run_id", "attempt", "expires"):
               require(type(r[key]) is int and r[key] > 0, "invalid numeric selector")
-          for key in ("producer_sha256", "recipe_sha256", "evidence_sha256", "transport_sha256"):
+          for key in ("producer_sha256", "recipe_sha256", "evidence_sha256", "transport_sha256", "transfer_sha256"):
               require(re.fullmatch("[0-9a-f]{64}", r[key]) and int(r[key], 16), "invalid digest")
           require(r["attempt"] == 1 and time.time() < r["expires"], "stale qualification")
 
           # A successful run on main alone does not identify the reviewed producer.
           producer = r["producer_path"]
-          require(re.fullmatch(r"[.]github/workflows/[A-Za-z0-9_-]+[.]ya?ml", producer)
+          require(producer == ".github/workflows/qualify.yml"
                   and producer != path and r["producer_sha256"] == e["PRODUCER_DIGEST"],
                   "unapproved producer")
           definition = api(f"actions/workflows/{r['producer_id']}")
@@ -154,13 +154,19 @@ jobs:
           require(run["repository"]["id"] == run["head_repository"]["id"] == int(e["REPO_ID"])
                   and run["workflow_id"] == r["producer_id"] and run["path"] == producer
                   and str(run["actor"]["id"]) == str(run["triggering_actor"]["id"]) == e["ACTOR_ID"]
+                  and run["display_title"] == "Kurumi qualify " + r["transfer_sha256"]
                   and run["head_sha"] == commit and run["head_branch"] == "main"
                   and run["event"] == "workflow_dispatch" and run["run_attempt"] == 1
                   and run["status"] == "completed" and run["conclusion"] == "success",
                   "unqualified run")
+          listing = api(f"actions/runs/{r['run_id']}/artifacts")
+          require(listing["total_count"] == 1 and len(listing["artifacts"]) == 1
+                  and listing["artifacts"][0]["id"] == r["artifact_id"], "ambiguous transport")
           route = f"actions/artifacts/{r['artifact_id']}"
           artifact = api(route)
-          require(artifact["id"] == r["artifact_id"] and artifact["expired"] is False
+          deadline = datetime.datetime.fromisoformat(artifact["expires_at"]).timestamp()
+          require(artifact["expires_at"].endswith("Z") and deadline > time.time()
+                  and artifact["id"] == r["artifact_id"] and artifact["expired"] is False
                   and artifact["name"] == r["artifact_name"] == f"kurumi-{v}-{target}-qualified"
                   and str(artifact["workflow_run"]["repository_id"]) == e["REPO_ID"]
                   and str(artifact["workflow_run"]["head_repository_id"]) == e["REPO_ID"]
@@ -210,7 +216,7 @@ jobs:
           # Exact equality binds every tested byte to the independently retained record.
           expected = {k: r[k] for k in ("producer_id", "producer_path", "producer_sha256", "artifact_name",
                                         "artifact_id", "run_id", "attempt", "probe_evidence_sha256",
-                                        "recipe_sha256", "evidence_sha256", "transport_sha256")}
+                                        "recipe_sha256", "evidence_sha256", "transport_sha256", "transfer_sha256")}
           expected.update(source, compiler=v, manager=m, target=target, assets=rows)
           require(json.dumps(expected, sort_keys=True, separators=(",", ":")).encode() == raw, "qualification tuple or tested payload changed")
           checks = "".join(f"{h}  {n}\n" for _, n, _, h in rows[:5])
@@ -222,7 +228,7 @@ jobs:
           desc = f"kurumi-manual-release-v1\n{m}\n{target}\n{commit}\n{r['expires']}\n{size} {digest} {helper}\n"
           require(small[names[7]] == desc.encode(), "helper binding")
           check_ref()
-          require(time.time() < r["expires"], "expired during checks")
+          require(time.time() < min(deadline, r["expires"]), "expired during checks")
           for name in (names[5], helper, names[7]):
               stage(name, small[name])
           stage("checked.sha256", "".join(f"{sha(small[n])}  {n}\n"
