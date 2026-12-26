@@ -75,6 +75,8 @@ class Transfer(unittest.TestCase):
 
     def download(self, cmd, stdout, **kwargs):
         route = self.route(cmd)
+        expected = "application/vnd.github+json" if route == ART+"/zip" else "application/octet-stream"
+        self.assertEqual(cmd[3:], ["-H", "Accept: "+expected])
         stdout.write(self.data if route == ART+"/zip" else self.draft[route])
 
     def execute(self, step="stage", **extra):
@@ -153,6 +155,14 @@ class Transfer(unittest.TestCase):
             with patch.dict(self.record, fields), self.assertRaises(SystemExit):
                 self.bind()
                 self.execute()
+
+    def test_http_diagnostic(self):
+        self.execute()
+        self.upload()
+        error = subprocess.CalledProcessError(1, ["gh"], stderr=b"gh: private detail (HTTP 415) extra")
+        with patch.object(self, "download", side_effect=error), self.assertRaises(SystemExit) as caught:
+            self.execute("readback")
+        self.assertEqual(str(caught.exception), "Rejected: artifact ZIP download (HTTP 415)")
 
     def test_readback(self):
         self.execute()

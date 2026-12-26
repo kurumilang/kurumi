@@ -82,6 +82,7 @@ class Workflow(unittest.TestCase):
 
     def download(self, cmd, stdout, **kwargs):
         self.assertEqual(cmd[2], "repos/"+REPO+"/actions/artifacts/8/zip")
+        self.assertEqual(cmd[3:], ["-H", "Accept: application/vnd.github+json"])
         stdout.write(self.data)
 
     def verify(self, job, record, **extra):

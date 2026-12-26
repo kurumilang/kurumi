@@ -198,11 +198,16 @@ jobs:
               cap = artifact["size_in_bytes"]
               old_limits = resource.getrlimit(resource.RLIMIT_FSIZE)
               resource.setrlimit(resource.RLIMIT_FSIZE, (cap, old_limits[1]))
-              with archive.open("xb") as out:
-                  subprocess.run(["gh", "api", f"repos/{repo}/{route}/zip"], check=True,
-                                 stdout=out, stderr=subprocess.DEVNULL,
-                                 env=gh_env)
-              resource.setrlimit(resource.RLIMIT_FSIZE, old_limits)
+              try:
+                  with archive.open("xb") as out:
+                      subprocess.run(["gh", "api", f"repos/{repo}/{route}/zip", "-H", "Accept: application/vnd.github+json"],
+                                     check=True, stdout=out, stderr=subprocess.PIPE, env=gh_env)
+              except subprocess.CalledProcessError as exc:
+                  status = re.search(rb"HTTP ([45][0-9]{2})\b", exc.stderr or b"")
+                  reason = "HTTP " + status[1].decode() if status else "gh request failed"
+                  raise SystemExit(f"Rejected: artifact ZIP download ({reason})") from None
+              finally:
+                  resource.setrlimit(resource.RLIMIT_FSIZE, old_limits)
               with archive.open("rb") as f:
                   require(archive.stat().st_size == artifact["size_in_bytes"]
                           and hashlib.file_digest(f, "sha256").hexdigest() == r["transport_sha256"],

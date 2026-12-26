@@ -123,13 +123,18 @@ jobs:
           if not verify:
               folder.mkdir(mode=0o700)
 
-          def download(route, dest, size, expected):
+          def download(route, dest, size, expected, *, accept):
               prior = resource.getrlimit(resource.RLIMIT_FSIZE)
               try:
                   resource.setrlimit(resource.RLIMIT_FSIZE, (size, prior[1]))
                   with dest.open("xb") as out:
-                      subprocess.run(["gh", "api", "repos/" + repo + route, "-H", "Accept: application/octet-stream"],
-                                     stdout=out, check=True, env=env, stderr=subprocess.DEVNULL)
+                      subprocess.run(["gh", "api", "repos/" + repo + route, "-H", "Accept: " + accept],
+                                     stdout=out, check=True, env=env, stderr=subprocess.PIPE)
+              except subprocess.CalledProcessError as exc:
+                  status = re.search(rb"HTTP ([45][0-9]{2})\b", exc.stderr or b"")
+                  kind = "artifact ZIP" if route.endswith("/zip") else "release asset"
+                  reason = "HTTP " + status[1].decode() if status else "gh request failed"
+                  raise SystemExit(f"Rejected: {kind} download ({reason})") from None
               finally:
                   resource.setrlimit(resource.RLIMIT_FSIZE, prior)
               with dest.open("rb") as src:
@@ -182,7 +187,7 @@ jobs:
                           and a["state"] == "uploaded" and a["uploader"]["id"] == owner, "draft asset")
               if not verify:
                   for (_, n, size, h), aid in zip(rows, ids, strict=True):
-                      download(f"/releases/assets/{aid}", folder / n, size, h)
+                      download(f"/releases/assets/{aid}", folder / n, size, h, accept="application/octet-stream")
               checks = "".join(f"{h}  {n}\n" for _, n, _, h in rows[:5])
               header = f"kurumi-release-v1\n{v}\n{m}\n{target}\n{commit}\n"
               header += "".join(f"{size} {n}\n" for _, n, size, _ in rows[1:5])
@@ -219,7 +224,7 @@ jobs:
                       and a["digest"] == "sha256:" + h and positive(size)
                       and size <= (4096 if test else 420 << 20), "artifact")
               archive = root / "received.zip"
-              download(route + "/zip", archive, size, h)
+              download(route + "/zip", archive, size, h, accept="application/vnd.github+json")
               with zipfile.ZipFile(archive) as z:
                   require(sorted(z.namelist()) == sorted(row[1] for row in rows), "ZIP inventory")
                   for _, n, length, expected in rows:
