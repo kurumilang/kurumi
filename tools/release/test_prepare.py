@@ -6,8 +6,8 @@ import tempfile
 import unittest
 
 from prepare import (V, M, TARGET, ISSUER, SIGNER, COSIGN, ROOT, sha, validate,
-                     render, select_helper)
-from package import package, compare, H
+                     render, select_helper, inventory)
+from package import package, compare, H, jammy_prefix
 
 C = "a" * 40
 
@@ -48,6 +48,28 @@ class Preparation(unittest.TestCase):
             helper = b"\x7fELFfixture"
             select_helper(tree, C, 1, 2, helper)
             self.assertIn(sha(helper), (tree / "src/verify/launcher.rs").read_text())
+
+    def test_stage_inventory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "Cargo.lock").write_bytes(b"lock")
+            original = inventory(tree, tree)
+            (tree / "target").mkdir()
+            (tree / "target/out").write_bytes(b"generated")
+            self.assertEqual(inventory(tree, tree), original)
+            (tree / "Cargo.toml").write_bytes(b"extra")
+            self.assertNotEqual(inventory(tree, tree), original)
+            (tree / "indirect").symlink_to("Cargo.lock")
+            with self.assertRaisesRegex(ValueError, "indirect"):
+                inventory(tree, tree)
+
+    def test_wrong_archive_tool(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = Path(tmp) / "usr/bin"
+            tools.mkdir(parents=True)
+            (tools / "tar").write_bytes(b"fixture")
+            with self.assertRaisesRegex(ValueError, "drift"):
+                jammy_prefix(Path(tmp), tmp)
 
     def test_packaging(self):
         files = {"kurumiup": b"manager", "kurumi-manual": b"helper", "kurumi-launch": b"launcher"}

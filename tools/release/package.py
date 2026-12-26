@@ -8,13 +8,28 @@ import time
 
 from collect import collect
 from prepare import (V, M, TARGET, MANAGER, WORKFLOW, check_source, git, require,
-                     sha, source, validate, render, select_helper)
+                     sha, source, validate, materialize, select_helper, inventory)
 
 ROLES = ("kurumi", "kurumiup", "kurumi-manual", "kurumi-launch")
 H = f"kurumi-manual-{M}-{TARGET}"
 
 
-def archive(kind, root, members, epoch):
+def jammy_prefix(image, scratch):
+    # The orchestration host has different tar/gzip versions. Never use those for pair().
+    for tool, digest in (
+        ("tar", "4ae43159f582756bfee65b6aca1c57ebdce51e49a72382d5402e18186a613dbe"),
+        ("gzip", "cc789a57a20d5d48bc5eecb914dff03ccfa1f35962112093a85fb67d29812d5b"),
+    ):
+        binary = image / "usr/bin" / tool
+        require(not binary.is_symlink() and sha(binary.read_bytes()) == digest, "archive tool drift")
+    return ["unshare", "-Urn", "bwrap", "--unshare-user", "--uid", "10001", "--gid", "10001",
+            "--die-with-parent", "--unshare-pid", "--new-session", "--ro-bind", str(image / "usr"),
+            "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
+            "--symlink", "usr/lib64", "/lib64", "--dev", "/dev", "--bind", scratch, "/stage",
+            "--chdir", "/stage", "--cap-drop", "ALL", "--"]
+
+
+def archive(kind, root, members, epoch, image):
     rows = []
     env = dict(PATH="/usr/bin:/bin", LC_ALL="C", TZ="UTC")
     with tempfile.TemporaryDirectory() as tmp:
@@ -26,21 +41,22 @@ def archive(kind, root, members, epoch):
             path.write_bytes(data)
             path.chmod(0o755 if name == "bin/kurumi" else 0o644)
             rows.append(f"{kind} {sha(data)} {len(data)} {name}\n")
-        subprocess.run(["tar", "--format=ustar", "--sort=name", "--numeric-owner",
+        prefix = jammy_prefix(image, tmp) if image is not None else []
+        subprocess.run(prefix + ["tar", "--format=ustar", "--sort=name", "--numeric-owner",
                         "--owner=0", "--group=0", f"--mtime=@{epoch}", "--mode=a=rX,u+w",
                         "-cf", "payload.tar", "--", root], check=True, cwd=tmp, env=env)
-        blob = subprocess.check_output(["gzip", "-n", "-9", "-c", "payload.tar"], cwd=tmp, env=env)
+        blob = subprocess.check_output(prefix + ["gzip", "-n", "-9", "-c", "payload.tar"], cwd=tmp, env=env)
     return blob, "".join(rows)
 
 
-def package(commit, epoch, expiry, files, bootstrap, inventories):
+def package(commit, epoch, expiry, files, bootstrap, inventories, image=None):
     assets = {f"kurumiup-{M}.sh": bootstrap, f"kurumiup-{M}-{TARGET}": files["kurumiup"]}
     rows = ""
     require(sum(map(len, inventories.values())) <= 2048 and
             sum(len(b) for x in inventories.values() for b in x.values()) <= 256 << 20, "size")
     for kind, suffix in (("source", "source"), ("binary", TARGET)):
         name = f"kurumi-{V}-{suffix}"
-        assets[name + ".tar.gz"], lines = archive(kind, name, inventories[kind], epoch)
+        assets[name + ".tar.gz"], lines = archive(kind, name, inventories[kind], epoch, image)
         rows += lines
     header = f"kurumi-release-v1\n{V}\n{M}\n{TARGET}\n{commit}\n"
     header += "".join(f"{len(b)} {n}\n" for n, b in assets.items())
@@ -55,27 +71,25 @@ def package(commit, epoch, expiry, files, bootstrap, inventories):
     return assets
 
 
-def build_set(run, commit, epoch, approved):
+def build_set(run, commit, epoch, approved, image):
     proof = run / "prepared"
     start, expiry = validate((proof / "selection.json").read_bytes(), approved, commit,
                              source(commit, WORKFLOW), (proof / "probe.sigstore.json").read_bytes(),
                              time.time())
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
-        (tree / "src/verify").mkdir(parents=True)
-        templates = ("bootstrap.sh", "src/policy.rs", "src/verify/launcher.rs")
-        for name in templates:
-            (tree / name).write_bytes(source(commit, MANAGER + "/" + name))
-        render(tree, commit, start, expiry)
+        tree = tree / "expected"
+        materialize(tree, commit, start, expiry)
         bootstrap = (tree / "bootstrap.sh").read_bytes()
         for stage in (proof / "manager", run / "launcher"):
             if stage == run / "launcher":
                 select_helper(tree, commit, start, expiry, (run / "bin/kurumi-manual").read_bytes())
-            for name in templates:
-                require((tree / name).read_bytes() == (stage / name).read_bytes(), "template drift")
-            require((stage / "Cargo.lock").read_bytes() == source(commit, MANAGER + "/Cargo.lock"),
-                    "manager lock drift")
-    maps = collect(run / "links", run / "roles.tsv", ROLES)
+            require(inventory(tree, tree) == inventory(stage, stage), "manager source drift")
+    spec = run / "roles.tsv"
+    for line in spec.read_text().splitlines():
+        role, _, staged = line.split("\t")
+        require(role in ROLES and Path(staged) == run / "bin" / role, "foreign staged binary")
+    maps = collect(run / "links", spec, ROLES)
     files = {}
     for row in maps:
         role, digest, *_ = row.split("\t")
@@ -91,7 +105,7 @@ def build_set(run, commit, epoch, approved):
         require(names == sorted(set(names)), "inventory")
         inventories[kind] = {n: files["kurumi"] if n == "bin/kurumi" else source(commit, n)
                              for n in names}
-    return package(commit, epoch, expiry, files, bootstrap, inventories), maps
+    return package(commit, epoch, expiry, files, bootstrap, inventories, image), maps, expiry
 
 
 def compare(a, b):
@@ -100,7 +114,8 @@ def compare(a, b):
         require(sha(data) == sha(b[name]) and data == b[name], "different bytes: " + name)
 
 
-def pair(commit, approved, left, right, dest):
+def pair(commit, approved, left, right, dest, image):
+    image = image.resolve(strict=True)
     check_source(commit)
     roots = [p.resolve(strict=True) for p in (left, right)]
     a, b = roots
@@ -113,9 +128,10 @@ def pair(commit, approved, left, right, dest):
                 require(path.stat().st_nlink == 1, "hardlinked output")
         require(not (a / name).samefile(b / name), "shared input")
     epoch = int(git("show", "-s", "--format=%ct", commit))
-    first, maps_a = build_set(a, commit, epoch, approved)
-    second, maps_b = build_set(b, commit, epoch, approved)
+    first, maps_a, expiry_a = build_set(a, commit, epoch, approved, image)
+    second, maps_b, expiry_b = build_set(b, commit, epoch, approved, image)
     compare(first, second)
+    require(time.time() < expiry_a == expiry_b, "expired or changed selection")
     dest.mkdir(mode=0o700)
     for label, assets, maps in (("a", first, maps_a), ("b", second, maps_b)):
         (dest / label).mkdir()
@@ -126,5 +142,5 @@ def pair(commit, approved, left, right, dest):
 
 
 if __name__ == "__main__":
-    _, commit, approved, left, right, dest = sys.argv
-    pair(commit, approved, Path(left), Path(right), Path(dest))
+    _, commit, approved, left, right, dest, image = sys.argv
+    pair(commit, approved, Path(left), Path(right), Path(dest), Path(image))

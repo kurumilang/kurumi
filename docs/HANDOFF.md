@@ -1,6 +1,6 @@
 # Kurumi · PA-F1 decision pending · freeze pending
 
-**Current** · Private push accepted at 4270b85a50452b3c25ab9d05f09811c15ad569fa. [Split F1–F4 order](PA-F.md#approved-split--scope-and-invalidation) and [local recipe](../tools/release/README.md) prepared against that baseline. No source freeze or hosted execution. Reconcile the final delta, toolchain and transport before freeze. Separate commit, push and F2 authority required.
+**Current** · Local F1 baseline 192e937b9931773d27abae17108a76c0478817d1, tree 107c61bd8e6a662df53d08ec05d16dbbefe295c9. The last owner-confirmed private push remains 4270b85a50452b3c25ab9d05f09811c15ad569fa. [Recipe corrections](../tools/release/README.md) require review. There is no producer workflow yet. Keep the [freeze checklist](PA-F.md#f1-freeze-checklist) open. No source freeze, F2 or hosted execution.
 
 **Earlier decisions** · [F1 decision brief](PA-F1-decision.md). Network results technically accepted. Niri (@notniri) approved [kurumilang/kurumi](PA-F1-decision.md#release-repository-decision--2026-12-21). Four exact initial trust inputs accepted. Enforceable ref controls and actual Kurumi certificate match pending. No F2.
 

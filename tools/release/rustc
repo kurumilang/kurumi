@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+# Cargo and the native build script both invoke RUSTC.
+exec "${PINNED_RUSTC:?}" "$@" -Ctarget-cpu=x86-64 -Clinker-features=-lld \
+  "--remap-path-prefix=${BUILD_ROOT:?}=/kurumi" \
+  "--remap-path-prefix=${CARGO_HOME:?}=/cargo" \
+  "--remap-path-prefix=${PINNED_RUSTC%/bin/rustc}=/toolchain"

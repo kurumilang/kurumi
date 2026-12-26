@@ -44,7 +44,7 @@ def check_source(commit):
     require(re.fullmatch("[a-f0-9]{40}", commit) and int(commit, 16), "commit")
     require(git("rev-parse", "HEAD").decode().strip() == commit, "wrong checkout")
     require(not git("status", "--porcelain", "-uall"), "dirty checkout")
-    for name in ("prepare.py", "package.py", "manager.sh", "source.list", "map-cc", "collect.py"):
+    for name in ("prepare.py", "package.py", "manager.sh", "rustc", "source.list", "map-cc", "collect.py"):
         require(source(commit, "tools/release/" + name) ==
                 Path(__file__).with_name(name).read_bytes(), "recipe changed")
 
@@ -103,6 +103,38 @@ def select_helper(tree, commit, start, expiry, helper):
     path.write_text(text)
 
 
+def materialize(tree, commit, start, expiry, helper=None):
+    tree.mkdir(mode=0o700)
+    for n in git("ls-tree", "-r", "--name-only", commit, MANAGER).decode().splitlines():
+        dest = tree / Path(n).relative_to(MANAGER)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(source(commit, n))
+    render(tree, commit, start, expiry)
+    if helper is not None:
+        select_helper(tree, commit, start, expiry, helper)
+
+
+def fail_walk(error):
+    raise error
+
+
+def inventory(root, tree):
+    require(tree.resolve() == tree.absolute(), "indirect source root")
+    files = []
+    for directory, dirs, names in os.walk(tree, onerror=fail_walk):
+        if Path(directory) == tree and "target" in dirs:
+            require(not (tree / "target").is_symlink(), "indirect target")
+            dirs.remove("target")
+        for name in dirs + names:
+            require(not (Path(directory) / name).is_symlink(), "indirect source")
+        for name in names:
+            path = Path(directory) / name
+            require(path.is_file() and path.stat().st_nlink == 1, "non-regular input")
+            files.append(path)
+    files.sort()
+    return "".join(f"{sha(p.read_bytes())}  {p.relative_to(root)}\n" for p in files)
+
+
 def prepare(commit, evidence, approved, out):
     check_source(commit)
     raw = (evidence / "selection.json").read_bytes()
@@ -123,25 +155,27 @@ def prepare(commit, evidence, approved, out):
                     "challenge"], cwd=out, check=True, timeout=30,
                    env={"HOME": str(out.resolve()), "PATH": "/usr/bin:/bin"})
     tree = out / "manager"
-    for n in git("ls-tree", "-r", "--name-only", commit, MANAGER).decode().splitlines():
-        dest = tree / Path(n).relative_to(MANAGER)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(source(commit, n))
-    render(tree, commit, start, expiry)
+    materialize(tree, commit, start, expiry)
+    (out / "manager.sha256").write_text(inventory(out.parent, tree))
     require(start <= time.time() < expiry, "expired")
     (out / "selection.json").write_bytes(raw)
 
 
-def launcher(commit, approved):
-    # In the networkless build root. Keep first-stage sources and targets untouched.
-    import shutil
-    raw = Path("prepared/selection.json").read_bytes()
-    require(sha(raw) == approved, "approval changed")
-    p = json.loads(raw)
-    require(p["commit"] == commit and p["not_before"] <= time.time() < p["expires"], "selection")
-    tree = Path("launcher")
-    shutil.copytree("prepared/manager", tree, ignore=shutil.ignore_patterns("target"))
-    select_helper(tree, commit, p["not_before"], p["expires"], Path("bin/kurumi-manual").read_bytes())
+def launcher(commit, approved, run):
+    # Regenerate from C on the offline host, never copy a populated Cargo target.
+    check_source(commit)
+    run = Path(run)
+    proof = run / "prepared"
+    start, expiry = validate((proof / "selection.json").read_bytes(), approved, commit,
+                             source(commit, WORKFLOW), (proof / "probe.sigstore.json").read_bytes(),
+                             time.time())
+    path = run / "bin/kurumi-manual"
+    require(path.is_file() and not path.is_symlink() and path.stat().st_nlink == 1, "helper path")
+    helper = path.read_bytes()
+    tree = run / "launcher"
+    materialize(tree, commit, start, expiry, helper)
+    (run / "launcher.sha256").write_text(inventory(run, tree))
+    (run / "helper.sha256").write_text(f"{sha(helper)}  bin/kurumi-manual\n")
 
 
 if __name__ == "__main__":
