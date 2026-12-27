@@ -1,5 +1,6 @@
 """Exercise only the inline read-only verifier, with synthetic API and ZIP data."""
 import io
+import sealed
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,7 @@ COMMIT = "a" * 40
 REF = "refs/tags/v" + V
 PRODUCER = ".github/workflows/qualify.yml"
 PRODUCER_BYTES = (Path(__file__).resolve().parents[2] / PRODUCER).read_bytes()
+OPENER = Path(sealed.__file__).read_bytes()
 ROLES = "descriptor bootstrap manager source binary checksums helper helper-metadata launcher".split()
 
 
@@ -45,24 +47,27 @@ class Workflow(unittest.TestCase):
                              {"source": {"Cargo.lock": b"lock"}, "binary": {"bin/kurumi": b"elf"}})
         self.record = dict(self.source, phase="sign", run_id=7, artifact_id=8, attempt=1,
                            producer_id=6, producer_path=PRODUCER, producer_sha256=sha(PRODUCER_BYTES),
-                           artifact_name=f"kurumi-{V}-{TARGET}-receipt",
-                           draft_id=9, asset_ids=list(range(10,19)), until=1_900_000_600, recipe_sha256="c"*64,
+                           artifact_name=f"kurumi-{V}-{TARGET}-sealed",
+                           until=1_900_000_600, recipe_sha256="c"*64,
                            evidence_sha256="d"*64, probe_evidence_sha256="e"*64,
+                           runner_gpg_sha256=sealed.LOCAL, opener_sha256=sha(OPENER),
                            compiler=V, manager=M, target=TARGET,
                            assets=[[role, k, len(v), sha(v)]
                                    for role, (k, v) in zip(ROLES, self.files.items(), strict=True)])
-        tr = {k:self.record[k] for k in ("repository", "repository_id", "owner_id", "commit",
-              "producer_id", "producer_path", "producer_sha256", "until", "assets", "asset_ids",
-              "draft_id", "expires", "recipe_sha256", "evidence_sha256", "probe_evidence_sha256", "tag_oid")}
-        digest = sha(json.dumps(dict(tr, mode="qualify"), sort_keys=True, separators=(",", ":")).encode())
-        self.data = transport({"receipt.txt": f"kurumi-draft-v1 7 {digest}\n".encode()})
+        self.cipher = b"opaque workflow fixture"
+        self.record.update(purpose="qualify", key_id="7"*64, archive_sha256="8"*64,
+                           cipher_sha256=sha(self.cipher), cipher_size=len(self.cipher),
+                           blob=sealed.blob_id(self.cipher))
+        self.tr = {k:self.record[k] for k in ("repository", "repository_id", "owner_id", "commit",
+              "producer_id", "producer_path", "producer_sha256", "until", "assets", "expires",
+              "recipe_sha256", "evidence_sha256", "probe_evidence_sha256", "tag_oid", "purpose",
+              "key_id", "archive_sha256", "cipher_size", "cipher_sha256", "blob", "opener_sha256",
+              "runner_gpg_sha256")}
+        self.tr.update(mode="qualify")
+        digest = sha(sealed.canonical(self.tr))
+        self.data = transport({"sealed.gpg":self.cipher})
         self.record.update(transfer_sha256=digest, transport_sha256=sha(self.data))
-        assets = [dict(id=i, name=n, digest="sha256:"+sha(b), size=len(b),
-                       state="uploaded", uploader=dict(id=283932871))
-                  for i, (n,b) in enumerate(self.files.items(), 10)]
         self.api = {
-            "/releases/9": dict(id=9, draft=True, published_at=None, author=dict(id=283932871),
-                                 tag_name="v"+V, assets=assets),
             "": dict(visibility="public", private=False, fork=False, full_name=REPO, id=1505778230, owner=dict(id=371901110)),
             "/git/ref/"+REF[5:]: dict(object=dict(sha=COMMIT, type="commit")),
             "/branches/main": dict(protected=True, commit=dict(sha=COMMIT)),
@@ -87,16 +92,12 @@ class Workflow(unittest.TestCase):
         if route.startswith("/actions/") and route != "/actions/runs/3":
             self.assertNotEqual(os.environ["PHASE"], "probe")
         if route.startswith("/contents/"):
+            if "sealed.py" in route:
+                return OPENER
             return PRODUCER_BYTES if PRODUCER in route else WORKFLOW
         return json.dumps(self.api[route]).encode()
 
     def download(self, cmd, stdout, **kwargs):
-        if "/releases/assets/" in cmd[2]:
-            self.assertEqual(cmd[3:], ["-H", "Accept: application/octet-stream"])
-            key = int(cmd[2].split("/")[-1])
-            self.assertIn(key, self.record["asset_ids"])
-            stdout.write(list(self.files.values())[key-10])
-            return
         self.assertEqual(cmd[2], "repos/"+REPO+"/actions/artifacts/8/zip")
         self.assertEqual(cmd[3:], ["-H", "Accept: application/vnd.github+json"])
         stdout.write(self.data)
@@ -129,10 +130,7 @@ class Workflow(unittest.TestCase):
             self.assertEqual(self.verify("preflight", record), {})
         self.assertEqual(self.verify("probe", self.source), {"challenge": CHALLENGE})
         result = self.verify("sign", self.record)
-        names = ("SHA256SUMS", H, H+".release.v1")
-        self.assertEqual(result.pop("checked.sha256"),
-                         "".join(f"{sha(self.files[n])}  {n}\n" for n in names).encode())
-        self.assertEqual(result, {n:self.files[n] for n in names})
+        self.assertEqual(result, {"sealed.gpg":self.cipher, "sealed.py":OPENER})
 
     def test_dispatch_identity(self):
         self.verify("preflight", self.source, GITHUB_ACTOR="renamed", TRIGGER="renamed")
@@ -172,25 +170,19 @@ class Workflow(unittest.TestCase):
                         self.assertRaisesRegex(SystemExit, "Rejected"):
                     self.verify("sign", self.record)
 
-    def test_draft_binding(self):
-        for fields in [dict(draft_id=10), dict(asset_ids=[10]*9), dict(until=1_900_000_000),
-                       dict(evidence_sha256="a"*64), dict(asset_ids=list(range(11,20)))]:
+    def test_sealed_binding(self):
+        for fields in [dict(purpose="sealed-test"), dict(cipher_size=0), dict(until=1_900_000_000),
+                       dict(evidence_sha256="a"*64), dict(blob="a"*40), dict(key_id="1"*64),
+                       dict(runner_gpg_sha256="2"*64), dict(opener_sha256="9"*64)]:
             with self.subTest(fields=fields), self.assertRaisesRegex(SystemExit, "Rejected"):
                 self.verify("sign", dict(self.record, **fields))
-        draft = self.api["/releases/9"]
-        for obj, changes in [(draft, dict(draft=False)), (draft, dict(author=dict(id=1))),
-                             (draft["assets"][0], dict(state="new")), (draft["assets"][0], dict(id=99))]:
-            with patch.dict(obj, changes), self.assertRaisesRegex(SystemExit, "Rejected"):
-                self.verify("sign", self.record)
-        with patch.dict(self.files, {H:b"replacement"}), self.assertRaisesRegex(SystemExit, "draft content"):
-            self.verify("sign", self.record)
 
     def test_substitution(self):
         self.data = bytes(len(self.data))
         with self.assertRaisesRegex(SystemExit, "transport changed"):
             self.verify("sign", self.record)
-        for changes in ({H:b"swapped"}, {"../other":b"extra"}):
-            self.data = transport({**self.files, **changes})
+        for changes in ({"sealed.gpg":b"swapped"}, {"../other":b"extra"}):
+            self.data = transport({"sealed.gpg":self.cipher, **changes})
             digest = sha(self.data)
             self.api["/actions/artifacts/8"].update(digest="sha256:"+digest, size_in_bytes=len(self.data))
             with self.assertRaisesRegex(SystemExit, "Rejected"):

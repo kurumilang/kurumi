@@ -53,7 +53,7 @@ After the source-only checks, authenticate the probe independently offline again
 
 ### F4b · Actual artifact authentication
 
-Before F4b, enforce [private staging and receipt-only transport](../tools/release/README.md#qualification-only-after-all-prerequisites). The F4a challenge has no dependency on any release draft. A successful private test cannot clear public draft isolation. Keep staging blocked until the read-only and confidentiality checks pass under the actual access model. Never expose unsigned packages as public Actions artifacts.
+Before F4b, require [encrypted transport](../tools/release/README.md#qualification-only-after-all-prerequisites). The draft route failed and is retired. F4a needs no transport. A private smoke test cannot establish public access controls. No plaintext package may be staged on GitHub. Require owner approval of the sealed selection, real readback, protected environment, runner tool pins and exact three offline bundle verifications before any publication.
 
 **MEDIUM-1 / PA-006.** After separate signing authorization, sign the frozen checksum manifest and preserve its bundle. An independent verifier must authenticate the manifest before trusting hashes and authenticate the script and manager before first execution. Require the exact approved pins, bundle, certificate, timestamp and transparency evidence offline. Reject wrong identity and issuer separately, wrong roots or verifier, expired policy, invalid clock, altered records, payloads or bundles, duplicate names, missing tools and online fallback. Record actual arguments, clock, digests, network controls, streams and statuses without credentials.
 

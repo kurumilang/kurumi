@@ -1,4 +1,4 @@
-"""Offline dispatch, draft and artifact fixtures. No runner, token or signing."""
+"""Offline dispatch, ciphertext and artifact fixtures. No runner, token or signing."""
 import json
 import os
 from pathlib import Path
@@ -38,7 +38,7 @@ class Transfer(unittest.TestCase):
         self.record = dict(mode="transfer-test", repository=REPO, repository_id="1505778230", owner_id="283932871",
                            commit=COMMIT, producer_id=6, producer_path=PRODUCER,
                            producer_sha256=self.env["PRODUCER"], until=NOW+600)
-        self.draft = {}
+        self.blobs = {}
         self.bind()
 
     def bind(self):
@@ -50,16 +50,8 @@ class Transfer(unittest.TestCase):
         self.api[""].update(private=False, visibility="public")
         rec = self.consumer.record
         self.env.update(PROTECTED="true", MODE="qualify", PROBE=rec["probe_evidence_sha256"])
-        self.record.update({k:rec[k] for k in ("expires", "assets", "recipe_sha256", "evidence_sha256",
-                                               "probe_evidence_sha256", "tag_oid")})
-        self.record.update(mode="qualify", draft_id=9, asset_ids=list(range(10, 19)))
-        assets = []
-        for i, (n, data) in enumerate(self.consumer.files.items(), 10):
-            self.draft[f"/releases/assets/{i}"] = data
-            assets.append(dict(id=i, name=n, digest="sha256:"+sha(data), size=len(data),
-                               state="uploaded", uploader=dict(id=283932871)))
-        self.api["/releases/9"] = dict(id=9, draft=True, published_at=None, assets=assets,
-                                      author=dict(id=283932871), tag_name=consumer.REF.split("/")[-1])
+        self.record = dict(self.consumer.tr)
+        self.blobs["/git/blobs/"+rec["blob"]] = self.consumer.cipher
         self.bind()
 
     def route(self, cmd):
@@ -71,13 +63,15 @@ class Transfer(unittest.TestCase):
         route = self.route(cmd)
         if route == f"/contents/{PRODUCER}?ref={COMMIT}":
             return PRODUCER_BYTES
+        if "sealed.py" in route:
+            return consumer.OPENER
         return json.dumps(self.api[route]).encode()
 
     def download(self, cmd, stdout, **kwargs):
         route = self.route(cmd)
-        expected = "application/vnd.github+json" if route == ART+"/zip" else "application/octet-stream"
+        expected = "application/vnd.github+json" if route == ART+"/zip" else "application/vnd.github.raw+json"
         self.assertEqual(cmd[3:], ["-H", "Accept: "+expected])
-        stdout.write(self.data if route == ART+"/zip" else self.draft[route])
+        stdout.write(self.data if route == ART+"/zip" else self.blobs[route])
 
     def execute(self, step="stage", **extra):
         # Each simulated dispatch gets a fresh runner. Readback keeps the staged files.
@@ -103,7 +97,7 @@ class Transfer(unittest.TestCase):
         self.data = transport({**files, **(changes or {})})
         self.env.update(ARTIFACT_ID="8", ARCHIVE_SHA=sha(self.data))
         outputs = dict(line.split("=", 1) for line in (self.root/"output").read_text().splitlines())
-        self.assertEqual(outputs["path"], "payload" if self.env["MODE"] == "transfer-test" else "payload/receipt.txt")
+        self.assertEqual(outputs["path"], "payload" if self.env["MODE"] == "transfer-test" else "payload/sealed.gpg")
         name = outputs["name"]
         self.api[ART].update(name=name, digest="sha256:"+sha(self.data), size_in_bytes=len(self.data))
 
@@ -124,63 +118,53 @@ class Transfer(unittest.TestCase):
         self.execute()
         self.upload()
         receipt = self.execute("readback")
-        self.assertEqual([x[1] for x in receipt["assets"]], ["receipt.txt"])
-        self.assertFalse((self.root/"draft-inputs").exists())
-        self.assertEqual((self.root/"payload/receipt.txt").read_bytes(),
-                         f"kurumi-draft-v1 7 {self.env['EXPECTED']}\n".encode())
+        self.assertEqual([x[1] for x in receipt["assets"]], ["sealed.gpg"])
+        self.assertEqual((self.root/"payload/sealed.gpg").read_bytes(), self.consumer.cipher)
         self.api[RUN].update(status="completed", conclusion="success")
         self.consumer.data = self.data
         record = dict(self.consumer.record, phase="check", transfer_sha256=receipt["transfer_sha256"],
                       transport_sha256=receipt["transport_sha256"])
         self.assertEqual(self.consumer.verify("preflight", record), {})
 
-    def inert_draft(self):
-        data = b"kurumi-inert-draft-read-v1\n"
-        self.env.update(MODE="draft-test", REPO_ID="1505778230")
-        self.api[""]["id"] = self.api[RUN]["repository"]["id"] = self.api[RUN]["head_repository"]["id"] = 1505778230
-        self.api["/actions/workflows/469363346"] = self.api.pop("/actions/workflows/6")
-        self.api["/actions/workflows/469363346"]["id"] = self.api[RUN]["workflow_id"] = 469363346
-        self.record.update(mode="draft-test", repository_id="1505778230", producer_id=469363346,
-                           draft_id=9, asset_id=10, sha256=sha(data))
-        self.api["/releases/9"] = dict(id=9, draft=True, published_at=None, author=dict(id=283932871),
-              target_commitish=COMMIT, tag_name="kurumi-inert-"+COMMIT,
-              assets=[dict(id=10, uploader=dict(id=283932871), name="probe.txt", state="uploaded",
-                           size=len(data), digest="sha256:"+sha(data))])
-        self.draft["/releases/assets/10"] = data
+    def test_encrypted_pair_through_both_workflows(self):
+        s = consumer.sealed
+        cipher, key, meta = s.seal(self.consumer.files, {k:self.consumer.record[k] for k in ("commit","assets","expires")})
+        self.qualification()
+        self.record.update(meta, blob=s.blob_id(cipher))
+        self.blobs["/git/blobs/"+self.record["blob"]] = cipher
         self.bind()
+        self.execute()
+        self.upload()
+        receipt = self.execute("readback")
+        self.api[RUN].update(status="completed", conclusion="success")
+        self.consumer.data = self.data
+        record = dict(self.consumer.record, **meta, blob=s.blob_id(cipher),
+                      transfer_sha256=receipt["transfer_sha256"], transport_sha256=receipt["transport_sha256"])
+        self.assertEqual(self.consumer.verify("preflight", record), {})
+        staged = self.consumer.verify("sign", record)
+        self.assertEqual(set(staged), {"sealed.py", "sealed.gpg"})
+        self.assertEqual(s.unseal(staged["sealed.gpg"], key, record, s.LOCAL), self.consumer.files)
+        exposed = self.data + s.canonical(receipt) + s.canonical(record)
+        self.assertNotIn(key, exposed)
+        self.assertNotIn(self.consumer.files["SHA256SUMS"], exposed)
 
-    def test_draft_only(self):
-        self.inert_draft()
-        with patch("builtins.print") as log, self.assertRaises(SystemExit) as done:
-            self.execute()
-        self.assertEqual(done.exception.code, 0)
-        log.assert_called_once_with("draft-read-v1 7 9 10 "+self.record["sha256"])
-        self.assertFalse(list((self.root/"payload").iterdir()))
-        self.assertFalse((self.root/"output").exists())
-        self.assertEqual(YML.count("if: inputs.mode != 'draft-test'"), 2)
-
-    def test_read_denied(self):
-        self.inert_draft()
-        original = self.response
-        def denied(cmd, **kwargs):
-            if self.route(cmd) == "/releases/9":
-                raise subprocess.CalledProcessError(1, cmd, stderr=b"private detail (HTTP 404)")
-            return original(cmd, **kwargs)
-        with patch.object(self, "response", denied), self.assertRaises(SystemExit) as caught:
-            self.execute()
-        self.assertEqual(str(caught.exception), "Rejected: read-only API (HTTP 404)")
-
-    def test_draft_only_rejections(self):
-        self.inert_draft()
-        d = self.api["/releases/9"]
-        for obj, changes in [(d, dict(draft=False)), (d, dict(id=2)), (d, dict(target_commitish="main")),
-                             (d, dict(assets=d["assets"]*2)), (d, dict(author=dict(id=2))),
-                             (d["assets"][0], dict(id=11)), (d["assets"][0], dict(name="real")),
-                             (d["assets"][0], dict(digest="wrong")), (self.api[""], dict(private=False))]:
-            with patch.dict(obj, changes), self.assertRaisesRegex(SystemExit, "Rejected"):
-                self.execute()
-        self.draft["/releases/assets/10"] = b"wrong"
-        with self.assertRaisesRegex(SystemExit, "download"):
+    def test_sealed_test(self):
+        cipher, key, record = consumer.sealed.seal(consumer.sealed.PROBE, {}, True)
+        self.record.update(record, mode="sealed-test", blob=consumer.sealed.blob_id(cipher))
+        self.env["MODE"] = "sealed-test"
+        self.blobs["/git/blobs/"+self.record["blob"]] = cipher
+        self.bind()
+        self.execute()
+        self.upload()
+        receipt = self.execute("readback")
+        self.assertEqual(receipt["artifact_name"], "kurumi-sealed-test-7")
+        self.assertNotIn(key, self.data)
+        self.assertNotIn(consumer.sealed.PROBE["probe.txt"], self.data)
+        self.assertEqual(consumer.sealed.unseal(cipher, key, record, consumer.sealed.LOCAL, True),
+                         consumer.sealed.PROBE)
+        self.record.update(purpose="qualify")
+        self.bind()
+        with self.assertRaisesRegex(SystemExit,"sealed inputs"):
             self.execute()
 
     def test_dispatch_identity(self):
@@ -235,17 +219,14 @@ class Transfer(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "ZIP"):
                 self.execute("readback")
 
-    def test_draft_constraints(self):
+    def test_cipher_constraints(self):
         self.qualification()
         for change in [dict(PROTECTED="false"), dict(PROBE=""), dict(MODE="transfer-test")]:
             with self.assertRaises(SystemExit):
                 self.execute(**change)
-        for obj, key, value in [(self.api["/releases/9"], "draft", False),
-                                (self.api["/releases/9"]["assets"][0], "digest", "wrong"),
-                                (self.api["/git/ref/"+consumer.REF[5:]]["object"], "sha", "b"*40)]:
-            with patch.dict(obj, {key:value}), self.assertRaises(SystemExit):
-                self.execute()
-        self.draft["/releases/assets/10"] = b"changed"
+        with patch.dict(self.api["/git/ref/"+consumer.REF[5:]]["object"], sha="b"*40), self.assertRaises(SystemExit):
+            self.execute()
+        self.blobs["/git/blobs/"+self.record["blob"]] = b"changed"
         with self.assertRaisesRegex(SystemExit, "download"):
             self.execute()
 
@@ -259,16 +240,6 @@ class Transfer(unittest.TestCase):
             self.execute("readback")
         with self.assertRaisesRegex(SystemExit, "outputs"):
             self.execute("readback", ARCHIVE_SHA="")
-
-    def test_manifest_mismatch_even_with_new_digest(self):
-        self.qualification()
-        data = b"invalid checksums"
-        self.draft["/releases/assets/15"] = data
-        self.api["/releases/9"]["assets"][5].update(size=len(data), digest="sha256:"+sha(data))
-        self.record["assets"][5][2:] = [len(data), sha(data)]
-        self.bind()
-        with self.assertRaisesRegex(SystemExit, "manifest"):
-            self.execute()
 
     def test_permissions(self):
         self.assertEqual([x.strip() for x in YML.splitlines() if "uses:" in x],
