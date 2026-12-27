@@ -32,10 +32,10 @@ class Transfer(unittest.TestCase):
                         GITHUB_ACTOR="0xniri", TRIGGER="0xniri", GITHUB_REF="refs/heads/main",
                         GITHUB_WORKFLOW_REF=f"{REPO}/{PRODUCER}@refs/heads/main",
                         GITHUB_SHA=COMMIT, GITHUB_WORKFLOW_SHA=COMMIT, GITHUB_RUN_ID="7",
-                        REPO_ID="1", ACTOR_ID="283932871", PROTECTED="false", PRODUCER=sha(PRODUCER_BYTES),
+                        REPO_ID="1505778230", ACTOR_ID="283932871", PROTECTED="false", PRODUCER=sha(PRODUCER_BYTES),
                         MODE="transfer-test", PROBE="", TOKEN="", PATH="/nonexistent",
                         HOME="/nonexistent")
-        self.record = dict(mode="transfer-test", repository=REPO, repository_id="1", owner_id="283932871",
+        self.record = dict(mode="transfer-test", repository=REPO, repository_id="1505778230", owner_id="283932871",
                            commit=COMMIT, producer_id=6, producer_path=PRODUCER,
                            producer_sha256=self.env["PRODUCER"], until=NOW+600)
         self.draft = {}
@@ -102,7 +102,9 @@ class Transfer(unittest.TestCase):
         files = {p.name:p.read_bytes() for p in (self.root/"payload").iterdir()}
         self.data = transport({**files, **(changes or {})})
         self.env.update(ARTIFACT_ID="8", ARCHIVE_SHA=sha(self.data))
-        name = (self.root/"output").read_text().strip().removeprefix("name=")
+        outputs = dict(line.split("=", 1) for line in (self.root/"output").read_text().splitlines())
+        self.assertEqual(outputs["path"], "payload" if self.env["MODE"] == "transfer-test" else "payload/receipt.txt")
+        name = outputs["name"]
         self.api[ART].update(name=name, digest="sha256:"+sha(self.data), size_in_bytes=len(self.data))
 
     def test_private_and_rejection_by_consumer(self):
@@ -122,12 +124,64 @@ class Transfer(unittest.TestCase):
         self.execute()
         self.upload()
         receipt = self.execute("readback")
-        self.assertEqual(receipt["assets"], self.consumer.record["assets"])
+        self.assertEqual([x[1] for x in receipt["assets"]], ["receipt.txt"])
+        self.assertFalse((self.root/"draft-inputs").exists())
+        self.assertEqual((self.root/"payload/receipt.txt").read_bytes(),
+                         f"kurumi-draft-v1 7 {self.env['EXPECTED']}\n".encode())
         self.api[RUN].update(status="completed", conclusion="success")
         self.consumer.data = self.data
         record = dict(self.consumer.record, phase="check", transfer_sha256=receipt["transfer_sha256"],
                       transport_sha256=receipt["transport_sha256"])
         self.assertEqual(self.consumer.verify("preflight", record), {})
+
+    def inert_draft(self):
+        data = b"kurumi-inert-draft-read-v1\n"
+        self.env.update(MODE="draft-test", REPO_ID="1505778230")
+        self.api[""]["id"] = self.api[RUN]["repository"]["id"] = self.api[RUN]["head_repository"]["id"] = 1505778230
+        self.api["/actions/workflows/469363346"] = self.api.pop("/actions/workflows/6")
+        self.api["/actions/workflows/469363346"]["id"] = self.api[RUN]["workflow_id"] = 469363346
+        self.record.update(mode="draft-test", repository_id="1505778230", producer_id=469363346,
+                           draft_id=9, asset_id=10, sha256=sha(data))
+        self.api["/releases/9"] = dict(id=9, draft=True, published_at=None, author=dict(id=283932871),
+              target_commitish=COMMIT, tag_name="kurumi-inert-"+COMMIT,
+              assets=[dict(id=10, uploader=dict(id=283932871), name="probe.txt", state="uploaded",
+                           size=len(data), digest="sha256:"+sha(data))])
+        self.draft["/releases/assets/10"] = data
+        self.bind()
+
+    def test_draft_only(self):
+        self.inert_draft()
+        with patch("builtins.print") as log, self.assertRaises(SystemExit) as done:
+            self.execute()
+        self.assertEqual(done.exception.code, 0)
+        log.assert_called_once_with("draft-read-v1 7 9 10 "+self.record["sha256"])
+        self.assertFalse(list((self.root/"payload").iterdir()))
+        self.assertFalse((self.root/"output").exists())
+        self.assertEqual(YML.count("if: inputs.mode != 'draft-test'"), 2)
+
+    def test_read_denied(self):
+        self.inert_draft()
+        original = self.response
+        def denied(cmd, **kwargs):
+            if self.route(cmd) == "/releases/9":
+                raise subprocess.CalledProcessError(1, cmd, stderr=b"private detail (HTTP 404)")
+            return original(cmd, **kwargs)
+        with patch.object(self, "response", denied), self.assertRaises(SystemExit) as caught:
+            self.execute()
+        self.assertEqual(str(caught.exception), "Rejected: read-only API (HTTP 404)")
+
+    def test_draft_only_rejections(self):
+        self.inert_draft()
+        d = self.api["/releases/9"]
+        for obj, changes in [(d, dict(draft=False)), (d, dict(id=2)), (d, dict(target_commitish="main")),
+                             (d, dict(assets=d["assets"]*2)), (d, dict(author=dict(id=2))),
+                             (d["assets"][0], dict(id=11)), (d["assets"][0], dict(name="real")),
+                             (d["assets"][0], dict(digest="wrong")), (self.api[""], dict(private=False))]:
+            with patch.dict(obj, changes), self.assertRaisesRegex(SystemExit, "Rejected"):
+                self.execute()
+        self.draft["/releases/assets/10"] = b"wrong"
+        with self.assertRaisesRegex(SystemExit, "download"):
+            self.execute()
 
     def test_dispatch_identity(self):
         self.execute(GITHUB_ACTOR="renamed", TRIGGER="renamed")

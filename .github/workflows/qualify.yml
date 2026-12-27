@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Private inert transfer or public qualification
+        description: Private inert checks or public receipt
         type: choice
-        options: [transfer-test, qualify]
+        options: [transfer-test, draft-test, qualify]
         required: true
       record:
         description: Canonical reviewed transfer JSON, never credentials
@@ -24,7 +24,7 @@ jobs:
       github.repository == 'kurumilang/kurumi' && github.actor_id == '283932871' &&
       github.triggering_actor == github.actor && github.run_attempt == '1' &&
       github.ref == 'refs/heads/main' &&
-      ((inputs.mode == 'transfer-test' && github.event.repository.private == true) ||
+      (((inputs.mode == 'transfer-test' || inputs.mode == 'draft-test') && github.event.repository.private == true) ||
        (inputs.mode == 'qualify' && github.event.repository.private == false && github.ref_protected))
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -68,7 +68,7 @@ jobs:
           e = os.environ
           repo, path = "kurumilang/kurumi", ".github/workflows/qualify.yml"
           mode, commit, raw = e["MODE"], e["GITHUB_SHA"], e["RECORD"].encode()
-          test = mode == "transfer-test"
+          test = mode in ("transfer-test", "draft-test")
           require((test or mode == "qualify") and digest(raw) == e["EXPECTED"], "owner record")
           r = json.loads(raw)
           require(json.dumps(r, sort_keys=True, separators=(",", ":")).encode() == raw, "canonical JSON")
@@ -93,13 +93,19 @@ jobs:
               args = ["gh", "api", "repos/" + repo + route]
               if raw:
                   args += ["-H", "Accept: application/vnd.github.raw+json"]
-              data = subprocess.check_output(args, env=env, stderr=subprocess.DEVNULL)
+              try:
+                  data = subprocess.check_output(args, env=env, stderr=subprocess.PIPE)
+              except subprocess.CalledProcessError as exc:
+                  status = re.search(rb"HTTP ([45][0-9]{2})\b", exc.stderr or b"")
+                  reason = "HTTP " + status[1].decode() if status else "request failed"
+                  raise SystemExit(f"Rejected: read-only API ({reason})") from None
               return data if raw else json.loads(data)
 
           def identity():
               live = api()
               require(live["full_name"] == repo and live["id"] == rid and live["private"] is test
                       and live["visibility"] == ("private" if test else "public")
+                      and live["owner"]["id"] == 371901110 and rid == 1505778230
                       and live["fork"] is False and live["default_branch"] == "main", "repository")
               main = api("/branches/main")
               require(main["commit"]["sha"] == commit and (test or main["protected"] is True), "main")
@@ -141,6 +147,36 @@ jobs:
                   require(dest.stat().st_size == size and hashlib.file_digest(src, "sha256").hexdigest() == expected,
                           "download size or digest")
 
+          if mode == "draft-test":
+              draft, aid = r["draft_id"], r["asset_id"]
+              body = b"kurumi-inert-draft-read-v1\n"
+              approved.update(draft_id=draft, asset_id=aid, sha256=digest(body))
+              require(not verify and positive(draft) and positive(aid) and r == approved
+                      and rid == 1505778230 and wid == 469363346, "draft test selector")
+
+              def check_draft():
+                  release = api(f"/releases/{draft}")
+                  require(release["id"] == draft and release["draft"] is True
+                          and release["published_at"] is None and release["author"]["id"] == owner
+                          and release["target_commitish"] == commit
+                          and release["tag_name"] == "kurumi-inert-" + commit
+                          and len(release["assets"]) == 1, "inert draft")
+                  asset = release["assets"][0]
+                  require(asset["id"] == aid and asset["uploader"]["id"] == owner
+                          and asset["name"] == "probe.txt" and asset["state"] == "uploaded"
+                          and asset["size"] == len(body) and asset["digest"] == "sha256:" + digest(body),
+                          "inert asset")
+
+              check_draft()
+              dest = root / "probe.txt"
+              download(f"/releases/assets/{aid}", dest, len(body), digest(body), accept="application/octet-stream")
+              require(dest.read_bytes() == body, "inert content")
+              check_draft()
+              identity()
+              require(time.time() < r["until"], "expired draft test")
+              print(f"draft-read-v1 {run_id} {draft} {aid} {digest(body)}")
+              raise SystemExit(0)
+
           v, m, target = "0.1.0-alpha.1", "0.1.0-alpha.1", "x86_64-unknown-linux-gnu"
           if test:
               require(r == approved, "test fields")
@@ -153,7 +189,8 @@ jobs:
                       with (folder / n).open("xb") as f:
                           f.write(data)
           else:
-              name = f"kurumi-{v}-{target}-qualified"
+              name = f"kurumi-{v}-{target}-receipt"
+              private = root / "draft-inputs"
               helper = f"kurumi-manual-{m}-{target}"
               names = ["release.v1", f"kurumiup-{m}.sh", f"kurumiup-{m}-{target}",
                        f"kurumi-{v}-source.tar.gz", f"kurumi-{v}-{target}.tar.gz",
@@ -186,15 +223,26 @@ jobs:
                           and a["size"] == row[2] and a["digest"] == "sha256:" + row[3]
                           and a["state"] == "uploaded" and a["uploader"]["id"] == owner, "draft asset")
               if not verify:
+                  private.mkdir(mode=0o700)
                   for (_, n, size, h), aid in zip(rows, ids, strict=True):
-                      download(f"/releases/assets/{aid}", folder / n, size, h, accept="application/octet-stream")
+                      download(f"/releases/assets/{aid}", private / n, size, h, accept="application/octet-stream")
               checks = "".join(f"{h}  {n}\n" for _, n, _, h in rows[:5])
               header = f"kurumi-release-v1\n{v}\n{m}\n{target}\n{commit}\n"
               header += "".join(f"{size} {n}\n" for _, n, size, _ in rows[1:5])
               desc = f"kurumi-manual-release-v1\n{m}\n{target}\n{commit}\n{r['expires']}\n"
               desc += f"{rows[6][2]} {rows[6][3]} {helper}\n"
-              require((folder / names[0]).read_bytes().startswith(header.encode())
+              require((verify or (private / names[0]).read_bytes().startswith(header.encode()))
                       and rows[5][3] == digest(checks.encode()) and rows[7][3] == digest(desc.encode()), "manifest")
+
+              # Only the dispatch commitment leaves this runner via Actions.
+              receipt = f"kurumi-draft-v1 {run_id} {digest(raw)}\n".encode()
+              rows = [["receipt", "receipt.txt", len(receipt), digest(receipt)]]
+              if not verify:
+                  for n in names:
+                      (private / n).unlink()
+                  private.rmdir()
+                  with (folder / "receipt.txt").open("xb") as out:
+                      out.write(receipt)
 
           require(r == approved, "record fields")
           require(time.time() < r["until"], "window closed")
@@ -207,6 +255,7 @@ jobs:
                       require(hashlib.file_digest(src, "sha256").hexdigest() == expected, "staged bytes")
               with open(e["GITHUB_OUTPUT"], "a") as out:
                   print(f"name={name}", file=out)
+                  print("path=" + ("payload" if test else "payload/receipt.txt"), file=out)
           else:
               aid, h = int(e["ARTIFACT_ID"]), e["ARCHIVE_SHA"]
               require(positive(aid) and valid(h), "upload outputs")
@@ -222,7 +271,7 @@ jobs:
                       and origin["id"] == run_id and origin["repository_id"] == origin["head_repository_id"] == rid
                       and origin["head_branch"] == "main" and origin["head_sha"] == commit
                       and a["digest"] == "sha256:" + h and positive(size)
-                      and size <= (4096 if test else 420 << 20), "artifact")
+                      and size <= 4096, "artifact")
               archive = root / "received.zip"
               download(route + "/zip", archive, size, h, accept="application/vnd.github+json")
               with zipfile.ZipFile(archive) as z:
@@ -240,11 +289,12 @@ jobs:
                                     transport_sha256=h, size=size, transfer_sha256=digest(raw), assets=rows)))
           PY
       - name: Upload one immutable ZIP
+        if: inputs.mode != 'draft-test'
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.stage.outputs.name }}
-          path: ${{ runner.temp }}/payload/
+          path: ${{ runner.temp }}/${{ steps.stage.outputs.path }}
           archive: true
           compression-level: 0
           if-no-files-found: error
@@ -252,6 +302,7 @@ jobs:
           include-hidden-files: false
           retention-days: 1
       - name: Check remote identity and read back the exact ZIP
+        if: inputs.mode != 'draft-test'
         id: readback
         shell: bash
         env:

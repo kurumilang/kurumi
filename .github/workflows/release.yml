@@ -109,7 +109,8 @@ jobs:
                                                         stderr=subprocess.DEVNULL))
               require(live["visibility"] == "public" and live["private"] is False
                       and not live["fork"] and live["full_name"] == repo
-                      and str(live["id"]) == e["REPO_ID"], "live repository")
+                      and live["owner"]["id"] == 371901110
+                      and str(live["id"]) == e["REPO_ID"] == "1505778230", "live repository")
               obj = api("git/ref/" + ref[5:])["object"]
               require(obj["sha"] == r["tag_oid"], "tag changed")
               if obj["type"] == "tag":
@@ -142,11 +143,11 @@ jobs:
           require(re.fullmatch("[0-9a-f]{64}", r["probe_evidence_sha256"])
                   and int(r["probe_evidence_sha256"], 16)
                   and r["probe_evidence_sha256"] == e["PROBE_DIGEST"], "unaccepted probe")
-          for key in ("producer_id", "artifact_id", "run_id", "attempt", "expires"):
+          for key in ("producer_id", "artifact_id", "run_id", "attempt", "expires", "draft_id", "until"):
               require(type(r[key]) is int and r[key] > 0, "invalid numeric selector")
           for key in ("producer_sha256", "recipe_sha256", "evidence_sha256", "transport_sha256", "transfer_sha256"):
               require(re.fullmatch("[0-9a-f]{64}", r[key]) and int(r[key], 16), "invalid digest")
-          require(r["attempt"] == 1 and time.time() < r["expires"], "stale qualification")
+          require(r["attempt"] == 1 and time.time() < r["until"] <= min(time.time() + 3600, r["expires"]), "stale qualification")
 
           # A successful run on main alone does not identify the reviewed producer.
           producer = r["producer_path"]
@@ -175,14 +176,14 @@ jobs:
           deadline = datetime.datetime.fromisoformat(artifact["expires_at"]).timestamp()
           require(artifact["expires_at"].endswith("Z") and deadline > time.time()
                   and artifact["id"] == r["artifact_id"] and artifact["expired"] is False
-                  and artifact["name"] == r["artifact_name"] == f"kurumi-{v}-{target}-qualified"
+                  and artifact["name"] == r["artifact_name"] == f"kurumi-{v}-{target}-receipt"
                   and str(artifact["workflow_run"]["repository_id"]) == e["REPO_ID"]
                   and str(artifact["workflow_run"]["head_repository_id"]) == e["REPO_ID"]
                   and artifact["workflow_run"]["head_branch"] == "main"
                   and artifact["workflow_run"]["head_sha"] == commit
                   and artifact["workflow_run"]["id"] == run["id"] == r["run_id"]
                   and artifact["digest"] == "sha256:" + r["transport_sha256"]
-                  and 0 < artifact["size_in_bytes"] <= 420 * 1024**2, "artifact binding")
+                  and 0 < artifact["size_in_bytes"] <= 4096, "artifact binding")
 
           helper = f"kurumi-manual-{m}-{target}"
           # Flat transport only. Launcher is separate from both distribution contracts.
@@ -213,21 +214,62 @@ jobs:
                           and hashlib.file_digest(f, "sha256").hexdigest() == r["transport_sha256"],
                           "transport changed")
               with zipfile.ZipFile(archive) as z:
-                  require(sorted(z.namelist()) == sorted(names), "missing, extra or duplicate member")
-                  for role, name, cap in zip(roles, names, limits, strict=True):
-                      item = z.getinfo(name)
-                      require(item.orig_filename == name and 0 < item.file_size <= cap * 1024
-                              and stat.S_IFMT(item.external_attr >> 16) in (0, stat.S_IFREG)
-                              and item.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
-                              and not item.flag_bits & 1, "unsafe transport member")
-                      data = z.read(item)
-                      require(len(data) == item.file_size, "short member")
-                      rows.append([role, name, len(data), sha(data)])
-                      if name in (names[0], names[5], helper, names[7]):
-                          small[name] = data
+                  receipt = f"kurumi-draft-v1 {run['id']} {r['transfer_sha256']}\n".encode()
+                  require(z.namelist() == ["receipt.txt"], "receipt inventory")
+                  info = z.infolist()[0]
+                  require(info.orig_filename == "receipt.txt" and info.file_size == len(receipt)
+                          and stat.S_IFMT(info.external_attr >> 16) in (0, stat.S_IFREG)
+                          and info.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                          and not info.flag_bits & 1 and z.read(info) == receipt, "receipt binding")
+
+              ids = r["asset_ids"]
+              require(isinstance(ids, list) and len(ids) == len(names)
+                      and all(type(i) is int and i > 0 for i in ids) and len(set(ids)) == len(ids),
+                      "draft selectors")
+              transfer = {k: r[k] for k in ("repository", "repository_id", "owner_id", "commit",
+                          "producer_id", "producer_path", "producer_sha256", "until", "assets",
+                          "asset_ids", "draft_id", "expires", "recipe_sha256", "evidence_sha256",
+                          "probe_evidence_sha256", "tag_oid")}
+              transfer.update(mode="qualify")
+              require(sha(json.dumps(transfer, sort_keys=True, separators=(",", ":")).encode())
+                      == r["transfer_sha256"], "producer record")
+
+              def draft_assets():
+                  d = api(f"releases/{r['draft_id']}")
+                  require(d["id"] == r["draft_id"] and d["draft"] is True and d["published_at"] is None
+                          and d["author"]["id"] == int(e["ACTOR_ID"]) and d["tag_name"] == "v" + v
+                          and len(d["assets"]) == len(names), "unpublished draft")
+                  result = {a["id"]: a for a in d["assets"]}
+                  require(set(result) == set(ids), "draft membership")
+                  return result
+
+              assets = draft_assets()
+              for key, role, name, cap, row in zip(ids, roles, names, limits, r["assets"], strict=True):
+                  a = assets[key]
+                  require(a["uploader"]["id"] == int(e["ACTOR_ID"]) and a["state"] == "uploaded"
+                          and a["name"] == name and type(a["size"]) is int and 0 < a["size"] <= cap * 1024
+                          and row == [role, name, a["size"], row[3]] and a["digest"] == "sha256:" + row[3],
+                          "draft asset")
+                  resource.setrlimit(resource.RLIMIT_FSIZE, (a["size"], old_limits[1]))
+                  dest = Path(tmp) / name
+                  try:
+                      with dest.open("xb") as out:
+                          subprocess.run(["gh", "api", f"repos/{repo}/releases/assets/{key}",
+                                          "-H", "Accept: application/octet-stream"],
+                                         stdout=out, check=True, stderr=subprocess.PIPE, env=gh_env)
+                  except subprocess.CalledProcessError:
+                      raise SystemExit("Rejected: draft download") from None
+                  finally:
+                      resource.setrlimit(resource.RLIMIT_FSIZE, old_limits)
+                  data = dest.read_bytes()
+                  require(len(data) == a["size"] and sha(data) == row[3], "draft content")
+                  rows.append([role, name, len(data), sha(data)])
+                  if name in (names[0], names[5], helper, names[7]):
+                      small[name] = data
+              require(draft_assets() == assets, "draft changed")
 
           # Exact equality binds every tested byte to the independently retained record.
-          expected = {k: r[k] for k in ("producer_id", "producer_path", "producer_sha256", "artifact_name",
+          expected = {k: r[k] for k in ("draft_id", "asset_ids", "until", "producer_id", "producer_path", "producer_sha256", "artifact_name",
                                         "artifact_id", "run_id", "attempt", "probe_evidence_sha256",
                                         "recipe_sha256", "evidence_sha256", "transport_sha256", "transfer_sha256")}
           expected.update(source, compiler=v, manager=m, target=target, assets=rows)
@@ -241,7 +283,7 @@ jobs:
           desc = f"kurumi-manual-release-v1\n{m}\n{target}\n{commit}\n{r['expires']}\n{size} {digest} {helper}\n"
           require(small[names[7]] == desc.encode(), "helper binding")
           check_ref()
-          require(time.time() < min(deadline, r["expires"]), "expired during checks")
+          require(time.time() < min(deadline, r["expires"], r["until"]), "expired during checks")
           for name in (names[5], helper, names[7]):
               stage(name, small[name])
           stage("checked.sha256", "".join(f"{sha(small[n])}  {n}\n"

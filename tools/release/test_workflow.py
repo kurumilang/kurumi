@@ -35,7 +35,7 @@ def transport(files):
 
 class Workflow(unittest.TestCase):
     def setUp(self):
-        self.source = dict(phase="probe", repository=REPO, repository_id="1", owner_id="283932871",
+        self.source = dict(phase="probe", repository=REPO, repository_id="1505778230", owner_id="283932871",
                            commit=COMMIT, tree="b"*40, ref=REF, tag_oid=COMMIT,
                            workflow_sha256=sha(WORKFLOW), signer=SIGNER, issuer=ISSUER,
                            expires=2_000_000_000)
@@ -43,31 +43,41 @@ class Workflow(unittest.TestCase):
                              {"kurumiup": b"manager", "kurumi-manual": b"helper",
                               "kurumi-launch": b"launcher"}, b"script",
                              {"source": {"Cargo.lock": b"lock"}, "binary": {"bin/kurumi": b"elf"}})
-        self.data = transport(self.files)
         self.record = dict(self.source, phase="sign", run_id=7, artifact_id=8, attempt=1,
                            producer_id=6, producer_path=PRODUCER, producer_sha256=sha(PRODUCER_BYTES),
-                           artifact_name=f"kurumi-{V}-{TARGET}-qualified",
-                           transfer_sha256="f"*64, transport_sha256=sha(self.data), recipe_sha256="c"*64,
+                           artifact_name=f"kurumi-{V}-{TARGET}-receipt",
+                           draft_id=9, asset_ids=list(range(10,19)), until=1_900_000_600, recipe_sha256="c"*64,
                            evidence_sha256="d"*64, probe_evidence_sha256="e"*64,
                            compiler=V, manager=M, target=TARGET,
                            assets=[[role, k, len(v), sha(v)]
                                    for role, (k, v) in zip(ROLES, self.files.items(), strict=True)])
+        tr = {k:self.record[k] for k in ("repository", "repository_id", "owner_id", "commit",
+              "producer_id", "producer_path", "producer_sha256", "until", "assets", "asset_ids",
+              "draft_id", "expires", "recipe_sha256", "evidence_sha256", "probe_evidence_sha256", "tag_oid")}
+        digest = sha(json.dumps(dict(tr, mode="qualify"), sort_keys=True, separators=(",", ":")).encode())
+        self.data = transport({"receipt.txt": f"kurumi-draft-v1 7 {digest}\n".encode()})
+        self.record.update(transfer_sha256=digest, transport_sha256=sha(self.data))
+        assets = [dict(id=i, name=n, digest="sha256:"+sha(b), size=len(b),
+                       state="uploaded", uploader=dict(id=283932871))
+                  for i, (n,b) in enumerate(self.files.items(), 10)]
         self.api = {
-            "": dict(visibility="public", private=False, fork=False, full_name=REPO, id=1),
+            "/releases/9": dict(id=9, draft=True, published_at=None, author=dict(id=283932871),
+                                 tag_name="v"+V, assets=assets),
+            "": dict(visibility="public", private=False, fork=False, full_name=REPO, id=1505778230, owner=dict(id=371901110)),
             "/git/ref/"+REF[5:]: dict(object=dict(sha=COMMIT, type="commit")),
             "/branches/main": dict(protected=True, commit=dict(sha=COMMIT)),
             "/git/commits/"+COMMIT: dict(tree=dict(sha=self.source["tree"])),
             "/actions/runs/3": dict(id=3, run_attempt=1, actor=dict(id=283932871),
                                     triggering_actor=dict(id=283932871)),
             "/actions/workflows/6": dict(id=6, state="active", path=PRODUCER),
-            "/actions/runs/7": dict(id=7, display_title="Kurumi qualify "+"f"*64, workflow_id=6, path=PRODUCER,
+            "/actions/runs/7": dict(id=7, display_title="Kurumi qualify "+digest, workflow_id=6, path=PRODUCER,
                                      actor=dict(id=283932871), triggering_actor=dict(id=283932871),
-                                     repository=dict(id=1), head_repository=dict(id=1),
+                                     repository=dict(id=1505778230), head_repository=dict(id=1505778230),
                                      head_sha=COMMIT, head_branch="main", event="workflow_dispatch",
                                      run_attempt=1, status="completed", conclusion="success"),
             "/actions/runs/7/artifacts": dict(total_count=1, artifacts=[dict(id=8)]),
             "/actions/artifacts/8": dict(id=8, expires_at="2033-01-01T00:00:00Z", name=self.record["artifact_name"], expired=False,
-                workflow_run=dict(id=7, repository_id=1, head_repository_id=1,
+                workflow_run=dict(id=7, repository_id=1505778230, head_repository_id=1505778230,
                                   head_branch="main", head_sha=COMMIT),
                 digest="sha256:"+sha(self.data), size_in_bytes=len(self.data))
         }
@@ -81,6 +91,12 @@ class Workflow(unittest.TestCase):
         return json.dumps(self.api[route]).encode()
 
     def download(self, cmd, stdout, **kwargs):
+        if "/releases/assets/" in cmd[2]:
+            self.assertEqual(cmd[3:], ["-H", "Accept: application/octet-stream"])
+            key = int(cmd[2].split("/")[-1])
+            self.assertIn(key, self.record["asset_ids"])
+            stdout.write(list(self.files.values())[key-10])
+            return
         self.assertEqual(cmd[2], "repos/"+REPO+"/actions/artifacts/8/zip")
         self.assertEqual(cmd[3:], ["-H", "Accept: application/vnd.github+json"])
         stdout.write(self.data)
@@ -92,7 +108,7 @@ class Workflow(unittest.TestCase):
                    GITHUB_EVENT_NAME="workflow_dispatch", VISIBILITY="public", GITHUB_ACTOR="0xniri",
                    TRIGGER="0xniri", GITHUB_RUN_ATTEMPT="1", GITHUB_REF=REF, PROTECTED="true",
                    GITHUB_WORKFLOW_REF=SIGNER.removeprefix("https://github.com/"),
-                   GITHUB_WORKFLOW_SHA=COMMIT, GITHUB_SHA=COMMIT, REPO_ID="1", ACTOR_ID="283932871",
+                   GITHUB_WORKFLOW_SHA=COMMIT, GITHUB_SHA=COMMIT, REPO_ID="1505778230", ACTOR_ID="283932871",
                    GITHUB_RUN_ID="3", TOKEN="", HOME="/nonexistent", PATH="/nonexistent",
                    GITHUB_JOB=job, RECORD=raw, PHASE=record["phase"], EXPECTED=sha(raw.encode()),
                    APPROVAL=approval, PRODUCER_DIGEST=sha(PRODUCER_BYTES), PROBE_DIGEST="e"*64)
@@ -155,6 +171,19 @@ class Workflow(unittest.TestCase):
                 with self.subTest(route=route, key=key), patch.dict(self.api[route], {key:value}), \
                         self.assertRaisesRegex(SystemExit, "Rejected"):
                     self.verify("sign", self.record)
+
+    def test_draft_binding(self):
+        for fields in [dict(draft_id=10), dict(asset_ids=[10]*9), dict(until=1_900_000_000),
+                       dict(evidence_sha256="a"*64), dict(asset_ids=list(range(11,20)))]:
+            with self.subTest(fields=fields), self.assertRaisesRegex(SystemExit, "Rejected"):
+                self.verify("sign", dict(self.record, **fields))
+        draft = self.api["/releases/9"]
+        for obj, changes in [(draft, dict(draft=False)), (draft, dict(author=dict(id=1))),
+                             (draft["assets"][0], dict(state="new")), (draft["assets"][0], dict(id=99))]:
+            with patch.dict(obj, changes), self.assertRaisesRegex(SystemExit, "Rejected"):
+                self.verify("sign", self.record)
+        with patch.dict(self.files, {H:b"replacement"}), self.assertRaisesRegex(SystemExit, "draft content"):
+            self.verify("sign", self.record)
 
     def test_substitution(self):
         self.data = bytes(len(self.data))
