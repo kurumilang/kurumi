@@ -50,6 +50,7 @@ class Workflow(unittest.TestCase):
                            artifact_name=f"kurumi-{V}-{TARGET}-sealed",
                            until=1_900_000_600, recipe_sha256="c"*64,
                            evidence_sha256="d"*64, probe_evidence_sha256="e"*64,
+                           runner_gpg_package="2.4.9-1fixture", runner_gpg_version="2.4.9",
                            runner_gpg_sha256=sealed.LOCAL, opener_sha256=sha(OPENER),
                            compiler=V, manager=M, target=TARGET,
                            assets=[[role, k, len(v), sha(v)]
@@ -113,6 +114,8 @@ class Workflow(unittest.TestCase):
                    GITHUB_RUN_ID="3", TOKEN="", HOME="/nonexistent", PATH="/nonexistent",
                    GITHUB_JOB=job, RECORD=raw, PHASE=record["phase"], EXPECTED=sha(raw.encode()),
                    APPROVAL=approval, PRODUCER_DIGEST=sha(PRODUCER_BYTES), PROBE_DIGEST="e"*64)
+        if job == "preflight":
+            env.update(GLOBAL_GPG_PACKAGE="clear", GLOBAL_GPG_VERSION="clear", GLOBAL_GPG_SHA256="clear")
         env.update(extra)
         with tempfile.TemporaryDirectory() as t, patch.dict(os.environ, dict(env, RUNNER_TEMP=t), clear=True), \
                 patch.object(subprocess, "check_output", self.response), patch.object(subprocess, "run", self.download), \

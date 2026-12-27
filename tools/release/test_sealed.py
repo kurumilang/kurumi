@@ -18,6 +18,111 @@ import test_workflow
 from test_workflow import COMMIT, WORKFLOW, PRODUCER_BYTES
 
 
+class RunnerPins(unittest.TestCase):
+    def setUp(self):
+        self.pin = s.sha(b"synthetic gpg")
+        self.record = dict(runner_gpg_package="2.4.0-1fixture", runner_gpg_version="2.4.0",
+                           runner_gpg_sha256=self.pin)
+        self.env = dict(GITHUB_JOB="sign", ImageOS="ubuntu24", ImageVersion="1.2.3",
+                        RUNNER_GPG_PACKAGE="2.4.0-1fixture", RUNNER_GPG_VERSION="2.4.0",
+                        RUNNER_GPG_SHA256=self.pin, RECORD=json.dumps(self.record))
+
+    def check(self, package=b"install ok installed|amd64|2.4.0-1fixture",
+              mode=stat.S_IFREG | 0o755, uid=0, banner=b"gpg (GnuPG) 2.4.0\n", **changes):
+        calls = []
+        self.calls = calls
+        def tool(cmd, **kwargs):
+            calls.append(cmd[0])
+            self.assertEqual(kwargs["env"], {"LC_ALL":"C"})
+            data = package if cmd[0] == "/usr/bin/dpkg-query" else banner
+            return subprocess.CompletedProcess(cmd, 0, data)
+        output = io.StringIO()
+        with patch.dict(os.environ, {**self.env, **changes}, clear=True), \
+                patch.object(subprocess, "run", tool), patch.object(s,"GPG") as binary, \
+                contextlib.redirect_stdout(output):
+            binary.lstat.return_value = os.stat_result((mode,0,0,0,uid,0,0,0,0,0))
+            binary.read_bytes.return_value = b"synthetic gpg"
+            binary.__str__.return_value = "/usr/bin/gpg"
+            s.check_runner()
+        return output.getvalue()
+
+    def test_matching_pins(self):
+        self.assertIn(self.pin, self.check())
+        self.assertEqual(self.calls, ["/usr/bin/dpkg-query", "/usr/bin/gpg"])
+        with self.assertRaises(ValueError):
+            self.check(banner=b"gpg (GnuPG) 2.4.1\n")
+        self.assertEqual(self.calls, ["/usr/bin/dpkg-query", "/usr/bin/gpg"])
+
+    def test_refuse_before_execution(self):
+        for change in [dict(ONE_TIME_KEY="unexpected"), dict(GITHUB_JOB="probe"),
+                       dict(RUNNER_DEBUG="1"), dict(RUNNER_DEBUG="false"), dict(RUNNER_DEBUG=""),
+                       dict(ImageOS="ubuntu22"), dict(ImageVersion="1.2.3\n"), dict(ImageVersion="latest"),
+                       dict(mode=stat.S_IFLNK | 0o755), dict(uid=1000),
+                       *(dict(mode=stat.S_IFREG | 0o755 | bit) for bit in (0o002,0o020,0o4000,0o2000)),
+                       dict(package=b"deinstall ok config-files|amd64|2.4.0-1fixture"),
+                       dict(package=b"install ok installed|amd64|2.4.0-2fixture"),
+                       dict(RUNNER_GPG_VERSION="2.4.1"),
+                       dict(RUNNER_GPG_PACKAGE=""), dict(RUNNER_GPG_PACKAGE="2.4.0-2fixture"),
+                       dict(package=b"install ok installed|arm64|2.4.0-1fixture"),
+                       dict(RUNNER_GPG_SHA256="0"*64), dict(RECORD='{"runner_gpg_sha256":"other"}')]:
+            with self.subTest(change=change):
+                with self.assertRaises(ValueError):
+                    self.check(**change)
+                self.assertNotIn("/usr/bin/gpg", self.calls)
+        wrong = dict(self.record, runner_gpg_sha256="1"*64)
+        with self.assertRaises(ValueError):
+            self.check(RECORD=json.dumps(wrong), RUNNER_GPG_SHA256="1"*64)
+        self.assertEqual(self.calls, ["/usr/bin/dpkg-query"])
+        self.assertNotIn("/usr/bin/gpg", self.calls)
+
+    def test_preflight_scope(self):
+        fixture = test_workflow.Workflow()
+        fixture.setUp()
+        preflight = WORKFLOW.decode().split("  preflight:\n")[1].split("    steps:")[0]
+        self.assertNotIn("environment:", preflight)
+        for key in ("PACKAGE", "VERSION", "SHA256"):
+            flag = "GLOBAL_GPG_" + key
+            name = "KURUMI_SIGNING_GPG_" + key
+            line, = [line for line in preflight.splitlines() if flag + ":" in line]
+            self.assertIn("vars." + name + " != ''", line)
+            self.assertIn('contains(toJSON(vars), \'"' + name + '"\')', line)
+            self.assertIn("&& 'blocked' || 'clear'", line)
+            # GitHub merges organization and repository variables before preflight.
+            for value in ("blocked", "", "unknown"):
+                with self.subTest(key=key, flag=value), self.assertRaisesRegex(SystemExit, "environment only"):
+                    fixture.verify("preflight", fixture.record, **{flag:value})
+        for key in ("runner_gpg_package", "runner_gpg_version"):
+            bad = fixture.record.copy()
+            del bad[key]
+            with self.subTest(key=key), self.assertRaisesRegex(SystemExit, "package or version"):
+                fixture.verify("preflight", bad)
+
+    def test_step_boundary(self):
+        before, sign = WORKFLOW.split(b"\n  sign:\n")
+        self.assertNotIn(b"check-runner", before)
+        checks, last = sign.split(b"      - name: F4b ")
+        self.assertIn(b"sealed.py check-runner", checks)
+        self.assertIn(b"KURUMI_SIGNING_GPG_PACKAGE", checks)
+        self.assertNotIn(b"ONE_TIME_KEY", checks)
+        self.assertEqual(WORKFLOW.count(b"ONE_TIME_KEY:"), 1)
+        self.assertIn(b"ONE_TIME_KEY:", last)
+
+    def test_upload_reserve(self):
+        self.assertEqual(s.MAX_UPLOAD, 62849024)
+        with patch.object(s, "MAX_UPLOAD", 3), patch.object(s, "unseal") as validate:
+            for data in (b"", b"abcd"):
+                with self.assertRaises(ValueError):
+                    s.export(data, {"blob":s.blob_id(data)}, b"", False)
+            validate.assert_not_called()
+            self.assertEqual(s.export(b"abc", {"blob":s.blob_id(b"abc")}, b"", False),
+                             b'{"content":"YWJj","encoding":"base64"}')
+            validate.assert_called_once()
+            with patch.object(s, "verify_tool"), patch.object(s, "validate"), \
+                    patch.object(s, "crypt", return_value=b"abcd"), self.assertRaises(ValueError):
+                s.seal({}, {})
+            validate.assert_called_once()
+
+
 class Encrypted(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -105,7 +210,7 @@ class Encrypted(unittest.TestCase):
                     GITHUB_SHA=COMMIT, GITHUB_WORKFLOW_SHA=COMMIT, GITHUB_RUN_ATTEMPT="1",
                     GITHUB_JOB="sign", GITHUB_RUN_ID="33", GITHUB_REF="refs/tags/v"+s.V,
                     ONE_TIME_KEY=self.key.decode(), RECORD=raw.decode(), EXPECTED=s.sha(raw),
-                    RUNNER_GPG_SHA256=s.LOCAL, RUNNER_GPG_VERSION="2.4.9",
+                    RUNNER_GPG_SHA256=s.LOCAL, RUNNER_GPG_VERSION="2.4.9", RUNNER_GPG_PACKAGE="2.4.9-1fixture",
                     APPROVAL="sign:33:"+s.sha(raw))
 
     def test_unauthorized_job(self):
@@ -119,6 +224,19 @@ class Encrypted(unittest.TestCase):
         with patch.dict(os.environ, self.environment(), clear=True), patch("time.time",return_value=2e9), \
                 self.assertRaises(ValueError):
             s.sign()
+
+    def test_sign_rechecks_debug_and_pins(self):
+        for field, value in [("RUNNER_DEBUG", x) for x in ("1", "true", "", "00", "invalid")] + [
+                ("RUNNER_GPG_VERSION","2.4.8"), ("RUNNER_GPG_PACKAGE","2.4.9-2fixture"),
+                ("RUNNER_GPG_SHA256","0"*64)]:
+            with self.subTest(field=field, value=value), \
+                    patch.dict(os.environ, {**self.environment(),field:value}, clear=True), \
+                    patch("time.time",return_value=1900000000), patch.object(s,"unseal") as opened, \
+                    patch.object(subprocess,"run") as command:
+                with self.assertRaises(ValueError):
+                    s.sign()
+                command.assert_not_called()
+                opened.assert_not_called()
 
     def test_inert_cli(self):
         script = str(Path(s.__file__).resolve())
@@ -158,6 +276,7 @@ class Encrypted(unittest.TestCase):
             Path("cosign").write_bytes(b"mock only")
             log = io.StringIO()
             with patch.dict(os.environ, self.environment(), clear=True), patch("time.time", return_value=1900000000), \
+                    patch.object(s,"check_gpg_file"), \
                     patch.object(s,"COSIGN",s.sha(b"mock only")), patch.object(subprocess,"run",mock_tool), \
                     contextlib.redirect_stdout(log), contextlib.redirect_stderr(log), self.assertRaises(ValueError):
                 s.sign()

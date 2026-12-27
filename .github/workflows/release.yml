@@ -23,6 +23,11 @@ jobs:
   preflight:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # No environment here. Export only presence flags, never the variables context.
+    env:
+      GLOBAL_GPG_PACKAGE: ${{ (vars.KURUMI_SIGNING_GPG_PACKAGE != '' || contains(toJSON(vars), '"KURUMI_SIGNING_GPG_PACKAGE"')) && 'blocked' || 'clear' }}
+      GLOBAL_GPG_VERSION: ${{ (vars.KURUMI_SIGNING_GPG_VERSION != '' || contains(toJSON(vars), '"KURUMI_SIGNING_GPG_VERSION"')) && 'blocked' || 'clear' }}
+      GLOBAL_GPG_SHA256: ${{ (vars.KURUMI_SIGNING_GPG_SHA256 != '' || contains(toJSON(vars), '"KURUMI_SIGNING_GPG_SHA256"')) && 'blocked' || 'clear' }}
     permissions:
       contents: read
       actions: read
@@ -81,6 +86,8 @@ jobs:
           require(type(r["expires"]) is int and time.time() < r["expires"], "stale record")
           if e["GITHUB_JOB"] == "preflight":
               require(not e.pop("APPROVAL"), "approval must be environment-only")
+              require(all(e.get("GLOBAL_GPG_" + k) == "clear" for k in ("PACKAGE", "VERSION", "SHA256")),
+                      "GnuPG pins must be signing environment only")
           else:
               require(e["GITHUB_JOB"] == phase and phase != "check"
                       and e.pop("APPROVAL") == f"{phase}:{e['GITHUB_RUN_ID']}:{sha(raw)}",
@@ -195,7 +202,12 @@ jobs:
           transfer = {k:r[k] for k in keys}
           expected = dict(source, **{k:r[k] for k in ("artifact_name", "artifact_id", "run_id", "attempt",
                                                       "transport_sha256", "transfer_sha256")})
-          expected.update(transfer, compiler=v, manager=m, target=target)
+          # Package and version belong to the approved release record, not the producer.
+          package, version = r.get("runner_gpg_package"), r.get("runner_gpg_version")
+          require(isinstance(package, str) and re.fullmatch(r"[0-9][0-9a-zA-Z.+:~-]*", package)
+                  and isinstance(version, str) and re.fullmatch(r"2\.4\.[0-9]+", version), "GnuPG package or version")
+          expected.update(transfer, compiler=v, manager=m, target=target,
+                          runner_gpg_package=package, runner_gpg_version=version)
           require(json.dumps(expected, sort_keys=True, separators=(",", ":")).encode() == raw,
                   "qualification tuple")
           transfer["mode"] = "qualify"
@@ -287,6 +299,17 @@ jobs:
       id-token: write
     steps:
       - *verify
+      - name: Match independently approved Ubuntu GnuPG before key use
+        shell: bash
+        env:
+          RECORD: ${{ inputs.record }}
+          RUNNER_GPG_PACKAGE: ${{ vars.KURUMI_SIGNING_GPG_PACKAGE }}
+          RUNNER_GPG_VERSION: ${{ vars.KURUMI_SIGNING_GPG_VERSION }}
+          RUNNER_GPG_SHA256: ${{ vars.KURUMI_SIGNING_GPG_SHA256 }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          exec python3 -I sealed.py check-runner
       - *cosign
       - name: F4b sign only the three qualified inputs, never publish
         shell: bash
@@ -295,6 +318,7 @@ jobs:
           APPROVAL: ${{ secrets.KURUMI_APPROVED_RUN }}
           EXPECTED: ${{ vars.KURUMI_RECORD_SHA256 }}
           RECORD: ${{ inputs.record }}
+          RUNNER_GPG_PACKAGE: ${{ vars.KURUMI_SIGNING_GPG_PACKAGE }}
           RUNNER_GPG_VERSION: ${{ vars.KURUMI_SIGNING_GPG_VERSION }}
           RUNNER_GPG_SHA256: ${{ vars.KURUMI_SIGNING_GPG_SHA256 }}
         run: |

@@ -20,6 +20,8 @@ GPG = Path("/usr/bin/gpg")
 LOCAL = "2721faffe5dd60b369a9eea5d09f83d4473ee4c2e45ecb7a20eb508eb4d36888"
 COSIGN = "51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe"
 MAX = 60 << 20
+# ZIP level zero can still add DEFLATE blocks beyond the runner's 4096-byte allowance.
+MAX_UPLOAD = MAX - (64 << 10)
 V, M, T = "0.1.0-alpha.1", "0.1.0-alpha.1", "x86_64-unknown-linux-gnu"
 H = f"kurumi-manual-{M}-{T}"
 NAMES = ["release.v1", f"kurumiup-{M}.sh", f"kurumiup-{M}-{T}",
@@ -48,6 +50,41 @@ def verify_tool(pin, version):
     result = subprocess.run([str(GPG), "--no-options", "--version"], env={"LC_ALL":"C"},
                             capture_output=True, timeout=10, check=True)
     require(result.stdout.splitlines()[0] == f"gpg (GnuPG) {version}".encode())
+
+
+def runner_pins(record):
+    env = os.environ
+    pin = env["RUNNER_GPG_SHA256"]
+    version = env["RUNNER_GPG_VERSION"]
+    package = env["RUNNER_GPG_PACKAGE"]
+    require(re.fullmatch(r"[0-9][0-9a-zA-Z.+:~-]*", package)
+            and re.fullmatch(r"2\.4\.[0-9]+", version)
+            and re.fullmatch(r"[0-9a-f]{64}", pin)
+            and (package, version, pin) == tuple(record.get("runner_gpg_" + k)
+                                                for k in ("package", "version", "sha256")))
+    return package, version, pin
+
+
+def check_gpg_file():
+    info = GPG.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o6022)
+
+
+def check_runner():
+    """Check independent Ubuntu pins before passing a key to a later step."""
+    env = os.environ
+    require("ONE_TIME_KEY" not in env and env["GITHUB_JOB"] == "sign"
+            and env.get("RUNNER_DEBUG", "0") == "0")
+    package, version, pin = runner_pins(json.loads(env["RECORD"]))
+    image = env["ImageVersion"]
+    require(env["ImageOS"] == "ubuntu24" and re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", image))
+    meta = subprocess.run(
+        ["/usr/bin/dpkg-query", "-W", "-f=${Status}|${Architecture}|${Version}", "gpg"],
+        env={"LC_ALL":"C"}, capture_output=True, timeout=10, check=True)
+    require(meta.stdout == f"install ok installed|amd64|{package}".encode())
+    check_gpg_file()
+    verify_tool(pin, version)
+    print("Ubuntu 24.04", image, "gpg:amd64", package, "GnuPG", version, pin)
 
 
 def crypt(data, key, pin, decrypt):
@@ -137,6 +174,7 @@ def seal(files, record, test=False):
     key = secrets.token_hex(32).encode()
     plain = archive(files)
     cipher = crypt(plain, key, LOCAL, False)
+    require(len(cipher) <= MAX_UPLOAD)
     meta = dict(record, purpose="sealed-test" if test else "qualify", key_id=sha(key),
                 archive_sha256=sha(plain), cipher_size=len(cipher), cipher_sha256=sha(cipher))
     require(unseal(cipher, key, meta, LOCAL, test) == files)
@@ -149,7 +187,7 @@ def blob_id(cipher):
 
 def export(cipher, record, key, test):
     # Verify the exact bytes again before handing anything to the owner CLI.
-    require(record["blob"] == blob_id(cipher))
+    require(0 < len(cipher) <= MAX_UPLOAD and record["blob"] == blob_id(cipher))
     unseal(cipher, key, record, LOCAL, test)
     return canonical({"encoding": "base64", "content": base64.b64encode(cipher).decode("ascii")})
 
@@ -205,6 +243,7 @@ def local_request(folder, digest, key_path, test):
 
 
 def sign():
+    require(os.environ.get("RUNNER_DEBUG", "0") == "0")
     key = os.environ.pop("ONE_TIME_KEY").encode("ascii")
     raw = os.environ.pop("RECORD").encode("ascii")
     r = json.loads(raw)
@@ -219,9 +258,10 @@ def sign():
             and os.environ.pop("APPROVAL") == f"sign:{os.environ['GITHUB_RUN_ID']}:{sha(raw)}"
             and sha(raw) == os.environ["EXPECTED"] and canonical(r) == raw
             and time.time() < min(r["until"], r["expires"]))
-    pin = os.environ["RUNNER_GPG_SHA256"]
-    require(pin == r["runner_gpg_sha256"] and sha(Path("cosign").read_bytes()) == COSIGN)
-    verify_tool(pin, os.environ["RUNNER_GPG_VERSION"])
+    _, version, pin = runner_pins(r)
+    require(sha(Path("cosign").read_bytes()) == COSIGN)
+    check_gpg_file()
+    verify_tool(pin, version)
     require(sha(Path(__file__).read_bytes()) == r["opener_sha256"])
     files = unseal(Path("sealed.gpg").read_bytes(), key, r, pin)
     del key
@@ -253,7 +293,9 @@ if __name__ == "__main__":
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda *_: sys.exit(1))
     try:
-        if sys.argv[1:] == ["sign"]:
+        if sys.argv[1:] == ["check-runner"]:
+            check_runner()
+        elif sys.argv[1:] == ["sign"]:
             sign()
         elif len(sys.argv) == 5 and sys.argv[1] in ("request", "test-request"):
             local_request(Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4]), sys.argv[1] == "test-request")
