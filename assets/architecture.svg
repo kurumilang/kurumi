@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 340" width="1280" height="340" role="img" aria-label="Kurumi Workspace and Runtime Architecture">
+  <defs>
+    <linearGradient id="arch-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0A0B0F"/>
+      <stop offset="100%" stop-color="#0D101A"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="1279" height="339" rx="16" fill="url(#arch-bg)" stroke="#232736" stroke-width="1"/>
+  <text x="36" y="44" font-family="'IBM Plex Sans', system-ui, sans-serif" font-size="18" font-weight="600" fill="#F4F5F8">Compiler &amp; Runtime Architecture</text>
+  <text x="36" y="66" font-family="'IBM Plex Sans', system-ui, sans-serif" font-size="13" fill="#9AA2B8">Four isolated Rust workspace crates with explicit security budgets, verified root maps, and an embedded tracing runtime.</text>
+
+  <rect x="36" y="92" width="286" height="162" rx="12" fill="#12141C" stroke="#2B3146" stroke-width="1.2"/>
+  <rect x="36" y="92" width="286" height="4" rx="2" fill="#FFB5D5"/>
+  <text x="54" y="124" font-family="'IBM Plex Mono', monospace" font-size="14" font-weight="600" fill="#FFB5D5">crates/cli</text>
+  <text x="54" y="146" font-family="'IBM Plex Sans', sans-serif" font-size="13" font-weight="600" fill="#F4F5F8">Driver, Formatter &amp; Linker</text>
+  <text x="54" y="172" font-family="'IBM Plex Sans', sans-serif" font-size="12.5" fill="#9AA2B8">• version, check, fmt, build, run</text>
+  <text x="54" y="194" font-family="'IBM Plex Sans', sans-serif" font-size="12.5" fill="#9AA2B8">• Symlink-safe O_PATH snapshots</text>
+  <text x="54" y="216" font-family="'IBM Plex Sans', sans-serif" font-size="12.5" fill="#9AA2B8">• No-clobber atomic binary publish</text>
+  <text x="54" y="238" font-family="'IBM Plex Sans', sans-serif" font-size="12.5" fill="#9AA2B8">• Embeds compiled libkurumi.a</text>
+
+  <rect x="342" y="92" width="286" height="162" rx="12" fill="#12141C" stroke="#2B3146" stroke-width="1.2"/>
+  <rect x="342" y="92" width="286" height="4" rx="2" fill="#DCA9F4"/>
+  <text x="360" y="124" font-family="'IBM Plex Mono', monospace" font-size="14" font-weight="600" fill="#DCA9F4">crates/compiler</text>
+  <text x="360" y="146" font-family="'IBM Plex Sans', sans-serif" font-size="13" font-weight="600" fill="#F4F5F8">Frontend, Types &amp; Checked MIR</text>
+  <text x="360" y="172" font-family="'IBM Plex Sans', sans-serif" font-size="12.5" fill="#9AA2B8">• 4 MiB / file · 16 MiB / graph caps</text>
+  <text x="360" y="194" font-family="'IBM Plex Sans', sans-serif" font-size="12.5" fill="#9AA2B8">• 128-level nesting · O(1) AST drop</text>
+  <text x="360" y="216" font-family="'IBM Plex Sans', sans-serif" font-size="12.5" fill="#9AA2B8">• Nominal types &amp; cycle detection</text>
+  <text x="360" y="238" font-family="'IBM Plex Sans', sans-serif" font-size="12.5" fill="#9AA2B8">• Independent root-plan verifier</text>
+
+  <rect x="648" y="92" width="286" height="162" rx="12" fill="#12141C" stroke="#2B3146" stroke-width="1.2"/>
+  <rect x="648" y="92" width="286" height="4" rx="2" fill="#92BFFF"/>
+  <text x="666" y="124" font-family="'IBM Plex Mono', monospace" font-size="14" font-weight="600" fill="#92BFFF">crates/native</text>
+  <text x="666" y="146" font-family="'IBM Plex Sans', sans-serif" font-size="13" font-weight="600" fill="#F4F5F8">Cranelift x86-64 Codegen</text>
+  <text x="666" y="172" font-family="'IBM Plex Sans', sans-serif" font-size="12.5" fill="#9AA2B8">• x86-64-baseline PIC ELF emission</text>
+  <text x="666" y="194" font-family="'IBM Plex Sans', sans-serif" font-size="12.5" fill="#9AA2B8">• Disjoint managed root frame prefix</text>
+  <text x="666" y="216" font-family="'IBM Plex Sans', sans-serif" font-size="12.5" fill="#9AA2B8">• Inline 4 KiB stack probes</text>
+  <text x="666" y="238" font-family="'IBM Plex Sans', sans-serif" font-size="12.5" fill="#9AA2B8">• Debug &amp; release checked math parity</text>
+
+  <rect x="954" y="92" width="290" height="162" rx="12" fill="#12141C" stroke="#2B3146" stroke-width="1.2"/>
+  <rect x="954" y="92" width="290" height="4" rx="2" fill="#FFB5D5"/>
+  <text x="972" y="124" font-family="'IBM Plex Mono', monospace" font-size="14" font-weight="600" fill="#FFB5D5">crates/runtime</text>
+  <text x="972" y="146" font-family="'IBM Plex Sans', sans-serif" font-size="13" font-weight="600" fill="#F4F5F8">Shadow-Stack Tracing Heap</text>
+  <text x="972" y="172" font-family="'IBM Plex Sans', sans-serif" font-size="12.5" fill="#9AA2B8">• Single-owner 64 MiB object budget</text>
+  <text x="972" y="194" font-family="'IBM Plex Sans', sans-serif" font-size="12.5" fill="#9AA2B8">• Precise shadow-stack GC roots</text>
+  <text x="972" y="216" font-family="'IBM Plex Sans', sans-serif" font-size="12.5" fill="#9AA2B8">• Private kr_*_v1 ABI (panic=abort)</text>
+  <text x="972" y="238" font-family="'IBM Plex Sans', sans-serif" font-size="12.5" fill="#9AA2B8">• Clean exit 70 / 71 fault handling</text>
+
+  <rect x="36" y="274" width="1208" height="42" rx="10" fill="#141824" stroke="#262C40" stroke-width="1"/>
+  <text x="54" y="300" font-family="'IBM Plex Mono', monospace" font-size="12.5" fill="#D5DAE8">
+    <tspan fill="#FFB5D5">Hardening:</tspan> PIE (ET_DYN) · Full RELRO · BIND_NOW · Non-executable GNU_STACK · No RPATH/RUNPATH · Zero shell interpolation
+  </text>
+</svg>

@@ -1,76 +1,277 @@
-# Kurumi
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme-hero.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme-hero-light.svg" />
+    <img src="assets/readme-hero.svg" alt="Kurumi — Readable static types. Checked arithmetic. Native x86-64 binaries." width="100%" />
+  </picture>
+</p>
 
-Kurumi is a statically typed language that compiles to native Linux x86-64 executables using Cranelift. **0.1.0-alpha.1** is an unpublished development version. The source is licensed under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE).
+<p align="center">
+  <a href="https://kurumi.run"><strong>Website</strong></a> &middot;
+  <a href="https://kurumi.run/learn"><strong>Docs</strong></a> &middot;
+  <a href="docs/SPEC.md"><strong>Spec</strong></a> &middot;
+  <a href="#kurumi-essentials-roadmap"><strong>Roadmap</strong></a> &middot;
+  <a href="docs/SECURITY.md"><strong>Security</strong></a> &middot;
+  <a href="#community--contributing"><strong>Community</strong></a>
+</p>
 
-## Install from source
+---
 
-Use a GNU/Linux x86-64 host with /proc/self/fd, glibc, Rust and Cargo (tested with 1.100.1), a working `/usr/bin/cc`, libc development files and a system linker. Run these commands from the repository root. The initial build needs access to the locked crates or a populated Cargo cache.
+**Kurumi** is a statically typed, ahead-of-time compiled programming language that produces standalone Linux `x86-64` executables. It combines a small, semicolon-free syntax with checked integer arithmetic, explicit `Option` / `Result` error handling, and a tracing runtime.
 
-```sh
-cargo install --path crates/cli --locked --root "$PWD/target/local"
-export PATH="$PWD/target/local/bin:$PATH"
-kurumi version
-```
+> **Status (`0.1.0-alpha.1`):** Pre-release Alpha. Official binary installers are not published yet; building from source on GNU/Linux `x86-64` is currently required. Features marked *Proposed* or *Planned* below are not yet available.
 
-For development, use `cargo build --workspace --locked` and `cargo test --workspace --locked`. Add `--offline` with a populated cache. The installed CLI embeds the runtime archive. Building and running source still require the system C toolchain.
+---
 
-## Quick start
+## Hello World
 
-```sh
-kurumi check examples/factorial.krm
-kurumi fmt --check examples/factorial.krm
-kurumi run examples/factorial.krm
-kurumi build --release examples/factorial.krm
-./examples/factorial
-```
+Create a file named `hello.krm`:
 
-Both executions print `Merhaba, dünya!`. The [factorial example](examples/factorial.krm) uses recursion, mutation, checked arithmetic and UTF-8 concatenation. [answer.krm](examples/answer.krm) also writes an embedded NUL. Native programs run without Kurumi or Rust installed. They require a compatible dynamic loader and libc. The minimum glibc version and clean-host installation remain unverified.
-
-## Commands
-
-| Command | Behavior |
-|---|---|
-| `kurumi version` | Print the compiler version and target. |
-| `kurumi check FILE.krm` | Check syntax and types without generating code. |
-| `kurumi fmt FILE.krm` | Format one syntactically valid file in place, without resolving imports. |
-| `kurumi fmt --check FILE.krm` | Report formatting differences without writing. |
-| `kurumi build [--release] FILE.krm` | Create a sibling executable without the suffix. Existing outputs are never replaced. |
-| `kurumi run FILE.krm` | Build and execute a temporary debug program. Requires an executable temporary filesystem. |
-
-Formatting uses four spaces per nesting level, spaces around binary operators and tight unary operators. It preserves comments, literal contents and every LF or CRLF, including missing final newlines. Use regular files in trusted directories. See [file replacement limits](docs/SECURITY.md#formatting).
-
-Exit codes are 0 for success, 1 for invalid programs, resource limits or formatting differences, 2 for usage, I/O or linker errors, and 3 for internal compiler errors. `run` forwards the program status. Runtime failures use 70 and detected invariant violations use 71. Fatal signals can terminate execution without cleanup.
-
-## Language at a glance
-
-```text
+```rust
 fn main() {
-    let name: str = "Kurumi"
-    var n = 1
-    n += 1
-    if n == 2 {
-        print("Hello, " + name)
+    print("Hello, Kurumi!")
+}
+```
+
+Run your program:
+
+```console
+$ kurumi run hello.krm
+Hello, Kurumi!
+```
+
+---
+
+## Language Tour
+
+### Structs, `Option<T>` (`T?`), `Result<T, E>`, `match`, and `?`
+
+Create `config_banner.krm`:
+
+```rust
+struct Service {
+    name: str,
+    release: str?,
+}
+
+fn resolve_release(svc: Service) -> Result<str, str> {
+    match svc.release {
+        Some(tag) => {
+            return Ok(tag)
+        },
+        None => {
+            return Err("missing release tag")
+        },
+    }
+}
+
+fn format_status(svc: Service) -> Result<str, str> {
+    let tag = resolve_release(svc)?
+    return Ok(svc.name + " (" + tag + ")")
+}
+
+fn main() {
+    let svc = Service(name: "kurumi-api", release: Some("0.1.0-alpha.1"))
+    match format_status(svc) {
+        Ok(line) => print(line),
+        Err(msg) => print("error: " + msg),
     }
 }
 ```
 
-- One UTF-8 file, one parameterless `fn main()` returning `unit`. Separate statements with newlines. Use `//` for comments. Continue expressions after operators.
-- `let` is immutable, `var` permits assignment. Types are inferred for locals. Functions declare parameter types and use `-> T` for non-unit results. Return explicitly with `return`.
-- `int` is signed `i64`. Both profiles check overflow and division errors. Only mutable integers support `+=`. Conditions require `bool`. Operators `&&` and `||` short-circuit.
-- `str` holds immutable UTF-8 bytes. Use `+` to concatenate strings and `print` to write a string followed by LF. No implicit conversions.
+```console
+$ kurumi run config_banner.krm
+kurumi-api (0.1.0-alpha.1)
+```
 
-- Phase 5.5A adds nominal value structs, labeled construction, field reads and `()`. For example, `struct Item { name: str }` defines the type of `Item(name: "tea")`. Fields are immutable. Replace a whole value through `var`. See the [reserved names](docs/SPEC.md#phase-55-syntax) before migrating older sources.
+### Functions and Checked Arithmetic
 
-- Phase 5.5B adds `Option<T>` (also `T?`). For `let name: str? = None`, use `match name { Some(s) => print(s), None => print("unknown") }`. Both variants are required.
+Create `factorial.krm`:
 
-- Phase 5.5C adds `Result<T, E>`, `Ok(value)` and `Err(error)`. Use `let value = read()?` inside a Result-returning function with the same error type. Only a unit success allows a standalone `save()?`. Handle both variants explicitly in `main`.
+```rust
+fn factorial(n: int) -> int {
+    if n <= 1 {
+        return 1
+    }
+    return n * factorial(n - 1)
+}
 
-- Phase 5.5D resolves `import util.math.add as sum` to `pub fn add` in `util/math.krm` under the entry file’s directory. Call it as `sum(a, b)`. Only the entry declares `main`. Items and fields default to private. Imports precede declarations. Cycles, duplicate targets within a module and symlink paths are rejected.
+fn main() {
+    var n = 4
+    n += 1
+    let result = factorial(n)
+    if result == 120 {
+        print("5! = 120 — verified natively")
+    } else {
+        print("Unexpected result")
+    }
+}
+```
 
-See the [specification](docs/SPEC.md), [grammar](docs/GRAMMAR.ebnf) and [type rules](docs/TYPE-SYSTEM.md). There are no packages, async tasks, public native bindings or general-purpose standard library yet.
+```console
+$ kurumi run factorial.krm
+5! = 120 — verified natively
+```
 
-## Limits and review
+### Multi-File Modules
 
-The single-owner tracing heap has a 64 MiB object budget. Stack exhaustion is fatal. Programs run with the caller's permissions. Do not run untrusted programs. Root and result-slot verification remains open for future value layouts and runtime integrations. Automated RustSec auditing and cross-host verification are pending.
+Define a module in `util/greet.krm`:
 
-See [release notes](CHANGELOG.md), [dependency notices](docs/DEPENDENCIES.md), [security](docs/SECURITY.md), [tests](docs/TESTING.md), [architecture](docs/ARCHITECTURE.md), [audit handoff](docs/HANDOFF.md) and [provenance](docs/PROVENANCE.md).
+```rust
+pub struct Message {
+    pub text: str,
+}
+
+pub fn build(target: str) -> Message {
+    return Message(text: "Hello, " + target + "!")
+}
+```
+
+Import and call it from `main.krm`:
+
+```rust
+import util.greet.build as make_greeting
+
+fn main() {
+    let msg = make_greeting("Kurumi")
+    print(msg.text)
+}
+```
+
+```console
+$ kurumi run main.krm
+Hello, Kurumi!
+```
+
+---
+
+## Implemented Features (`0.1.0-alpha.1`)
+
+| | Area | Available in `0.1.0-alpha.1` |
+|---|---|---|
+| <img src="assets/icons/native.svg" width="20" height="20" alt="" /> | **Native Binaries** | Compiles `.krm` files directly to standalone Linux `x86-64` PIE executables (depends only on `libc.so.6`). |
+| <img src="assets/icons/safety.svg" width="20" height="20" alt="" /> | **Checked Arithmetic** | Signed `i64` overflow, division by zero, and `i64::MIN / -1` stay checked in `--release` builds, exiting with status `70`. |
+| <img src="assets/icons/types.svg" width="20" height="20" alt="" /> | **Types & Error Flow** | `int` (`i64`), `bool`, UTF-8 `str`, `unit`, immutable value `struct`, `Option<T>` (`T?`), `Result<T, E>`, `?`, and exhaustive `match`. |
+| <img src="assets/icons/modules.svg" width="20" height="20" alt="" /> | **Modules** | File-per-module layout, `import path.item [as alias]`, private by default with `pub`, cycle and symlink rejection. |
+| <img src="assets/icons/gc.svg" width="20" height="20" alt="" /> | **Tracing Heap** | Single-owner 64 MiB tracing heap with statically verified shadow-stack root tracking. |
+| <img src="assets/icons/tooling.svg" width="20" height="20" alt="" /> | **CLI & Formatter** | `kurumi check`, `fmt [--check]`, `build [--release]`, `run`, `version` with deterministic error codes (`K0001`–`K1110`). |
+
+---
+
+## Installation & Quick Start
+
+**Prerequisites:** GNU/Linux `x86-64` (`glibc`, `/proc/self/fd`), Rust and Cargo (Edition 2024, tested with `1.100.1`), `/usr/bin/cc`, and a system linker.
+
+Build and install from source:
+
+```console
+$ git clone https://github.com/kurumilang/kurumi.git
+$ cd kurumi
+$ cargo install --path crates/cli --locked --root "$PWD/target/local"
+$ export PATH="$PWD/target/local/bin:$PATH"
+$ kurumi version
+kurumi 0.1.0-alpha.1 (native Linux x86-64)
+```
+
+Check, format, compile, and run `hello.krm`:
+
+```console
+$ kurumi check hello.krm
+hello.krm: OK (syntax and semantics)
+$ kurumi fmt --check hello.krm
+$ kurumi build --release hello.krm
+Built hello
+$ ./hello
+Hello, Kurumi!
+```
+
+### CLI Commands
+
+| Command | Behavior |
+|---|---|
+| `kurumi version` | Print compiler version and native target. |
+| `kurumi check FILE.krm` | Validate syntax, modules, and types without generating code. |
+| `kurumi fmt [--check] FILE.krm` | Format a single `.krm` file in place (or exit `1` if changes are needed). |
+| `kurumi build [--release] FILE.krm` | Compile to a sibling native executable (never overwrites an existing file). |
+| `kurumi run FILE.krm` | Build and execute a temporary debug binary, forwarding its exit status. |
+
+**Exit codes:** `0` success · `1` source, type, limit, or format error · `2` usage, I/O, or linker error · `3` internal compiler error · `70` runtime failure · `71` fatal runtime invariant violation.
+
+---
+
+## Compiler Architecture & Runtime
+
+The compiler is implemented across four crates (`cli`, `compiler`, `native`, `runtime`) and uses **Cranelift** as its native `x86-64` code generation backend. User code lowers directly from checked MIR to relocatable ELF objects without C transpilation, then links with the embedded `libkurumi.a` runtime archive.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/compilation-pipeline.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/compilation-pipeline-light.svg" />
+    <img src="assets/compilation-pipeline.svg" alt="Kurumi ahead-of-time compilation pipeline" width="100%" />
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/architecture.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/architecture-light.svg" />
+    <img src="assets/architecture.svg" alt="Kurumi four-crate compiler and runtime architecture" width="100%" />
+  </picture>
+</p>
+
+- **Shadow-stack GC:** Managed heap values live in a 64 MiB single-owner tracing heap; root slot initialization and clearing are statically planned and re-verified before codegen.
+- **Hardened binaries:** Output executables are `ET_DYN` PIE binaries with full `RELRO`, `BIND_NOW`, non-executable `GNU_STACK`, and inline 4 KiB stack probes.
+- **Technical reference:** See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/RUNTIME.md](docs/RUNTIME.md).
+
+---
+
+## Current Alpha Limitations
+
+Kurumi `0.1.0-alpha.1` is an early pre-release compiler targeting Linux `x86-64` only. Loops (`while`/`for`), arrays and collections (`List`/`Map`), floating-point numbers (`f64`), `const`, `stdin`/`input()`, `int -> str`, file I/O, JSON, and HTTP are not yet implemented. Runtime errors currently report source byte offsets rather than `file:line:col`, and uncontrolled deep recursion terminates via OS guard pages (`SIGSEGV`). Reproducible cross-language benchmarks are prepared and will be published once controlled measurements are recorded.
+
+---
+
+## Kurumi Essentials Roadmap
+
+The post-Alpha roadmap organizes **48 planned items** across **7 categories** (39 Kurumi Essentials items in Stages 1–6 + 9 Beyond Essentials milestones in L1–L9):
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/roadmap.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/roadmap-light.svg" />
+    <img src="assets/roadmap.svg" alt="Kurumi Essentials 48-item roadmap across 7 categories" width="100%" />
+  </picture>
+</p>
+
+| Category | Items | Scope |
+|---|---:|---|
+| **1. CLI, Diagnostics & Grammar** *(Essentials)* | 6 | `--version`/`-V`, `-o`/`--replace`, consistent paths, `file:line:col` runtime errors, `else if`, trailing commas |
+| **2. Output & Checked Conversions** *(Essentials)* | 5 | `str(n)`, `print(n)`, `write`/`flush`, checked `int(s) -> Result`, compile-time `format()` |
+| **3. Iteration, Stack Safety & Stdin** *(Essentials)* | 7 | Controlled stack exhaustion, `while`, `break`/`continue`, `range`, `for`, `input()`, CLI `args()` |
+| **4. Decimal Numbers & Math** *(Essentials)* | 4 | IEEE 754 `f64`, checked float conversions & display, `abs`/`round`, `std.math` |
+| **5. Data Structures & Algorithms** *(Essentials)* | 12 | `Tuple`, `Array`, `List<T>`, `Map<K, V>`, `Set<T>`, `len`, `sum`, `min`/`max`, `sort`, `trim`/`contains`, `split`/`join`, `replace` |
+| **6. Paths, Files & Standard Library** *(Essentials)* | 5 | Reserved `std.*` namespace, UTF-8 paths, `std.fs` read/write, `std.text`, `std.json`, `std.time` |
+| **7. Beyond Essentials (L1–L9 / Phases 6–9)** *(Planned)* | 9 | Tagged `enum`s, generics, iterators, closures, methods/interfaces, `async`/`await` & networking, safe C FFI, `kurumi.toml`/LSP/DAP, ecosystem packages & macOS/Windows |
+
+---
+
+## Community & Contributing
+
+Kurumi is developed in the open. Whether you want to try writing your first `.krm` program, report a confusing error message, improve documentation, or work on the compiler and runtime, you are welcome to join in.
+
+- **Report issues or ideas:** Open a [Bug Report](https://github.com/kurumilang/kurumi/issues/new?template=bug_report.yml) or [Feature Request](https://github.com/kurumilang/kurumi/issues/new?template=feature_request.yml).
+- **Contribute:** Read [CONTRIBUTING.md](CONTRIBUTING.md) for workspace setup and required checks (`cargo fmt`, `cargo clippy`, debug and release tests).
+- **Documentation:** [kurumi.run/learn](https://kurumi.run/learn) · [SPEC.md](docs/SPEC.md) · [GRAMMAR.ebnf](docs/GRAMMAR.ebnf) · [TYPE-SYSTEM.md](docs/TYPE-SYSTEM.md) · [CHANGELOG.md](CHANGELOG.md)
+
+---
+
+## Security & License
+
+- **Security:** Compiled executables run with the caller's OS permissions and must not be executed on untrusted inputs without external OS isolation. See [docs/SECURITY.md](docs/SECURITY.md) for compiler budgets and security reporting.
+- **License:** Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). Third-party notices are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
+
+<p align="center">
+  <a href="https://kurumi.run">kurumi.run</a> &middot;
+  <a href="https://github.com/kurumilang/kurumi">GitHub</a> &middot;
+  <a href="https://github.com/kurumilang/kurumi/issues">Issues</a>
+</p>

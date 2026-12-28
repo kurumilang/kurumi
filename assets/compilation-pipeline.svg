@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 280" width="1280" height="280" role="img" aria-label="Kurumi Compilation Pipeline">
+  <defs>
+    <linearGradient id="pipe-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0A0B0F"/>
+      <stop offset="100%" stop-color="#0E111B"/>
+    </linearGradient>
+    <linearGradient id="pipe-line" gradientUnits="userSpaceOnUse" x1="248" y1="162" x2="1036" y2="162">
+      <stop offset="0%" stop-color="#FFB5D5"/>
+      <stop offset="50%" stop-color="#DCA9F4"/>
+      <stop offset="100%" stop-color="#92BFFF"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#92BFFF"/>
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="1279" height="279" rx="16" fill="url(#pipe-bg)" stroke="#232736" stroke-width="1"/>
+  <text x="36" y="44" font-family="'IBM Plex Sans', system-ui, sans-serif" font-size="18" font-weight="600" fill="#F4F5F8">Ahead-of-Time Native Compilation Pipeline</text>
+  <text x="36" y="66" font-family="'IBM Plex Sans', system-ui, sans-serif" font-size="13" fill="#9AA2B8">Direct .krm to x86-64 ELF compilation via Cranelift — no C transpilation of user code, checked arithmetic preserved in release.</text>
+
+  <rect x="36" y="96" width="212" height="132" rx="12" fill="#12141C" stroke="#FFB5D5" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="52" y="122" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#FFB5D5">01 · FRONTEND</text>
+  <text x="52" y="148" font-family="'IBM Plex Sans', sans-serif" font-size="15" font-weight="600" fill="#F4F5F8">Source Graph</text>
+  <text x="52" y="172" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#9AA2B8">Pinned UTF-8 snapshots</text>
+  <text x="52" y="190" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#9AA2B8">Lossless-NL lexer</text>
+  <text x="52" y="208" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#9AA2B8">Bounded recovery parser</text>
+
+  <line x1="248" y1="162" x2="278" y2="162" stroke="url(#pipe-line)" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="286" y="96" width="212" height="132" rx="12" fill="#12141C" stroke="#DCA9F4" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="302" y="122" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#DCA9F4">02 · SEMANTICS</text>
+  <text x="302" y="148" font-family="'IBM Plex Sans', sans-serif" font-size="15" font-weight="600" fill="#F4F5F8">Type &amp; Visibility</text>
+  <text x="302" y="172" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#9AA2B8">Nominal struct &amp; module IDs</text>
+  <text x="302" y="190" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#9AA2B8">Exhaustive Option/Result</text>
+  <text x="302" y="208" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#9AA2B8">Deterministic K0001–K1110</text>
+
+  <line x1="498" y1="162" x2="528" y2="162" stroke="url(#pipe-line)" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="536" y="96" width="212" height="132" rx="12" fill="#12141C" stroke="#DCA9F4" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="552" y="122" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#DCA9F4">03 · CHECKED MIR</text>
+  <text x="552" y="148" font-family="'IBM Plex Sans', sans-serif" font-size="15" font-weight="600" fill="#F4F5F8">MIR &amp; Root Plan</text>
+  <text x="552" y="172" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#9AA2B8">Aggregate layout &amp; ABI</text>
+  <text x="552" y="190" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#9AA2B8">Backward liveness analysis</text>
+  <text x="552" y="208" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#9AA2B8">Forward replay root verifier</text>
+
+  <line x1="748" y1="162" x2="778" y2="162" stroke="url(#pipe-line)" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="786" y="96" width="212" height="132" rx="12" fill="#12141C" stroke="#92BFFF" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="802" y="122" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#92BFFF">04 · CODEGEN</text>
+  <text x="802" y="148" font-family="'IBM Plex Sans', sans-serif" font-size="15" font-weight="600" fill="#F4F5F8">Cranelift x86-64</text>
+  <text x="802" y="172" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#9AA2B8">Disjoint managed frames</text>
+  <text x="802" y="190" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#9AA2B8">Checked math &amp; stack probes</text>
+  <text x="802" y="208" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#9AA2B8">Relocatable ELF object (.o)</text>
+
+  <line x1="998" y1="162" x2="1028" y2="162" stroke="url(#pipe-line)" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="1036" y="96" width="208" height="132" rx="12" fill="#151926" stroke="#92BFFF" stroke-width="1.4"/>
+  <text x="1052" y="122" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#92BFFF">05 · LINK &amp; SHIP</text>
+  <text x="1052" y="148" font-family="'IBM Plex Sans', sans-serif" font-size="15" font-weight="600" fill="#F4F5F8">Native PIE ELF</text>
+  <text x="1052" y="172" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#D5DAE8">+ embedded libkurumi.a</text>
+  <text x="1052" y="190" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#9AA2B8">Full RELRO · BIND_NOW</text>
+  <text x="1052" y="208" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#9AA2B8">Depends only on libc.so.6</text>
+
+  <text x="36" y="256" font-family="'IBM Plex Mono', monospace" font-size="12" fill="#6E7790">Exit codes: 0 ok · 1 source/type/format · 2 CLI/I/O/linker · 3 ICE · 70 checked runtime failure · 71 fatal invariant</text>
+</svg>
