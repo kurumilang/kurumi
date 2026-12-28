@@ -31,7 +31,15 @@ cargo test --workspace --locked
 cargo test --workspace --release --locked
 ```
 
-If you are working offline with a populated Cargo cache, append `--offline` to each `cargo` command.
+Repeat the format, lint and test commands in `tools/kurumiup`, which has its own
+workspace and lockfile. With a populated Cargo cache, set `CARGO_NET_OFFLINE=true`
+to work offline.
+
+The `kurumi-pr-verify` check tests GitHub's proposed merge into `main`, including
+documentation-only changes. It uses Rust 1.100.1 with rustfmt and Clippy, checks
+both workspaces, then runs `examples/factorial.krm` with a release build of the
+compiler and compares stdout. Resolve merge conflicts before expecting a result.
+The job has no release credentials or deployment environment.
 
 ## Quality & Verification Expectations
 
