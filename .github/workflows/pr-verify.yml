@@ -1,0 +1,65 @@
+name: Kurumi PR verification
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+# Public merge refs need no token. Never run PR code in a release environment.
+permissions: {}
+concurrency:
+  group: kurumi-pr-verify-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: kurumi-pr-verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+      CARGO_INCREMENTAL: '0'
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - name: Fetch the exact public PR merge commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SERVER_URL" == https://github.com ]]
+          [[ "$GITHUB_REPOSITORY" == kurumilang/kurumi && "$GITHUB_REPOSITORY_ID" == 1505778230 ]]
+          [[ "$GITHUB_EVENT_NAME" == pull_request && "$GITHUB_BASE_REF" == main ]]
+          [[ "$GITHUB_REF" =~ ^refs/pull/[1-9][0-9]*/merge$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git init --quiet
+          git -c credential.helper= -c http.followRedirects=false fetch --quiet --no-tags \
+            --no-recurse-submodules --depth=1 https://github.com/kurumilang/kurumi.git "$GITHUB_REF"
+          [[ "$(git rev-parse --verify 'FETCH_HEAD^{commit}')" == "$GITHUB_SHA" ]]
+          git checkout --quiet --detach "$GITHUB_SHA"
+
+      - name: Prepare the pinned Rust toolchain and locked dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
+          rustc -Vv
+          cargo -V
+          for manifest in Cargo.toml tools/kurumiup/Cargo.toml; do
+            cargo fetch --locked --manifest-path "$manifest"
+          done
+
+      - name: Validate both workspaces and run a native program
+        shell: bash
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          export CARGO_NET_OFFLINE=true
+          for workspace in . tools/kurumiup; do
+            (
+              cd "$workspace"
+              cargo fmt --all -- --check
+              cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+              cargo test --workspace --locked --offline
+              cargo test --workspace --locked --offline --release
+            )
+          done
+          cargo run --locked --offline --release -p kurumi -- run examples/factorial.krm > "$RUNNER_TEMP/actual"
+          printf 'Merhaba, dünya!\n' | cmp - "$RUNNER_TEMP/actual"
+          git diff --exit-code HEAD -- Cargo.lock tools/kurumiup/Cargo.lock
