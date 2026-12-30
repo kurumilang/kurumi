@@ -24,3 +24,39 @@
 | C (`gcc -O2`) | 0 ms | GCC folds unchecked `int64_t` loop into closed-form Gauss formula |
 | **Kurumi (`--release`)** | **8 ms** | Executes every checked `i64` addition with overflow trap checking |
 | Python 3 (`python3`) | 601 ms | Interpreted loop (measured inside process, excluding startup) |
+
+## Async task registration
+
+The scheduler tracks the occupied prefix of the task list. Registration resumes at the first possible vacancy. Completing or cancelling a task makes its slot available when the scheduler clears it. This preserves first-free order across array growth.
+
+The following local Linux x86-64 measurement includes process startup, creating the tasks, one scheduler turn and scope teardown. It does not measure network or timer throughput. Build the program with `kurumi build --release spawn.krm` and run `./spawn 32000`. Each binary ran once to warm up, followed by nine timed runs in alternating order. Check that each invocation prints the task count.
+
+```kurumi
+import std.env.args
+import std.task.yield_now
+
+async fn job() {
+    await yield_now()
+}
+
+async fn main() {
+    let argv = args()
+    let count = to_int(argv[1])
+    var i = 0
+    while i < count {
+        let pending = job()
+        i += 1
+    }
+    await yield_now()
+    print(i)
+}
+```
+
+| Tasks | Previous median (ms) | Cursor median (ms) |
+|---:|---:|---:|
+| 4,000 | 5.26 | 3.42 |
+| 8,000 | 13.28 | 5.71 |
+| 16,000 | 37.96 | 10.08 |
+| 32,000 | 128.07 | 18.74 |
+
+At 32,000 tasks the observed ranges were 125.49–132.28 ms and 17.44–22.60 ms respectively.
