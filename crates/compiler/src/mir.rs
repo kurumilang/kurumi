@@ -253,7 +253,18 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
     let mut extra_poll_fns: Vec<Function> = Vec::new();
     let mut functions =
         Vec::with_capacity(declarations.len() + facts.mono_instances.len() + facts.lambdas.len());
-    for (index, (id, top_level)) in declarations.into_iter().enumerate() {
+    // Keep specialization indices stable for both direct calls and async constructors.
+    let instances = declarations
+        .into_iter()
+        .map(|(id, top)| (id, top, None))
+        .chain(
+            facts
+                .mono_instances
+                .iter()
+                .enumerate()
+                .map(|(i, spec)| (spec.fn_id, false, Some(i))),
+        );
+    for (index, (id, top_level, mono_spec)) in instances.enumerate() {
         let Syntax::Function {
             is_async,
             name,
@@ -268,7 +279,10 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
             entry = Some(index);
             async_entry = *is_async;
         }
-        let result = facts.types[id].ok_or_else(|| invalid("missing function type"))?;
+        let result = match mono_spec {
+            Some(i) => facts.mono_instances[i].result_type,
+            None => facts.types[id].ok_or_else(|| invalid("missing function type"))?,
+        };
         if *is_async {
             let Type::Task(task_layout_idx) = result else {
                 return Err(invalid("async function must have Task<R> return type"));
@@ -288,7 +302,7 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
                 cleanup_words: 0,
                 current: 0,
                 mono_base,
-                mono_spec: None,
+                mono_spec,
                 async_result: Some(inner_result),
                 async_propagate_slot: None,
                 async_resumes: Vec::new(),
@@ -507,7 +521,7 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
             cleanup_words: 0,
             current: 0,
             mono_base,
-            mono_spec: None,
+            mono_spec,
             async_result: None,
             async_propagate_slot: None,
             async_resumes: Vec::new(),
@@ -526,50 +540,6 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
         }
         // The first non-parameter local in a Result function is its return
         // storage. Only mutually exclusive return edges write this range.
-        if matches!(result, Type::Result(_)) {
-            b.local(result);
-        }
-        let fallthrough = b.statements(*body);
-        if b.cleanup_words > MAX_BRANCH_CLEARS {
-            return Err(CLEAR_LIMIT);
-        }
-        if fallthrough.map_err(invalid)? {
-            b.end(Exit::Return(None));
-        }
-        functions.push(b.function);
-    }
-    for (spec_idx, spec) in facts.mono_instances.iter().enumerate() {
-        let Syntax::Function { params, body, .. } = &ast.nodes[spec.fn_id].syntax else {
-            return Err(invalid("expected generic function"));
-        };
-        let result = spec.result_type;
-        let mut b = Builder {
-            text,
-            ast,
-            facts,
-            indices: &mut indices,
-            pending: Vec::new(),
-            loops: Vec::new(),
-            cleanup_words: 0,
-            current: 0,
-            mono_base,
-            mono_spec: Some(spec_idx),
-            async_result: None,
-            async_propagate_slot: None,
-            async_resumes: Vec::new(),
-            function: Function {
-                is_closure: false,
-                is_async_poll: false,
-                arity: params.len(),
-                result,
-                locals: Vec::new(),
-                blocks: vec![Block::default()],
-            },
-        };
-        for (&param, &pty) in params.iter().zip(&spec.param_types) {
-            let slot = b.local(pty);
-            b.indices[param] = Some(slot);
-        }
         if matches!(result, Type::Result(_)) {
             b.local(result);
         }

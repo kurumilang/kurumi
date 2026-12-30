@@ -4539,3 +4539,60 @@ async fn main() {
         "",
     );
 }
+
+#[test]
+fn generic_async_preserves_specialized_frames_and_caller_context() {
+    let p = Project::new("generic-async");
+    p.compare(
+        r#"import std.task.yield_now
+
+async fn later<T>(value: T) -> T {
+    await yield_now()
+    return value
+}
+
+async fn relay<T>(value: T) -> T {
+    return await later(value)
+}
+
+fn launch<T>(value: T) -> Task<T> {
+    return relay(value)
+}
+
+async fn main() {
+    let a = launch("managed")
+    let b = relay(42)
+    print(await a)
+    print(await b)
+    let pair = await later((7, "tuple"))
+    let (x, y) = pair
+    print(f"{x}:{y}")
+}
+"#,
+        0,
+        b"managed\n42\n7:tuple\n",
+        "",
+    );
+
+    fs::write(
+        p.0.join("invalid.krm"),
+        r#"import std.task.yield_now
+
+fn invalid<T>(value: T) -> T {
+    await yield_now()
+    return value
+}
+
+async fn main() {
+    print(invalid(42))
+}
+"#,
+    )
+    .unwrap();
+    let bad = p.cli(&["check", "invalid.krm"]);
+    assert!(!bad.status.success());
+    assert!(
+        String::from_utf8_lossy(&bad.stderr).contains("only allowed inside an 'async fn'"),
+        "{bad:?}"
+    );
+}

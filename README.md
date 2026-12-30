@@ -21,7 +21,7 @@
 
 Project owner and maintainer: [@0xniri](https://github.com/0xniri).
 
-> **Status (`0.1.0-alpha.1`):** Pre-release Alpha. Official binary installers are not published yet; building from source on GNU/Linux `x86-64` is currently required. Features marked *Proposed* or *Planned* below are not yet available.
+> **Status (`0.1.0-alpha.1`):** Pre-release Alpha. Official binary installers are not published yet; building from source on GNU/Linux `x86-64` is currently required. The development branch includes changes beyond the original Alpha candidate.
 
 ---
 
@@ -227,15 +227,17 @@ The compiler is implemented across four crates (`cli`, `compiler`, `native`, `ru
 
 ---
 
-## Current Alpha Limitations
+## Current development version
 
-Kurumi `0.1.0-alpha.1` is an early pre-release compiler targeting Linux `x86-64` only. Loops (`while`/`for`), arrays and collections (`List`/`Map`), floating-point numbers (`f64`), `const`, `stdin`/`input()`, `int -> str`, file I/O, JSON, and HTTP are not yet implemented. Runtime errors currently report source byte offsets rather than `file:line:col`, and uncontrolled deep recursion terminates via OS guard pages (`SIGSEGV`). Reproducible cross-language benchmarks are prepared and will be published once controlled measurements are recorded.
+The source tree includes loops, floating-point arithmetic, generic functions and types, closures, collections and native async tasks. Explore the [runnable examples](examples/essentials), [async runtime](docs/essentials/ASYNC-DESIGN.md) and [known limitations](docs/essentials/KNOWN-LIMITATIONS.md).
+
+The package manager resolves local packages and checks their lockfile. The [Discord SDK](packages/discord/README.md) includes an offline [moderation and ticket bot](packages/discord/examples/guild_bot). The HTTP, Discord and SQLite packages use native bridges. Building the SQLite bridge requires the system SQLite development library.
 
 ---
 
 ## Kurumi Essentials Roadmap
 
-The post-Alpha roadmap organizes **48 planned items** across **7 categories** (39 Kurumi Essentials items in Stages 1–6 + 9 Beyond Essentials milestones in L1–L9):
+The original roadmap groups the work into seven areas. Some milestones are partially implemented. See the [API changes](docs/essentials/API-CHANGES.md) for details.
 
 <p align="center">
   <picture>
@@ -253,7 +255,7 @@ The post-Alpha roadmap organizes **48 planned items** across **7 categories** (3
 | **4. Decimal Numbers & Math** *(Essentials)* | 4 | IEEE 754 `f64`, checked float conversions & display, `abs`/`round`, `std.math` |
 | **5. Data Structures & Algorithms** *(Essentials)* | 12 | `Tuple`, `Array`, `List<T>`, `Map<K, V>`, `Set<T>`, `len`, `sum`, `min`/`max`, `sort`, `trim`/`contains`, `split`/`join`, `replace` |
 | **6. Paths, Files & Standard Library** *(Essentials)* | 5 | Reserved `std.*` namespace, UTF-8 paths, `std.fs` read/write, `std.text`, `std.json`, `std.time` |
-| **7. Beyond Essentials (L1–L9 / Phases 6–9)** *(Planned)* | 9 | Tagged `enum`s, generics, iterators, closures, methods/interfaces, `async`/`await` & networking, safe C FFI, `kurumi.toml`/LSP/DAP, ecosystem packages & macOS/Windows |
+| **7. Beyond Essentials (L1–L9 / Phases 6–9)** *(In progress)* | 9 | Tagged `enum`s, generics, iterators, closures, methods/interfaces, `async`/`await` & networking, safe C FFI, `kurumi.toml`/LSP/DAP, ecosystem packages & macOS/Windows |
 
 ---
 

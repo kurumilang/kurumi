@@ -224,7 +224,6 @@ pub(crate) fn parse_format_template(raw: &str) -> Result<Vec<FormatPart>, &'stat
 pub struct MonoInstance {
     pub fn_id: NodeId,
     pub type_args: Vec<Type>,
-    pub param_types: Vec<Type>,
     pub result_type: Type,
     pub body_types: Vec<Option<Type>>,
     pub call_targets: BTreeMap<NodeId, usize>,
@@ -2684,7 +2683,6 @@ impl<'a> Checker<'a> {
         self.facts.mono_instances.push(MonoInstance {
             fn_id: function,
             type_args: concrete.clone(),
-            param_types: param_concrete.clone(),
             result_type,
             body_types: Vec::new(),
             call_targets: BTreeMap::new(),
@@ -2717,7 +2715,15 @@ impl<'a> Checker<'a> {
 
         self.module = ast.module(ast.nodes[function].span.start);
         self.in_body = true;
-        self.result = result_type;
+        let saved_async = self.in_async;
+        self.in_async = matches!(
+            ast.nodes[function].syntax,
+            Syntax::Function { is_async: true, .. }
+        );
+        self.result = match result_type {
+            Type::Task(index) if self.in_async => self.facts.layouts[index].fields[0].ty,
+            ty => ty,
+        };
         self.arm_depth = 0;
         self.loop_depth = 0;
         self.active_mono = Some(spec_idx);
@@ -2743,7 +2749,7 @@ impl<'a> Checker<'a> {
             };
             self.declare(pname, p, true);
         }
-        if !self.block(*body) && result_type != Type::Unit {
+        if !self.block(*body) && self.result != Type::Unit {
             self.error(
                 "K1009",
                 *fn_name,
@@ -2760,6 +2766,7 @@ impl<'a> Checker<'a> {
         // Restore caller Checker state.
         self.mono_depth -= 1;
         self.active_mono = saved_active_mono;
+        self.in_async = saved_async;
         self.visible[self.module] = saved_visible_fn_module;
         self.module = saved_module;
         self.in_body = saved_in_body;
