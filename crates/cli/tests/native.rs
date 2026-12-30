@@ -4596,3 +4596,73 @@ async fn main() {
         "{bad:?}"
     );
 }
+
+#[test]
+fn match_guards_bind_payloads_in_order_and_require_fallbacks() {
+    let p = Project::new("match-guards");
+    let source = r#"enum Event {
+    Text(str, int),
+    Quit,
+}
+
+fn describe(e: Event) -> str {
+    return match e {
+        Event.Text(s, n) if n > 1 => s,
+        _ if false => "never",
+        Event.Text(s, n) if s == "stop" => "late",
+        _ => "fallback",
+    }
+}
+
+fn classify(x: Option<int>) -> int {
+    return match x {
+        Some(_) if false => 100,
+        Some(n) if n > 10 => 10,
+        None => -1,
+        Some(n) if n < 0 => 0,
+        Some(n) => n,
+    }
+}
+
+fn read(x: Result<str, int>) -> str {
+    return match x {
+        Ok(s) if !s.is_empty() => s,
+        Err(n) if n == 0 => "empty",
+        Ok(s) => "blank",
+        Err(n) => "error",
+    }
+}
+
+fn main() {
+    print(describe(Event.Text("stop", 2)))
+    print(describe(Event.Text("stop", 1)))
+    print(describe(Event.Quit))
+    print(classify(Some(7)))
+    print(classify(Some(-3)))
+    print(classify(None))
+    print(read(Ok("")))
+    print(read(Err(0)))
+}
+"#;
+    p.compare(
+        source,
+        0,
+        b"stop\nlate\nfallback\n7\n0\n-1\nblank\nempty\n",
+        "",
+    );
+    fs::write(p.0.join("guard.krm"), source).unwrap();
+    assert!(p.cli(&["fmt", "guard.krm"]).status.success());
+    assert!(p.cli(&["fmt", "--check", "guard.krm"]).status.success());
+    for (arm, message) in [
+        ("Some(n) if n > 0 => n, None => 0", "K1105"),
+        ("Some(n) if n => n, Some(k) => k, None => 0", "K1001"),
+        ("Some(n) => n, Some(k) if k > 0 => k, None => 0", "K1105"),
+    ] {
+        fs::write(p.0.join("bad.krm"), format!("fn bad(x: Option<int>) -> int {{\n    return match x {{ {arm} }}\n}}\nfn main() {{}}\n")).unwrap();
+        let out = p.cli(&["check", "bad.krm"]);
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains(message),
+            "{out:?}"
+        );
+    }
+}

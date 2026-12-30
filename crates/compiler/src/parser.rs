@@ -149,6 +149,7 @@ pub enum Syntax {
         qualifier: Option<Span>,
         pattern: Span,
         synthetic: Option<&'static str>,
+        guard: Option<NodeId>,
         binding: Option<Span>,
         bindings: Vec<NodeId>,
         body: NodeId,
@@ -1114,6 +1115,7 @@ impl Parser<'_> {
                         Syntax::Arm {
                             qualifier,
                             pattern,
+                            guard: None,
                             synthetic: None,
                             binding,
                             bindings,
@@ -1126,6 +1128,7 @@ impl Parser<'_> {
                         Syntax::Arm {
                             qualifier: None,
                             pattern,
+                            guard: None,
                             synthetic: Some(else_synth),
                             binding: else_binding,
                             bindings: Vec::new(),
@@ -1499,6 +1502,13 @@ impl Parser<'_> {
                 }
                 self.need(RParen, "expected ')' after payload bindings")?;
             }
+            let guard = if self.eat(If) {
+                let condition = self.expr(nested, 1)?;
+                height = height.max(self.ast.nodes[condition].height);
+                Some(condition)
+            } else {
+                None
+            };
             self.need(FatArrow, "expected '=>' after pattern")?;
             self.lines();
             let body = if self.at(LBrace) {
@@ -1513,6 +1523,7 @@ impl Parser<'_> {
                     qualifier,
                     pattern,
                     synthetic: None,
+                    guard,
                     binding,
                     bindings,
                     body,

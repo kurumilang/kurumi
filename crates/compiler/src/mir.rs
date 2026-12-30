@@ -1170,11 +1170,16 @@ impl Builder<'_> {
         let (yes, no) = self.split_tag(src, span);
         let is_result = matches!(self.function.locals[src], Type::Result(_));
         let mut result = None;
-        let mut tails = [None; 2];
-        for (&arm, tail) in arms.iter().zip(&mut tails) {
+        let mut tails = Vec::new();
+        let mut targets = [no, yes];
+        // A payload projection is valid only at entry to its tag branch.
+        // Reuse the projected local when a guard falls through.
+        let mut payloads = [None; 2];
+        for &arm in arms {
             let Syntax::Arm {
                 pattern,
                 synthetic,
+                guard,
                 body,
                 ..
             } = self.ast.nodes[arm].syntax
@@ -1183,19 +1188,31 @@ impl Builder<'_> {
             };
             let pat = synthetic.unwrap_or(&self.text[pattern.start..pattern.end]);
             let one = matches!(pat, "Some" | "Err");
-            self.current = if one { yes } else { no };
-            if let Some(ty) = self.facts.types[arm] {
-                let value = self.local(ty);
-                let op = if is_result {
-                    Op::ResultPayload {
-                        source: src,
-                        error: one,
-                    }
-                } else {
-                    Op::Payload(src)
+            self.current = targets[one as usize];
+            if payloads[one as usize].is_none()
+                && (is_result || one)
+                && (guard.is_some() || self.ty(arm).is_ok())
+            {
+                let (ty, op) = match self.function.locals[src] {
+                    Type::Result(i) => (
+                        self.facts.layouts[i].fields[one as usize].ty,
+                        Op::ResultPayload {
+                            source: src,
+                            error: one,
+                        },
+                    ),
+                    Type::Option(i) => (self.facts.layouts[i].fields[0].ty, Op::Payload(src)),
+                    _ => return Err("invalid match source"),
                 };
+                let value = self.local(ty);
                 self.emit(value, op, self.ast.nodes[arm].span);
-                self.indices[arm] = Some(value);
+                payloads[one as usize] = Some(value);
+            }
+            self.indices[arm] = payloads[one as usize];
+            if let Some(condition) = guard {
+                let otherwise = self.new_block();
+                targets[one as usize] = otherwise;
+                self.match_guard(condition, otherwise)?;
             }
             let op = if matches!(self.ast.nodes[body].syntax, Syntax::Block(_)) {
                 if !self.statements(body)? {
@@ -1211,16 +1228,24 @@ impl Builder<'_> {
             let ty = self.ty(id)?;
             let dest = *result.get_or_insert_with(|| self.local(ty));
             self.emit(dest, op, span);
-            *tail = Some(self.current);
+            tails.push(self.current);
         }
         if result.is_some() {
             let join = self.new_block();
-            for tail in tails.into_iter().flatten() {
+            for tail in tails {
                 self.function.blocks[tail].exit = Some(Exit::Jump(join));
             }
             self.current = join;
         }
         Ok(result)
+    }
+
+    fn match_guard(&mut self, condition: NodeId, otherwise: BlockId) -> Result<(), &'static str> {
+        let test = self.expr(condition)?.ok_or("diverging match guard")?;
+        let body = self.new_block();
+        self.end(Exit::Branch(test, body, otherwise));
+        self.current = body;
+        Ok(())
     }
 
     fn match_enum_expr(
@@ -1241,22 +1266,26 @@ impl Builder<'_> {
         let mut out: Option<Local> = None;
         let mut tails: Vec<BlockId> = Vec::new();
 
-        let mut wildcard_arm: Option<NodeId> = None;
-        let mut variant_arms: Vec<(usize, NodeId)> = Vec::new();
-        for &arm in arms {
-            if let Some(&vtag) = self.facts.enum_tags.get(&arm) {
-                variant_arms.push((vtag, arm));
-            } else {
-                wildcard_arm = Some(arm);
-            }
-        }
-
-        let total_checks = variant_arms.len();
-        for (i, &(vtag, arm)) in variant_arms.iter().enumerate() {
-            let is_last_exhaustive = wildcard_arm.is_none() && i + 1 == total_checks;
-            let arm_block = if is_last_exhaustive {
+        for (i, &arm) in arms.iter().enumerate() {
+            let Syntax::Arm {
+                bindings,
+                guard,
+                body,
+                ..
+            } = &ast.nodes[arm].syntax
+            else {
+                return Err("expected arm");
+            };
+            let tag = self.enum_tag(arm);
+            let is_last_exhaustive = i + 1 == arms.len();
+            let next_block = if is_last_exhaustive {
                 self.current
             } else {
+                self.new_block()
+            };
+            if let Some(vtag) = tag
+                && !is_last_exhaustive
+            {
                 let const_tag = self.local(Type::Int);
                 self.emit(const_tag, Op::Int(vtag as i64), ast.nodes[arm].span);
                 let cmp = self.local(Type::Bool);
@@ -1266,48 +1295,44 @@ impl Builder<'_> {
                     ast.nodes[arm].span,
                 );
                 let yes = self.new_block();
-                let no = self.new_block();
-                self.end(Exit::Branch(cmp, yes, no));
-                self.current = no;
-                yes
-            };
-            let next_block = self.current;
-            self.current = arm_block;
-
-            let Syntax::Arm { bindings, body, .. } = &ast.nodes[arm].syntax else {
-                return Err("expected arm");
-            };
-            let arity = self.facts.enum_arities[&enum_idx][vtag];
-            if arity == 1 {
-                let bid = bindings[0];
-                let slot = self.local(self.ty(bid)?);
-                self.emit(
-                    slot,
-                    Op::EnumPayload {
-                        source: src,
-                        tag: vtag,
-                    },
-                    ast.nodes[bid].span,
-                );
-                self.indices[bid] = Some(slot);
-            } else if arity >= 2 {
-                let tup_ty = self.facts.layouts[enum_idx].fields[vtag].ty;
-                let tup = self.local(tup_ty);
-                self.emit(
-                    tup,
-                    Op::EnumPayload {
-                        source: src,
-                        tag: vtag,
-                    },
-                    ast.nodes[arm].span,
-                );
-                for (bi, &bid) in bindings.iter().enumerate() {
+                self.end(Exit::Branch(cmp, yes, next_block));
+                self.current = yes;
+            }
+            if let Some(vtag) = tag {
+                let arity = self.facts.enum_arities[&enum_idx][vtag];
+                if arity == 1 {
+                    let bid = bindings[0];
                     let slot = self.local(self.ty(bid)?);
-                    self.emit(slot, Op::Project(tup, bi), ast.nodes[bid].span);
+                    self.emit(
+                        slot,
+                        Op::EnumPayload {
+                            source: src,
+                            tag: vtag,
+                        },
+                        ast.nodes[bid].span,
+                    );
                     self.indices[bid] = Some(slot);
+                } else if arity >= 2 {
+                    let tup_ty = self.facts.layouts[enum_idx].fields[vtag].ty;
+                    let tup = self.local(tup_ty);
+                    self.emit(
+                        tup,
+                        Op::EnumPayload {
+                            source: src,
+                            tag: vtag,
+                        },
+                        ast.nodes[arm].span,
+                    );
+                    for (bi, &bid) in bindings.iter().enumerate() {
+                        let slot = self.local(self.ty(bid)?);
+                        self.emit(slot, Op::Project(tup, bi), ast.nodes[bid].span);
+                        self.indices[bid] = Some(slot);
+                    }
                 }
             }
-
+            if let Some(condition) = *guard {
+                self.match_guard(condition, next_block)?;
+            }
             let continued = if matches!(ast.nodes[*body].syntax, Syntax::Block(_)) {
                 let c = self.statements(*body)?;
                 if c {
@@ -1327,29 +1352,6 @@ impl Builder<'_> {
             }
             if !is_last_exhaustive {
                 self.current = next_block;
-            }
-        }
-
-        if let Some(arm) = wildcard_arm {
-            let Syntax::Arm { body, .. } = &ast.nodes[arm].syntax else {
-                return Err("expected arm");
-            };
-            let continued = if matches!(ast.nodes[*body].syntax, Syntax::Block(_)) {
-                let c = self.statements(*body)?;
-                if c {
-                    let dst = *out.get_or_insert_with(|| self.local(result_ty));
-                    self.emit(dst, Op::Unit, ast.nodes[*body].span);
-                }
-                c
-            } else if let Some(val) = self.expr(*body)? {
-                let dst = *out.get_or_insert_with(|| self.local(result_ty));
-                self.emit(dst, Op::Copy(val), ast.nodes[*body].span);
-                true
-            } else {
-                false
-            };
-            if continued {
-                tails.push(self.current);
             }
         }
 

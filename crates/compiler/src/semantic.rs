@@ -4179,6 +4179,17 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn check_guard(&mut self, guard: Option<NodeId>) {
+        if let Some(condition) = guard {
+            let ty = self.expr(condition, Some(Type::Bool), Position::Ordinary);
+            let span = self.ast.nodes[condition].span;
+            self.require(span, Type::Bool, ty);
+            if self.diverges[condition] {
+                self.error("K1105", span, "match guard must produce a boolean");
+            }
+        }
+    }
+
     fn check_match(
         &mut self,
         id: NodeId,
@@ -4219,6 +4230,7 @@ impl<'a> Checker<'a> {
                 qualifier,
                 pattern,
                 synthetic,
+                guard,
                 binding,
                 body,
                 ..
@@ -4250,7 +4262,7 @@ impl<'a> Checker<'a> {
                     let mut d = Diagnostic::error("K1105", pattern, "duplicate match arm");
                     d.related = Some((first, "first matched here"));
                     self.reports.push(d);
-                } else {
+                } else if guard.is_none() {
                     seen[tag] = Some(pattern);
                 }
             }
@@ -4267,6 +4279,7 @@ impl<'a> Checker<'a> {
                 self.declare(name, arm, true);
             }
             self.arm_depth += 1;
+            self.check_guard(guard);
             let (returns, actual) = if matches!(ast.nodes[body].syntax, Syntax::Block(_)) {
                 (self.block(body), Some(Type::Unit))
             } else {
@@ -4333,6 +4346,7 @@ impl<'a> Checker<'a> {
                 qualifier,
                 pattern,
                 synthetic,
+                guard,
                 bindings,
                 body,
                 ..
@@ -4343,12 +4357,18 @@ impl<'a> Checker<'a> {
             let pat_name = synthetic.unwrap_or_else(|| self.slice(*pattern));
             let is_wildcard = qualifier.is_none() && pat_name == "_" && bindings.is_empty();
             let mut matched_tag: Option<usize> = None;
+            if !is_wildcard && wildcard_seen.is_some() {
+                self.error("K1105", *pattern, "unreachable arm after wildcard");
+            }
             if is_wildcard {
+                if guard.is_some() && seen.iter().all(Option::is_some) {
+                    self.error("K1105", *pattern, "all variants are already covered");
+                }
                 if let Some(first) = wildcard_seen {
                     let mut d = Diagnostic::error("K1105", *pattern, "duplicate wildcard arm");
                     d.related = Some((first, "first matched here"));
                     self.reports.push(d);
-                } else {
+                } else if guard.is_none() {
                     wildcard_seen = Some(*pattern);
                 }
             } else {
@@ -4383,7 +4403,7 @@ impl<'a> Checker<'a> {
                         let mut d = Diagnostic::error("K1105", *pattern, "duplicate match arm");
                         d.related = Some((first, "first matched here"));
                         self.reports.push(d);
-                    } else {
+                    } else if guard.is_none() {
                         seen[vidx] = Some(*pattern);
                     }
                     self.facts.enum_tags.insert(arm, vidx);
@@ -4416,6 +4436,7 @@ impl<'a> Checker<'a> {
                 }
             }
             self.arm_depth += 1;
+            self.check_guard(*guard);
             let (returns, actual) = if matches!(ast.nodes[*body].syntax, Syntax::Block(_)) {
                 (self.block(*body), Some(Type::Unit))
             } else {
