@@ -1,0 +1,23 @@
+name: Ubuntu GnuPG inventory
+on:
+  push:
+    branches: [ci/ubuntu-gpg-inventory]
+    paths: [.github/workflows/ubuntu-gpg-inventory.yml]
+permissions: {}
+jobs:
+  inventory:
+    if: github.repository == 'kurumilang/kurumi' && github.actor_id == '283932871' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Record packaged GnuPG and runtime versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$ImageOS" = ubuntu24
+          printf 'Image %s %s\n' "$ImageOS" "$ImageVersion"
+          test -f /usr/bin/gpg && test ! -L /usr/bin/gpg
+          test "$(stat -c '%u:%a' /usr/bin/gpg)" = 0:755
+          /usr/bin/dpkg-query -W -f='PKG ${binary:Package} ${Version} ${Status}\n' gpg gpgconf libc6 libsqlite3-0 libreadline8t64 libgcrypt20 libassuan0 libbz2-1.0 libgpg-error0 libnpth0t64 zlib1g libtinfo6
+          sha256sum /usr/bin/gpg
+          env -i LC_ALL=C /usr/bin/gpg --no-options --version | sed -n '1p'
