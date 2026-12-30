@@ -17,7 +17,8 @@ use twilight_gateway::{
     CloseFrame, Event, EventTypeFlags, Intents, Shard, ShardId, StreamExt,
     error::ReceiveMessageErrorType,
 };
-use twilight_http::Client as HttpClient;
+use twilight_http::{Client as HttpClient, request::AuditLogReason};
+use twilight_model::guild::Permissions;
 use twilight_model::{
     application::{
         command::{
@@ -37,7 +38,10 @@ use twilight_model::{
     http::interaction::{InteractionResponse, InteractionResponseData, InteractionResponseType},
     id::{
         Id,
-        marker::{ApplicationMarker, ChannelMarker, GuildMarker, InteractionMarker, MessageMarker},
+        marker::{
+            ApplicationMarker, ChannelMarker, GuildMarker, InteractionMarker, MessageMarker,
+            UserMarker,
+        },
     },
 };
 
@@ -258,13 +262,49 @@ impl LiveTransport {
         let count = commands.len() as i64;
         let http = Arc::clone(&self.http);
         self.runtime.block_on(async move {
-            http.interaction(app_id)
-                .set_guild_commands(guild_id, &commands)
+            let api = http.interaction(app_id);
+            let current = api
+                .guild_commands(guild_id)
+                .await
+                .map_err(|_| "failed to read guild commands")?
+                .models()
+                .await
+                .map_err(|_| "invalid guild command response")?;
+            if same_commands(&current, &commands) {
+                return Ok(());
+            }
+            api.set_guild_commands(guild_id, &commands)
                 .await
                 .map_err(|e| format!("failed to sync guild slash commands: {e}"))?;
             Ok::<(), String>(())
         })?;
         Ok(count)
+    }
+
+    pub fn moderate(
+        &self,
+        action: &str,
+        guild: &str,
+        target: &str,
+        reason: &str,
+    ) -> Result<i64, String> {
+        let guild = parse_snowflake::<GuildMarker>(guild, "guild_id")?;
+        let user = parse_snowflake::<UserMarker>(target, "target_id")?;
+        self.runtime.block_on(async {
+            match action {
+                "kick" => {
+                    self.http
+                        .remove_guild_member(guild, user)
+                        .reason(reason)
+                        .await
+                }
+                "ban" => self.http.create_ban(guild, user).reason(reason).await,
+                "unban" => self.http.delete_ban(guild, user).reason(reason).await,
+                _ => return Err("unsupported live moderation action".to_string()),
+            }
+            .map_err(|_| format!("Discord rejected {action} or the request failed"))?;
+            Ok(1)
+        })
     }
 
     pub fn reply_interaction(
@@ -576,6 +616,40 @@ fn parse_button_components(v: &serde_json::Value) -> Vec<Component> {
     })]
 }
 
+// Guild command IDs, versions and ordering are assigned by Discord.
+// Option order is visible to users, so keep it significant.
+fn same_commands(current: &[Command], desired: &[Command]) -> bool {
+    current.len() == desired.len()
+        && desired.iter().all(|cmd| {
+            current.iter().any(|old| {
+                old.kind == cmd.kind
+                    && old.name == cmd.name
+                    && old.description == cmd.description
+                    && old.default_member_permissions == cmd.default_member_permissions
+                    && old.nsfw.unwrap_or(false) == cmd.nsfw.unwrap_or(false)
+                    && same_options(&old.options, &cmd.options)
+            })
+        })
+}
+
+fn same_options(a: &[CommandOption], b: &[CommandOption]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            let mut a = a.clone();
+            let mut b = b.clone();
+            let children_a = a.options.take().unwrap_or_default();
+            let children_b = b.options.take().unwrap_or_default();
+            for opt in [&mut a, &mut b] {
+                opt.required = opt.required.filter(|v| *v);
+                opt.autocomplete = opt.autocomplete.filter(|v| *v);
+                if opt.choices.as_ref().is_some_and(Vec::is_empty) {
+                    opt.choices = None;
+                }
+            }
+            a == b && same_options(&children_a, &children_b)
+        })
+}
+
 fn parse_options(spec: &serde_json::Value, nested: bool) -> Result<Vec<CommandOption>, String> {
     let mut options = Vec::new();
     if let Some(raw) = spec.get("options") {
@@ -678,6 +752,9 @@ pub fn parse_command_specs(commands_json: &str) -> Result<Vec<Command>, String> 
             .filter(|s| !s.is_empty())
             .ok_or_else(|| "slash command missing name".to_string())?
             .to_string();
+        if commands.iter().any(|c: &Command| c.name == name) {
+            return Err(format!("duplicate command {name}"));
+        }
         let description = spec
             .get("description")
             .and_then(|s| s.as_str())
@@ -786,11 +863,23 @@ fn forward_twilight_event(queue: &BoundedEventQueue, event: Event) {
 
             match inter.data.as_ref() {
                 Some(InteractionData::ApplicationCommand(cmd)) => {
+                    // Autocomplete requests must never execute the command.
+                    if inter.kind != twilight_model::application::interaction::InteractionType::ApplicationCommand {
+                        return;
+                    }
+                    let member = inter
+                        .member
+                        .as_ref()
+                        .and_then(|m| m.permissions)
+                        .unwrap_or_else(Permissions::empty);
+                    let app = inter.app_permissions.unwrap_or_else(Permissions::empty);
+                    let kick = can_moderate(member, app, Permissions::KICK_MEMBERS);
+                    let ban = can_moderate(member, app, Permissions::BAN_MEMBERS);
                     let mut pairs = Vec::new();
                     encode_options(&cmd.options, &mut pairs);
                     let opts = pairs.join(";");
                     let rec = format!(
-                        "INTERACTION_CMD|{id_str}|{token}|{}|{guild_id}|{user_id}|{username}|{opts}",
+                        "INTERACTION_CMD|{id_str}|{token}|{}|{guild_id}|{user_id}|{username}|{opts}|{kick}|{ban}",
                         encode_wire_field(&cmd.name)
                     );
                     let _ = queue.push_interaction(&id_str, rec);
@@ -855,6 +944,12 @@ fn forward_twilight_event(queue: &BoundedEventQueue, event: Event) {
     }
 }
 
+fn can_moderate(member: Permissions, app: Permissions, permission: Permissions) -> bool {
+    [member, app]
+        .iter()
+        .all(|p| p.intersects(Permissions::ADMINISTRATOR | permission))
+}
+
 fn encode_options(options: &[CommandDataOption], pairs: &mut Vec<String>) {
     for option in options {
         let value = match &option.value {
@@ -888,6 +983,31 @@ fn encode_options(options: &[CommandDataOption], pairs: &mut Vec<String>) {
 #[cfg(test)]
 mod command_tests {
     use super::*;
+    #[test]
+    fn sync_ignores_server_metadata_but_detects_option_changes() {
+        let desired =
+            parse_command_specs(r#"[{"name":"help"},{"name":"ping","options":[{"name":"note"}]}]"#)
+                .unwrap();
+        let mut remote = desired.clone();
+        remote.reverse();
+        remote[0].id = Some(Id::new(123));
+        remote[0].version = Id::new(12);
+        remote[0].options[0].required = None;
+        assert!(same_commands(&remote, &desired));
+        remote[0].options[0].required = Some(true);
+        assert!(!same_commands(&remote, &desired));
+        assert!(!same_commands(&remote[..1], &desired));
+        assert!(parse_command_specs(r#"[{"name":"a"},{"name":"a"}]"#).is_err());
+    }
+
+    #[test]
+    fn moderation_requires_both_member_and_bot_permissions() {
+        let kick = Permissions::KICK_MEMBERS;
+        assert!(can_moderate(Permissions::ADMINISTRATOR, kick, kick));
+        assert!(!can_moderate(kick, Permissions::empty(), kick));
+        assert!(!can_moderate(Permissions::BAN_MEMBERS, kick, kick));
+    }
+
     #[test]
     fn nested_options_retain_types_and_escape_wire_values() {
         let commands = parse_command_specs(r#"[{"name":"case","options":[{"name":"open","type":"subcommand","options":[{"name":"team","type":"role"}]}]}]"#).unwrap();

@@ -482,8 +482,12 @@ fn dispatch(
                 return Err(format!("unsupported moderation action: {action}"));
             }
             let guild_id = v.get("guild_id").and_then(|s| s.as_str()).unwrap_or("");
-            if guild_id.parse::<u64>().is_err() {
+            if guild_id.parse::<u64>().unwrap_or(0) == 0 {
                 return Err("invalid guild_id snowflake for moderation action".to_string());
+            }
+            let target = v.get("target_id").and_then(|s| s.as_str()).unwrap_or("");
+            if target.parse::<u64>().unwrap_or(0) == 0 {
+                return Err("invalid target_id snowflake for moderation action".into());
             }
             let reason = v.get("reason").and_then(|s| s.as_str()).unwrap_or("");
             if reason.len() > 512 {
@@ -493,13 +497,13 @@ fn dispatch(
             match &client.backend {
                 TransportBackend::Mock { .. } => {
                     let mut st = client.queue.lock()?;
-                    st.sent_messages.push(format!("MOD:{action}:{guild_id}:{reason}"));
+                    st.sent_messages
+                        .push(format!("MOD:{action}:{guild_id}:{target}:{reason}"));
                     Ok(BridgeOutput::Int(1))
                 }
-                TransportBackend::Live(_) => Err(
-                    "live moderation actions require explicit Twilight HTTP implementation enablement"
-                        .to_string(),
-                ),
+                TransportBackend::Live(live) => live
+                    .moderate(action, guild_id, target, reason)
+                    .map(BridgeOutput::Int),
             }
         }
         "discord_respond_interaction" => {

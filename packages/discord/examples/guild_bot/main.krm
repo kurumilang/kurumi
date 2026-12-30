@@ -1,0 +1,55 @@
+import discord.client.Client
+import moderation.register_moderation
+import tickets.register_tickets
+import sqlite.db.Database
+import std.env.args
+
+fn simulate(bot: Client) {
+    let event1 = expect(bot.inject_mock("INTERACTION_CMD|1|a|kick|111|10|Alex|target=20;reason=spam"), "deny")
+    let event2 = expect(bot.inject_mock("INTERACTION_CMD|2|b|kick|111|10|Alex|target=20;reason=spam|true|false"), "kick")
+    let event3 = expect(bot.inject_mock("INTERACTION_CMD|3|c|ticket|111|10|Alex|$subcommand=open;subject=a%3Bb%3Dc"), "open")
+    let event4 = expect(bot.inject_mock("INTERACTION_CMD|4|d|ticket|111|10|Alex|$subcommand=open;subject=again"), "duplicate")
+    let event5 = expect(bot.inject_mock("INTERACTION_CMD|5|e|ticket|111|11|Sam|$subcommand=close"), "deny close")
+    let denied = expect(bot.inject_mock("INTERACTION_CMD|7|g|ticket|111|11|Sam|$subcommand=next"), "deny queue")
+    let next = expect(bot.inject_mock("INTERACTION_CMD|8|h|ticket|111|10|Alex|$subcommand=next"), "queue")
+    let event6 = expect(bot.inject_mock("INTERACTION_CMD|6|f|ticket|111|10|Alex|$subcommand=close"), "close")
+    let handled = expect(bot.start_for(8), "dispatch")
+}
+
+fn main() {
+    let argv = args()
+    if argv.len() < 3 {
+        print("Usage: guild-bot DISCORD_BRIDGE SQLITE_BRIDGE [--live GUILD_ID STAFF_ID]")
+        return
+    }
+    let live = argv.len() == 6 && argv[3] == "--live"
+    var guild = "111"
+    var staff = "10"
+    var path = ":memory:"
+    if live {
+        guild = argv[4]
+        staff = argv[5]
+        if guild.is_empty() || staff.is_empty() { return }
+        path = "tickets.sqlite"
+    }
+    let db = expect(Database.open(argv[2], path), "database")
+    let bot = connect(argv[1], live)
+    register_moderation(bot, guild, staff)
+    register_tickets(bot, guild, db, staff)
+    let _ = expect(bot.sync_guild_commands(guild), "sync")
+    if live {
+        let started = expect(bot.start_gateway(), "gateway")
+        loop {
+            if let Err(e) = bot.dispatch_once(1000) { break }
+        }
+    } else {
+        simulate(bot)
+    }
+    expect(bot.shutdown(), "shutdown")
+    expect(db.close(), "close")
+}
+
+fn connect(path: str, live: bool) -> Client {
+    if live { return expect(Client.connect_live(path, 0), "connect") }
+    return expect(Client.connect_mock(path), "mock")
+}

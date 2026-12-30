@@ -1,0 +1,60 @@
+import discord.builders.CommandSpec
+import discord.client.Client
+import sqlite.db.Database
+import std.json.escape as quote
+
+pub fn register_tickets(bot: Client, guild: str, db: Database, staff: str) {
+    let schema = expect(db.exec("CREATE TABLE IF NOT EXISTS tickets (guild TEXT, owner TEXT, subject TEXT NOT NULL, opened TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(guild,owner))", "[]"), "schema")
+    let ticket = CommandSpec.new("ticket", "Manage your support request")
+    let create = CommandSpec.new("open", "Submit a private support request")
+    create.string("subject", "What do you need help with?", true)
+    ticket.subcommand(create)
+    ticket.subcommand(CommandSpec.new("close", "Close your own request"))
+    ticket.subcommand(CommandSpec.new("next", "Show the oldest open request to support staff"))
+    bot.command_with_spec(ticket, fn(ctx) {
+        if unwrap_or(ctx.guild_id, "") != guild || ctx.user.id.is_empty() {
+            let _ = ctx.reply_ephemeral("This command is only available on the support server.")
+            return
+        }
+        let g = quote(guild)
+        let owner = quote(ctx.user.id)
+        let action = unwrap_or(ctx.options.subcommand(), "")
+        var result = "Unknown ticket action."
+        if action == "open" {
+            let text = unwrap_or(ctx.options.string("subject"), "").trim()
+            if text.is_empty() {
+                let _ = ctx.reply_ephemeral("Please include a subject.")
+                return
+            }
+            let subject = quote(text)
+            result = "Could not save the request."
+            if let Ok(n) = db.exec("INSERT INTO tickets(guild,owner,subject) VALUES(?,?,?) ON CONFLICT(guild,owner) DO NOTHING", f"[{g},{owner},{subject}]") {
+                result = "Ticket already open."
+                if n == 1 { result = "Ticket opened." }
+            }
+        }
+        if action == "next" {
+            if ctx.user.id != staff {
+                let _ = ctx.reply_ephemeral("Staff access required.")
+                print("queue denied")
+                return
+            }
+            if let Ok(rows) = db.query_json("SELECT owner, substr(subject,1,250) AS subject, opened FROM tickets WHERE guild=? ORDER BY opened, rowid LIMIT 1", f"[{g}]") {
+                let _ = ctx.reply_ephemeral(rows)
+                print("queue read")
+            } else {
+                let _ = ctx.reply_ephemeral("Could not read the queue.")
+            }
+            return
+        }
+        if action == "close" {
+            result = "Could not close the request."
+            if let Ok(n) = db.exec("DELETE FROM tickets WHERE guild=? AND owner=?", f"[{g},{owner}]") {
+                result = "No open ticket."
+                if n == 1 { result = "Ticket closed." }
+            }
+        }
+        let _ = ctx.reply_ephemeral(result)
+        print(result)
+    })
+}

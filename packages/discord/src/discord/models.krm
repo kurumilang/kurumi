@@ -127,6 +127,8 @@ pub struct CommandContext {
     pub user: User,
     pub options_raw: str,
     pub options: CommandOptions,
+    pub can_kick: bool,
+    pub can_ban: bool,
 }
 
 impl CommandContext {
