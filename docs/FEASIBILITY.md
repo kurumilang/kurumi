@@ -17,7 +17,7 @@ The installed compiler exceeds the observed version floors. That comparison cann
 
 ## Phase 3A · KRM-015 and E-01
 
-**Passed on Linux x86-64.** The first network attempt failed. Niri (@notniri) fetched dependencies and built them in a normal terminal. The follow-up used the populated Cargo cache and existing experiment lockfile without network access. The original run used a separate workspace. Its [reproduction files](../experiments/e01/Cargo.toml) are preserved under experiments/e01. Run the commands below from that directory with a populated Cargo cache. The nested workspace has its own lockfile. Generated binaries and build outputs are excluded.
+**Passed on Linux x86-64.** The first network attempt failed. Niri (@0xniri) fetched dependencies and built them in a normal terminal. The follow-up used the populated Cargo cache and existing experiment lockfile without network access. The original run used a separate workspace. Its [reproduction files](../experiments/e01/Cargo.toml) are preserved under experiments/e01. Run the commands below from that directory with a populated Cargo cache. The nested workspace has its own lockfile. Generated binaries and build outputs are excluded.
 
 ### Dependency evidence
 

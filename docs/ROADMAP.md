@@ -1,10 +1,10 @@
 # Phase boundaries
 
-Every transition requires independent Neon review and explicit owner approval. Phase numbers describe delivery order. Draft semantics can be narrowed only by agreement.
+Every transition requires independent technical review and explicit owner approval. Phase numbers describe delivery order. Draft semantics can be narrowed only by agreement.
 
 ## 0 · Specification
 
-Neon 4 approved the revised architecture and Niri (@notniri) authorized Phase 1. The [handoff](HANDOFF.md) tracks deferred findings, conditional GC and runtime decisions, and the six experiments (E-01 through E-03 passed locally, internal E-04 subset tested, E-05 and E-06 unrun).
+Following the Phase 0 re-audit, Niri (@0xniri) authorized Phase 1. The initial review covered deferred findings, conditional GC and runtime decisions, and the six experiments (E-01 through E-03 passed locally, internal E-04 subset tested, E-05 and E-06 unrun).
 
 ## 1 · Foundation (approved baseline)
 
@@ -38,7 +38,7 @@ Acceptance requires approved syntax/semantics updates in [SPEC](SPEC.md) and [TY
 
 ## Public Alpha · Release validation
 
-The [PA-A contract](RELEASE.md) defines PA-001 through PA-006 and the PA-A through PA-G sequence. Phase 5.5 is accepted. Freeze language features through publication. Niri (@notniri) accepted PA-A. The official installer belongs to PA-E.
+The [PA-A contract](RELEASE.md) defines PA-001 through PA-006 and the PA-A through PA-G sequence. Phase 5.5 is accepted. Freeze language features through publication. Niri (@0xniri) accepted PA-A. The official installer belongs to PA-E.
 
 ## 6–9 · Expansion
 

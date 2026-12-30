@@ -1,6 +1,6 @@
 # 006 · Import identity and missing modules
 
-**Approved by Niri (@notniri) for Phase 5.5D.**
+**Approved by Niri (@0xniri) for Phase 5.5D.**
 
 An import binds a public declaration directly in the importing file. Reject a
 second binding of the same original declaration in that file with K1107,

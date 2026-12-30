@@ -1,6 +1,6 @@
 # 004 · Returning matches and contextual typing
 
-**Approved by Niri (@notniri) for Phase 5.5B.**
+**Approved by Niri (@0xniri) for Phase 5.5B.**
 
 An exhaustive match can exit the enclosing function on every path. Inferring a payload from a subsequent pattern would reverse the direction of type inference. Use the [expected type where available](../TYPE-SYSTEM.md#phase-55-judgments) and diagnose missing independent inference with K1104. Do not add a bottom type.
 

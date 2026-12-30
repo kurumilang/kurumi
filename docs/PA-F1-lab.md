@@ -1,6 +1,6 @@
 # F1 preparation lab · 2026-12-21
 
-Niri (@notniri) authorized isolated preparation only. No F2 build, publication or production trust. See [prior decisions](PA-F1-preparation.md) and local evidence under ~/.local/share/kurumi-evidence/pa-f1-lab.WOrxBy6g/. SHA256SUMS covers reviewed inputs, scripts and results. The copied tool caches are working data. Database identifiers are in scan/db-record. Historical evidence remains unchanged.
+Niri (@0xniri) authorized isolated preparation only. No F2 build, publication or production trust. See [prior decisions](PA-F1-preparation.md) and local evidence under $EVIDENCE/pa-f1-lab.WOrxBy6g/. SHA256SUMS covers reviewed inputs, scripts and results. The copied tool caches are working data. Database identifiers are in scan/db-record. Historical evidence remains unchanged.
 
 ## MEDIUM-1 · open
 

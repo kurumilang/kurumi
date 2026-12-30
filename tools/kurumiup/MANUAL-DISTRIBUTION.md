@@ -1,6 +1,6 @@
 # Standalone helper distribution v1 · architecture approved
 
-Niri (@notniri) approved the four-file architecture on 2026-12-21. MEDIUM-3 remains a mandatory open PA-F gate for real signed artifacts. Local implementation and synthetic evidence do not qualify a hosted release. The approved issuer is https://token.actions.githubusercontent.com. The exact [initial trust inputs](../../docs/PA-F1-decision.md#independent-initial-trust--accepted) are approved. No Kurumi signer, helper, bundle or release is approved for use. Fail closed until every prerequisite is met. The helper cannot establish its own initial trust.
+Niri (@0xniri) approved the four-file architecture on 2026-12-21. MEDIUM-3 remains a mandatory open PA-F gate for real signed artifacts. Local implementation and synthetic evidence do not qualify a hosted release. The approved issuer is https://token.actions.githubusercontent.com. The exact [initial trust inputs](../../docs/PA-F1-decision.md#independent-initial-trust--accepted) are approved. No Kurumi signer, helper, bundle or release is approved for use. Fail closed until every prerequisite is met. The helper cannot establish its own initial trust.
 
 ## Separate release unit
 

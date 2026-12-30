@@ -20,7 +20,7 @@ Extend [E6](../../docs/PA-E.md#e6--test-and-evidence-plan) in order. E2 needs is
 
 Run `cargo test --locked --offline --lib store` before the workspace gates. Tests generate a small inert GNU tar fixture locally. GNU tar 1.35 writes NULs for unused device fields. Only the test fixture converts those fields and checksum to the pinned D4 representation. Mutations cover escape names, type flags, duplicates, permissions, CRC/trailer, payload corruption, expansion and count limits, missing or extra inventory, contention, descriptor swaps, foreign links, no replacement and cleanup. Host test helpers use existing GNU tar and sha256sum. No extraction is delegated to tar.
 
-The separate D4 replay under ~/.local/share/kurumi-evidence/pa-e3.p4v5xtur uses d4.rs as an additional disposable test in verify/tests/store.rs. It uses the actual D4 binary archive and D5 inventory with a synthetic manifest, source placeholder and verifier. It neither runs the compiler nor authenticates a real signature. Scratch stores start at a private directory descriptor. Absolute store resolution on a normal host, real signed installation, process interruption and rollback still require later gates.
+The separate D4 replay under $EVIDENCE/pa-e3.p4v5xtur uses d4.rs as an additional disposable test in verify/tests/store.rs. It uses the actual D4 binary archive and D5 inventory with a synthetic manifest, source placeholder and verifier. It neither runs the compiler nor authenticates a real signature. Scratch stores start at a private directory descriptor. Absolute store resolution on a normal host, real signed installation, process interruption and rollback still require later gates.
 
 ## E4 coverage
 

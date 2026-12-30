@@ -43,11 +43,4 @@ Freeze one identical, hashed linker driver and collector before either clean bui
 
 In each root derive the expected delivered artifacts from Cargo JSON and the packaging list. Match actual output paths and hashes at link completion to final staged bytes. Record copies, hard links or stripping as explicit digest transitions. Require one unambiguous successful map chain for kurumi, kurumiup, kurumi-manual, any added launcher and each required debug/release sample. Keep auxiliary maps separately. Static archives require member inventories, hashes and final selected-member reconciliation. Compare dynamic dependencies, startup files and selected static members across roots using normalized copies and preserve originals. Reject empty, missing, stale, ambiguous or partial maps even if binaries match. Check the first root before spending the second build. The old cc.initial and cc.compiler filters are insufficient for this expanded scope.
 
-## Proposed local commit order · no staging
-
-1. PA-D notices and inventory. Review LICENSE, THIRD-PARTY-NOTICES.md, licenses/, docs/DEPENDENCIES.md, LICENSE-INVENTORY.md and PA-D.md with PA-004 holds intact.
-2. PA-E independent workspace. Include the reviewed tools/kurumiup source, tests, bootstrap, manager lock, notices and guides plus docs/adr/007-kurumiup.md and docs/PA-E.md. Keep the approved Alpha version and matching fixture edits together. Preserve the previous dev snapshot through its historical evidence.
-3. Integrate cross-phase documentation by reviewed hunks in docs/HANDOFF.md, PROVENANCE.md and RELEASE.md. Include docs/PA-F.md, PA-F1.md and this record. Check intermediate documentation links and distinguish historical approvals.
-4. Future readiness changes require separate review before a release candidate commit. Exclude AGENTS.md, .agents/, targets, caches, local evidence and unrelated modifications throughout. Inspect exact index paths and tree before any approved commit. No bulk staging or implicit publication.
-
-The original F1 hashes remain historical. The separate preparation inventory is under ~/.local/share/kurumi-evidence/pa-f1-prep.V7QZZh84/. F2 remains unauthorized.
+The original F1 hashes remain historical. The separate preparation inventory is under $EVIDENCE/pa-f1-prep.V7QZZh84/. F2 remains unauthorized.

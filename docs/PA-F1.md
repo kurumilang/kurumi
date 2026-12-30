@@ -2,19 +2,9 @@
 
 **Initial inventory.** The [preparation addendum](PA-F1-preparation.md) supersedes the version, toolchain and issuer proposals below. Preserve the hashes as the pre-change baseline.
 
-2026-12-21. Niri (@notniri) accepted PA-E technical closure and the [PA-F plan](PA-F.md). Only F1 is authorized. **Inventory complete. Final freeze blocked.** No repository, workflow, trust policy, tag, final commit or artifact has been approved here. The evidence directory is `~/.local/share/kurumi-evidence/pa-f1.rVQOQ0Hv/`. All hashes below identify inputs, never a signed release.
+2026-12-21. Niri (@0xniri) accepted PA-E technical closure and the [PA-F plan](PA-F.md). Only F1 is authorized. **Inventory complete. Final freeze blocked.** No repository, workflow, trust policy, tag, final commit or artifact has been approved here. The evidence directory is `$EVIDENCE/pa-f1.rVQOQ0Hv/`. All hashes below identify inputs, never a signed release.
 
 ## Source boundary
-
-At entry main had HEAD `c736c1113d176274bb27d09cc74c2c2393ccfb3c`, tree `e1168ca43280938cf6f5d14a94385c141474dca7`, no staged changes, local tags, configured remote or tracked release workflow. This PA-C documentation commit predates the manager. It cannot represent the release. No compiler workspace changes were found. See git-before.txt for the exact initial paths.
-
-| Group | Tracked edits and new files to review |
-|---|---|
-| PA-D | docs/PA-D.md and docs/DEPENDENCIES.md modified. LICENSE, THIRD-PARTY-NOTICES.md, docs/LICENSE-INVENTORY.md and eight licenses/ files new. Legal disposition pending. |
-| PA-E | docs/PA-E.md, docs/adr/007-kurumiup.md and tools/kurumiup/ new. 28 reviewed workspace inputs plus .gitignore. Exclude target/. |
-| Cross-phase | docs/HANDOFF.md, docs/PROVENANCE.md and docs/RELEASE.md modified. Review by hunk. Keep internal records outside distribution. |
-| Planning | docs/PA-F.md new at entry. This F1 record and related status edits are planning records. |
-| User tooling | Exclude AGENTS.md and .agents/skills/kurumi-efficient-development/SKILL.md from release staging. Leave edits intact. |
 
 For a later authorized commit, select reviewed paths explicitly from the index, compare the staged tree against the owner-approved list and reject unrelated or secret material. Never stage the whole worktree. Require a clean isolated export of the selected commit without overlays, local tools or hidden inputs. Record the exact commit, tree, timestamp, modes and per-file hashes. Check worktree, index and exported bytes independently. Retain unrelated user edits in the original checkout. Require owner acceptance of the actual resulting commit before any candidate build.
 
@@ -47,7 +37,7 @@ Generate the release-specific bootstrap from the committed template only after t
 
 | Decision | Proposed rule and missing inputs |
 |---|---|
-| Repository | Use the canonical owner-controlled Kurumi source repository. No local remote identifies it. Niri (@notniri) must provide the exact GitHub owner and repository. |
+| Repository | Use the canonical owner-controlled Kurumi source repository. No local remote identifies it. Niri (@0xniri) must provide the exact GitHub owner and repository. |
 | Workflow | Propose .github/workflows/release.yml under review protection. Allow only an owner-approved protected release tag bound to the reviewed commit. Require a protected release environment with human approval. Deny PR, fork and arbitrary ref signing. Pin actions by full reviewed commit. Separate unprivileged builds from a signing job with contents read and id-token write only. Bind expected digests before signing. Grant no publication permission. |
 | Identity | Propose the exact workflow certificate URI constructed from the approved GitHub repository, workflow path and full release tag ref. Proposed compiler tag v0.1.0-alpha.1 remains unreserved. Require independent inspection of the actual certificate claims and owner approval of the full literal before trust. No wildcard, regex, branch fallback or executable placeholder. |
 | Issuer | Proposed literal `https://token.actions.githubusercontent.com` only. Unapproved. Both helper signatures and the compiler manifest must satisfy the same exact pins. |
