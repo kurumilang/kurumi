@@ -25,6 +25,21 @@ static int32_t pending(struct Context *ctx, void *task, int64_t *status) {
 static int32_t finish_root(struct Context *ctx, void *task, int64_t *status) {
     /* Keep an independent GC root so teardown remains observable. */
     assert(!kr_task_new_v1(ctx, &f.hdr, 1, (uintptr_t)pending, empty, NULL, NULL));
+    /* Force a grow, then free two nonadjacent entries in reverse order. */
+    for (int i = 1; i < 40; ++i) {
+        assert(!kr_task_new_v1(ctx, &f.hdr, 2, (uintptr_t)pending, empty, NULL, NULL));
+    }
+    assert(kr_active_sched_len == 40);
+    void **items = kr_obj_ptrs(kr_frame_slots(kr_active_sched_frame)[1]);
+    assert(kr_task_cancel_v1(items[33]));
+    kr_task_clear_active(items, 33);
+    assert(kr_task_cancel_v1(items[2]));
+    kr_task_clear_active(items, 2);
+    assert(!kr_task_new_v1(ctx, &f.hdr, 3, (uintptr_t)pending, empty, NULL, NULL));
+    assert(!kr_task_new_v1(ctx, &f.hdr, 4, (uintptr_t)pending, empty, NULL, NULL));
+    items = kr_obj_ptrs(kr_frame_slots(kr_active_sched_frame)[1]);
+    assert(items[2] == f.roots[3] && items[33] == f.roots[4]);
+    assert(kr_active_sched_len == 40);
     *status = 1;
     return kr_task_complete_v1(task, NULL, 0, NULL, 0);
 }
@@ -37,6 +52,8 @@ int32_t kr_main_v1(struct Context *ctx, void *out) {
     assert(kr_task_state_v1(f.roots[0]) == -2);
     assert(kr_task_state_v1(f.roots[1]) == -1);
     assert(!kr_task_cancel_v1(f.roots[1]));
+    assert(kr_active_sched_cursor == 0);
+    assert(kr_task_state_v1(f.roots[3]) == -1 && kr_task_state_v1(f.roots[4]) == -1);
 
     uint64_t cfg[] = {1, 1, 1, 1, 1, 1, 0};
     uint64_t word = 42, dst = 99;

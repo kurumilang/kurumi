@@ -4206,6 +4206,13 @@ typedef int32_t (*kr_task_poll_fn)(struct Context *, void *, int64_t *);
 static struct Frame *kr_active_sched_frame = NULL;
 static uint64_t kr_active_sched_cap = 0;
 static uint64_t kr_active_sched_len = 0;
+/* All slots below this cursor are occupied. Only store indices across GC. */
+static uint64_t kr_active_sched_cursor = 0;
+
+static void kr_task_clear_active(void **items, uint64_t index) {
+    items[index] = NULL;
+    if (index < kr_active_sched_cursor) kr_active_sched_cursor = index;
+}
 static uint64_t kr_next_turn = 0;
 static uint64_t kr_active_turn = 0;
 
@@ -4253,15 +4260,17 @@ static int32_t kr_task_register_active(struct Context *ctx, void *task_ptr, uint
     void **sched_slots = kr_frame_slots(kr_active_sched_frame);
     void *arr = sched_slots[1];
 
-    /* Reuse any cleared slot first to keep the active list compact. */
+    /* Preserve first-free registration order without repeatedly walking the
+       entire occupied prefix when many tasks are spawned in a single turn. */
     if (arr) {
-        void **items = (void **)((unsigned char *)arr + 16);
-        for (uint64_t i = 0; i < kr_active_sched_len; i++) {
-            if (items[i] == NULL) {
-                items[i] = fslots[0];
-                int32_t cl = kr_leave_v1(ctx, &f.hdr);
-                return cl == 0 ? 0 : kr_fatal_v1(ctx);
-            }
+        void **items = kr_obj_ptrs(arr);
+        while (kr_active_sched_cursor < kr_active_sched_len && items[kr_active_sched_cursor]) {
+            kr_active_sched_cursor++;
+        }
+        if (kr_active_sched_cursor < kr_active_sched_len) {
+            items[kr_active_sched_cursor++] = fslots[0];
+            int32_t cl = kr_leave_v1(ctx, &f.hdr);
+            return cl == 0 ? 0 : kr_fatal_v1(ctx);
         }
     }
 
@@ -4290,6 +4299,7 @@ static int32_t kr_task_register_active(struct Context *ctx, void *task_ptr, uint
 
     void **items = (void **)((unsigned char *)sched_slots[1] + 16);
     items[kr_active_sched_len++] = fslots[0];
+    kr_active_sched_cursor = kr_active_sched_len;
     int32_t cl = kr_leave_v1(ctx, &f.hdr);
     return cl == 0 ? 0 : kr_fatal_v1(ctx);
 }
@@ -4683,10 +4693,12 @@ int32_t kr_task_block_on_v1(struct Context *ctx, void *root_task) {
     struct Frame *prev_frame = kr_active_sched_frame;
     uint64_t prev_cap = kr_active_sched_cap;
     uint64_t prev_len = kr_active_sched_len;
+    uint64_t prev_cursor = kr_active_sched_cursor;
     uint64_t prev_turn = kr_active_turn;
     kr_active_sched_frame = &sched_frame.hdr;
     kr_active_sched_cap = 0;
     kr_active_sched_len = 0;
+    kr_active_sched_cursor = 0;
 
     int32_t final_status = 0;
     for (;;) {
@@ -4713,7 +4725,7 @@ int32_t kr_task_block_on_v1(struct Context *ctx, void *root_task) {
             if (!t || t == sslots[0]) continue;
             uint64_t *tm = kr_task_meta(t);
             if (tm[0] == KR_TASK_STATE_DONE || tm[0] == KR_TASK_STATE_CANCELLED) {
-                items[i] = NULL;
+                kr_task_clear_active(items, i);
                 continue;
             }
             int64_t tst = 0;
@@ -4726,7 +4738,7 @@ int32_t kr_task_block_on_v1(struct Context *ctx, void *root_task) {
                 /* Re-fetch arr in case polling grew the active list. */
                 arr = sslots[1];
                 if (arr) {
-                    ((void **)((unsigned char *)arr + 16))[i] = NULL;
+                    kr_task_clear_active(kr_obj_ptrs(arr), i);
                 }
                 progressed = 1;
             }
@@ -4784,6 +4796,7 @@ done:
     kr_active_sched_frame = prev_frame;
     kr_active_sched_cap = prev_cap;
     kr_active_sched_len = prev_len;
+    kr_active_sched_cursor = prev_cursor;
     if (final_status == 71) return 71;
     int32_t cl = kr_leave_v1(ctx, &sched_frame.hdr);
     return cl == 0 ? final_status : kr_fatal_v1(ctx);
