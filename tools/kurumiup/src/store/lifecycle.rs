@@ -798,7 +798,10 @@ impl Store {
                 if exists
                     && old.is_none_or(|s| valid(s).is_ok_and(|x| requested >= x))
                     && (!older || old.is_some()) => {}
-            "rollback" if exists && old.is_some_and(|s| valid(s).is_ok_and(|x| requested < x)) => {}
+            "rollback"
+                if input.is_none()
+                    && exists
+                    && old.is_some_and(|s| valid(s).is_ok_and(|x| requested < x)) => {}
             _ => return Err("invalid version transition: use explicit rollback for downgrades"),
         }
         if let Some(package) = input {

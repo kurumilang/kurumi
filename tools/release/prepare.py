@@ -44,7 +44,7 @@ def check_source(commit):
     require(re.fullmatch("[a-f0-9]{40}", commit) and int(commit, 16), "commit")
     require(git("rev-parse", "HEAD").decode().strip() == commit, "wrong checkout")
     require(not git("status", "--porcelain", "-uall"), "dirty checkout")
-    for name in ("prepare.py", "package.py", "manager.sh", "rustc", "source.list", "map-cc", "collect.py"):
+    for name in ("prepare.py", "package.py", "sealed.py", "manager.sh", "rustc", "source.list", "map-cc", "collect.py"):
         require(source(commit, "tools/release/" + name) ==
                 Path(__file__).with_name(name).read_bytes(), "recipe changed")
 
@@ -178,8 +178,62 @@ def launcher(commit, approved, run):
     (run / "helper.sha256").write_text(f"{sha(helper)}  bin/kurumi-manual\n")
 
 
+def verify_bundles(commit, approved, sign_digest, evidence, payload, bundles):
+    """Offline release-host check. All inputs come from independent private snapshots."""
+    import sealed
+    import tempfile
+
+    check_source(commit)
+    workflow = source(commit, WORKFLOW)
+    probe = (evidence / "probe.sigstore.json").read_bytes()
+    _, expiry = validate((evidence / "selection.json").read_bytes(), approved, commit,
+                         workflow, probe, time.time())
+    raw = (evidence / "sign.json").read_bytes()
+    require(sha(raw) == sign_digest, "unapproved signing record")
+    r = json.loads(raw)
+    require(sealed.canonical(r) == raw and r["phase"] == "sign" and r["purpose"] == "qualify"
+            and r["commit"] == commit and r["expires"] == expiry and r["signer"] == SIGNER
+            and r["issuer"] == ISSUER and r["workflow_sha256"] == sha(workflow)
+            and r["opener_sha256"] == sha(source(commit, "tools/release/sealed.py"))
+            and r["probe_evidence_sha256"] == sha(probe), "signing provenance")
+
+    def read(path, limit):
+        require(path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= limit,
+                "invalid input: " + path.name)
+        return path.read_bytes()
+
+    require(sorted(p.name for p in payload.iterdir()) == sorted(sealed.NAMES), "payload inventory")
+    files = {n: read(payload / n, cap * 1024)
+             for n, cap in zip(sealed.NAMES, sealed.LIMITS, strict=True)}
+    sealed.validate(files, r)
+    require(r["launcher"] == r["assets"][8], "launcher approval")
+    names = [n + ".sigstore.json" for n in sealed.SIGNED]
+    require(sorted(p.name for p in bundles.iterdir()) == sorted(names), "bundle inventory")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for name, pin in (("cosign", COSIGN), ("trusted_root.json", ROOT)):
+            data = read(evidence / name, 256 << 20)
+            require(sha(data) == pin, "verifier inputs")
+            (root / name).write_bytes(data)
+        (root / "cosign").chmod(0o500)
+        for name, bundle in zip(sealed.SIGNED, names, strict=True):
+            (root / name).write_bytes(files[name])
+            (root / bundle).write_bytes(read(bundles / bundle, 1 << 20))
+            subprocess.run(["./cosign", "verify-blob", "--offline", "--new-bundle-format",
+                            "--trusted-root", "trusted_root.json", "--bundle", bundle,
+                            "--certificate-identity", SIGNER, "--certificate-oidc-issuer", ISSUER,
+                            name], cwd=root, check=True, timeout=30, stdin=subprocess.DEVNULL,
+                           env={"HOME": tmp, "TMPDIR": tmp, "PATH": "/usr/bin:/bin"})
+        require(time.time() < expiry, "expired selection")
+        for name, bundle in zip(sealed.SIGNED, names, strict=True):
+            print(name, sha(files[name]), sha((root / bundle).read_bytes()))
+
+
 if __name__ == "__main__":
-    if sys.argv[1] == "launcher":
+    if sys.argv[1] == "verify-bundles":
+        _, _, commit, approved, sign_digest, evidence, payload, bundles = sys.argv
+        verify_bundles(commit, approved, sign_digest, Path(evidence), Path(payload), Path(bundles))
+    elif sys.argv[1] == "launcher":
         launcher(*sys.argv[2:])
     else:
         _, commit, evidence, approved, output = sys.argv

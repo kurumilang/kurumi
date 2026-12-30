@@ -179,13 +179,33 @@ class Encrypted(unittest.TestCase):
                 s.unpack(data, dict(self.record, archive_sha256=s.sha(data)))
 
     def test_manifests_with_new_outer_digests(self):
-        for index in [0,5,7]:
+        for index in [0,5,7,8]:
             name = s.NAMES[index]
             bad = dict(self.files, **{name:b"incorrect"})
             rows = [list(row) for row in self.record["assets"]]
             rows[index][2:] = [len(bad[name]), s.sha(bad[name])]
             with self.assertRaises(ValueError):
                 s.validate(bad, dict(self.record, assets=rows))
+
+    def test_launcher_is_approved_before_ingress(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp).resolve()
+            for name in ("a", "b"):
+                (src / name).mkdir()
+                for file, data in self.files.items():
+                    (src / name / file).write_bytes(data)
+            approval = {k: self.record[k] for k in ("assets", "commit", "expires")}
+            for bad in [approval, dict(approval, launcher=approval["assets"][6])]:
+                raw = s.canonical(bad)
+                (src / "approved.json").write_bytes(raw)
+                with patch.object(s, "seal") as seal, self.assertRaises(ValueError):
+                    s.prepare(src, s.sha(raw), src / "out", False)
+                seal.assert_not_called()
+            raw = s.canonical(dict(approval, launcher=approval["assets"][8]))
+            (src / "approved.json").write_bytes(raw)
+            with patch.object(s, "seal", side_effect=InterruptedError) as seal, self.assertRaises(InterruptedError):
+                s.prepare(src, s.sha(raw), src / "out", False)
+            seal.assert_called_once_with(self.files, approval, False)
 
     def test_fresh_keys_and_local_abort(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -258,6 +278,56 @@ class Encrypted(unittest.TestCase):
                     proc.communicate(b"\n",timeout=10)
             self.assertEqual(proc.returncode,0)
             self.assertFalse(path.exists())
+
+    def test_four_signatures_are_all_or_nothing(self):
+        targets = ["SHA256SUMS", s.H, s.H + ".release.v1", "kurumi-launch"]
+        original = subprocess.run
+        invoked = []
+
+        def simulated(cmd, **kwargs):
+            if cmd[0] != "./cosign":
+                return original(cmd, **kwargs)
+            path = Path(cmd[-1])
+            invoked.append(path.name)
+            self.assertEqual(path.read_bytes(), self.files[path.name])
+            self.assertNotIn("ONE_TIME_KEY", os.environ)
+            if path.name == targets[-1] and fault == "missing":
+                return subprocess.CompletedProcess(cmd, 1)
+            data = self.files[s.H] if fault == "other" and path.name == targets[-1] else path.read_bytes()
+            digest = base64.b64encode(bytes.fromhex(s.sha(data))).decode()
+            sig = "" if fault == "empty" and path.name == targets[-1] else "bW9jaw=="
+            # Synthetic envelope for exercising routing only, never valid Sigstore evidence.
+            body = {"messageSignature": {"signature": sig, "messageDigest": {
+                "algorithm": "SHA2_256", "digest": digest}}}
+            Path(cmd[-2]).write_bytes(s.canonical(body))
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+            Path("sealed.gpg").write_bytes(self.cipher)
+            Path("cosign").write_bytes(b"mock only")
+            for fault in ("missing", "other", "empty", "approval", None):
+                invoked.clear()
+                env = self.environment()
+                if fault == "approval":
+                    raw = s.canonical(dict(self.record, launcher=self.record["assets"][6]))
+                    env.update(RECORD=raw.decode(), EXPECTED=s.sha(raw), APPROVAL="sign:33:"+s.sha(raw))
+                out = io.StringIO()
+                with patch.dict(os.environ, env, clear=True), patch("time.time", return_value=1900000000), \
+                        patch.object(s, "check_gpg_file"), patch.object(s, "COSIGN", s.sha(b"mock only")), \
+                        patch.object(subprocess, "run", simulated), contextlib.redirect_stdout(out):
+                    if fault:
+                        with self.assertRaises(ValueError):
+                            s.sign()
+                        self.assertEqual(out.getvalue(), "")
+                    else:
+                        s.sign()
+                        lines = out.getvalue().splitlines()
+                        self.assertEqual(len(lines), 8)
+                        for i, name in enumerate(targets):
+                            bundle = base64.b64decode(lines[2*i+1], validate=True)
+                            self.assertEqual(lines[2*i].split(), [name, s.sha(self.files[name]), s.sha(bundle)])
+                self.assertEqual(invoked, [] if fault == "approval" else targets)
+                self.assertFalse(self.key.decode() in out.getvalue())
 
     def test_no_plaintext_or_key_on_failure(self):
         invoked = []

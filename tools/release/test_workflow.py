@@ -1,10 +1,11 @@
-"""Exercise only the inline read-only verifier, with synthetic API and ZIP data."""
+"""Exercise release preflight and isolation jobs offline with disposable fixtures."""
 import io
 import sealed
 import json
 import os
 from pathlib import Path
 import resource
+import secrets
 import subprocess
 import tempfile
 import textwrap
@@ -43,7 +44,7 @@ class Workflow(unittest.TestCase):
                            expires=2_000_000_000)
         self.files = package(COMMIT, 1, self.source["expires"],
                              {"kurumiup": b"manager", "kurumi-manual": b"helper",
-                              "kurumi-launch": b"launcher"}, b"script",
+                              "kurumi-launch": b"launcher"}, b"script\nlauncher_size=0\nlauncher_sha=''\n",
                              {"source": {"Cargo.lock": b"lock"}, "binary": {"bin/kurumi": b"elf"}})
         self.record = dict(self.source, phase="sign", run_id=7, artifact_id=8, attempt=1,
                            producer_id=6, producer_path=PRODUCER, producer_sha256=sha(PRODUCER_BYTES),
@@ -55,6 +56,7 @@ class Workflow(unittest.TestCase):
                            compiler=V, manager=M, target=TARGET,
                            assets=[[role, k, len(v), sha(v)]
                                    for role, (k, v) in zip(ROLES, self.files.items(), strict=True)])
+        self.record["launcher"] = self.record["assets"][8].copy()
         self.cipher = b"opaque workflow fixture"
         self.record.update(purpose="qualify", key_id="7"*64, archive_sha256="8"*64,
                            cipher_sha256=sha(self.cipher), cipher_size=len(self.cipher),
@@ -112,7 +114,7 @@ class Workflow(unittest.TestCase):
                    GITHUB_WORKFLOW_REF=SIGNER.removeprefix("https://github.com/"),
                    GITHUB_WORKFLOW_SHA=COMMIT, GITHUB_SHA=COMMIT, REPO_ID="1505778230", ACTOR_ID="283932871",
                    GITHUB_RUN_ID="3", TOKEN="", HOME="/nonexistent", PATH="/nonexistent",
-                   GITHUB_JOB=job, RECORD=raw, PHASE=record["phase"], EXPECTED=sha(raw.encode()),
+                   GITHUB_JOB=job, ISOLATION="", RECORD=raw, PHASE=record["phase"], EXPECTED=sha(raw.encode()),
                    APPROVAL=approval, PRODUCER_DIGEST=sha(PRODUCER_BYTES), PROBE_DIGEST="e"*64)
         if job == "preflight":
             env.update(GLOBAL_GPG_PACKAGE="clear", GLOBAL_GPG_VERSION="clear", GLOBAL_GPG_SHA256="clear")
@@ -127,6 +129,90 @@ class Workflow(unittest.TestCase):
                     self.assertFalse(list(Path(t).iterdir()))
                     raise
             return {f.name: f.read_bytes() for f in Path(t).iterdir()}
+
+    def test_isolation_preflight(self):
+        record = dict(self.source, phase="isolation", expires=1_900_000_600,
+                      marker_sha256=sha(b"c" * 64))
+
+        def check(row, **change):
+            fields = dict(EXPECTED="", ISOLATION=sha(sealed.canonical(row)), PROBE_DIGEST="")
+            return self.verify("preflight", row, **dict(fields, **change))
+
+        self.assertEqual(check(record), {})
+        for extra in (dict(EXPECTED="active"), dict(PROBE_DIGEST="active"), dict(ISOLATION=""),
+                      dict(GITHUB_RUN_ATTEMPT="2"), dict(GITHUB_REF="refs/heads/main"),
+                      dict(PROTECTED="false"), dict(RUNNER_DEBUG="1"), dict(ACTOR_ID="1"),
+                      dict(ACTIONS_ID_TOKEN_REQUEST_URL="present"), dict(ACTIONS_ID_TOKEN_REQUEST_TOKEN="present")):
+            with self.subTest(extra=extra), self.assertRaisesRegex(SystemExit, "Rejected"):
+                check(record, **extra)
+        for change in (dict(marker_sha256="0"*64), dict(marker_sha256=None), dict(purpose="qualify"),
+                       dict(expires=1_900_001_801), dict(expires=1_900_000_000), dict(commit="0"*40)):
+            with self.subTest(change=change), self.assertRaisesRegex(SystemExit, "Rejected"):
+                check(dict(record, **change))
+        for job, row in (("probe", self.source), ("sign", self.record),
+                         ("preflight", dict(self.record, phase="check"))):
+            with self.subTest(job=job), self.assertRaisesRegex(SystemExit, "isolation pending"):
+                self.verify(job, row, ISOLATION="1"*64)
+        for job in ("probe", "sign", "isolation"):
+            with self.subTest(job=job), self.assertRaisesRegex(SystemExit, "isolation scope"):
+                self.verify(job, record, ISOLATION=sha(sealed.canonical(record)), EXPECTED="", PROBE_DIGEST="")
+
+    def test_marker_jobs(self):
+        marker = secrets.token_hex(32)
+        row = dict(self.source, phase="isolation", expires=1_900_000_600, marker_sha256=sha(marker.encode()))
+        positive = WORKFLOW.decode().split("\n  isolation:\n")[1].split("\n  probe:\n")[0]
+        sibling = (Path(__file__).resolve().parents[2] / ".github/workflows/isolation-control.yml").read_text()
+        self.assertNotIn("environment:", sibling)
+        self.assertIn("environment: signing", positive)
+        self.assertIn("secrets.KURUMI_ISOLATION_MARKER != ''", sibling)
+        self.assertIn("needs: preflight", positive)
+        for job in ("probe", "sign"):
+            guard = WORKFLOW.decode().split("\n  "+job+":\n")[1].split("environment:", 1)[0]
+            self.assertIn("inputs.phase == '"+job+"'", guard)
+            self.assertIn("vars.KURUMI_ISOLATION_SHA256 == ''", guard)
+        for job, value, wrong in ((positive, dict(SAMPLE="3:"+marker),
+                                   [dict(SAMPLE=""), dict(SAMPLE="3:"+"e"*64), dict(SAMPLE="4:"+marker)]),
+                                  (sibling, dict(PRESENT="false"), [dict(PRESENT="true"), dict(PRESENT="")])):
+            self.assertIn("permissions: {}", job)
+            self.assertEqual(job.count("secrets."), 1)
+            for required in ("github.run_attempt == '1'", "github.ref_protected", REF,
+                             "github.actor_id == '283932871'", "vars.KURUMI_ISOLATION_SHA256 != ''",
+                             "vars.KURUMI_RECORD_SHA256 == ''", "vars.KURUMI_PROBE_SHA256 == ''"):
+                self.assertIn(required, job)
+            for forbidden in ("id-token:", "uses:", "cosign", "sealed.py", "KURUMI_KEY_",
+                              "APPROVED_RUN", "github.token", "subprocess", "GITHUB_OUTPUT"):
+                self.assertNotIn(forbidden, job)
+            code = textwrap.dedent(job.split("python3 -I - <<'PY'\n")[1].split("\n          PY")[0])
+            role = "isolation" if job == positive else "isolation-control"
+            workflow = "release" if job == positive else "isolation-control"
+            env = dict(value, GITHUB_JOB=role, GITHUB_WORKFLOW_SHA=COMMIT,
+                       GITHUB_WORKFLOW_REF=f"{REPO}/.github/workflows/{workflow}.yml@{REF}",
+                       RECORD=sealed.canonical(row).decode(), EXPECTED=sha(sealed.canonical(row)),
+                       GITHUB_SHA=COMMIT, GITHUB_REF=REF, GITHUB_RUN_ATTEMPT="1", GITHUB_RUN_ID="3")
+
+            def execute(**change):
+                with patch.dict(os.environ, dict(env, **change), clear=True), \
+                        patch("time.time", return_value=1_900_000_000), patch("builtins.print") as log:
+                    try:
+                        exec(code, {})
+                    finally:
+                        self.assertFalse(marker in str(log.call_args_list), "unexpected marker output")
+                log.assert_called_once()
+
+            execute()
+            for phase in ("probe", "sign", "check"):
+                raw = sealed.canonical(dict(row, phase=phase))
+                wrong.append(dict(RECORD=raw.decode(), EXPECTED=sha(raw)))
+            stale = sealed.canonical(dict(row, expires=1_900_000_000))
+            for fields in wrong + [dict(GITHUB_RUN_ATTEMPT="2"), dict(GITHUB_REF="refs/heads/main"),
+                                   dict(GITHUB_SHA="e"*40), dict(EXPECTED=""), dict(RUNNER_DEBUG="1"),
+                                   dict(GITHUB_JOB="sign"), dict(GITHUB_WORKFLOW_SHA="e"*40),
+                                   dict(GITHUB_WORKFLOW_REF=f"{REPO}/{PRODUCER}@{REF}"),
+                                   dict(ACTIONS_ID_TOKEN_REQUEST_URL="present"),
+                                   dict(ACTIONS_ID_TOKEN_REQUEST_TOKEN="present"),
+                                   dict(RECORD=stale.decode(), EXPECTED=sha(stale))]:
+                with self.assertRaisesRegex(SystemExit, "^Isolation (control|check) failed$"):
+                    execute(**fields)
 
     def test_staged_bytes(self):
         for record in (self.source, self.record, dict(self.record, phase="check")):
@@ -157,6 +243,17 @@ class Workflow(unittest.TestCase):
         for key in ("PROBE_DIGEST", "PRODUCER_DIGEST", "APPROVAL"):
             with self.subTest(key=key), self.assertRaisesRegex(SystemExit, "Rejected"):
                 self.verify("sign", self.record, **{key:""})
+
+    def test_launcher_approval(self):
+        for phase in ("check", "sign"):
+            record = dict(self.record, phase=phase)
+            row = record.pop("launcher")
+            for changed in [record, *(dict(record, launcher=x) for x in (
+                    row[:3], self.record["assets"][6], [*row[:3], "b"*64],
+                    [*row[:2], row[2]+1, row[3]], [row[0], "other", *row[2:]]))]:
+                with self.assertRaisesRegex(SystemExit, "launcher"):
+                    self.verify("preflight", changed)
+            self.assertEqual(self.verify("preflight", dict(record, launcher=row)), {})
 
     def test_wrong_producer_or_artifact(self):
         for route, changes in [
