@@ -1,6 +1,6 @@
 # 007 · Native Kurumiup and release boundaries
 
-**Architecture approved by Niri (@notniri) on 2026-12-20. Implementation authorized through PA-E1 only.**
+**Architecture approved by Niri (@0xniri) on 2026-12-20. Implementation authorized through PA-E1 only.**
 
 Use an independent Rust workspace in tools/kurumiup with its own version, lockfile, tests and release provenance. This retains shared contract fixtures without coupling the compiler graph to installer dependencies. Separate repositories would add coordination costs. A shared workspace would change frozen compiler inputs.
 

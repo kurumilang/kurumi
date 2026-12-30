@@ -2,7 +2,7 @@
 
 **Initial inventory.** The [preparation addendum](PA-F1-preparation.md) supersedes the version, toolchain and issuer proposals below. Preserve the hashes as the pre-change baseline.
 
-2026-12-21. Niri (@notniri) accepted PA-E technical closure and the [PA-F plan](PA-F.md). Only F1 is authorized. **Inventory complete. Final freeze blocked.** No repository, workflow, trust policy, tag, final commit or artifact has been approved here. The evidence directory is `$EVIDENCE/pa-f1.rVQOQ0Hv/`. All hashes below identify inputs, never a signed release.
+2026-12-21. Niri (@0xniri) accepted PA-E technical closure and the [PA-F plan](PA-F.md). Only F1 is authorized. **Inventory complete. Final freeze blocked.** No repository, workflow, trust policy, tag, final commit or artifact has been approved here. The evidence directory is `$EVIDENCE/pa-f1.rVQOQ0Hv/`. All hashes below identify inputs, never a signed release.
 
 ## Source boundary
 
@@ -37,7 +37,7 @@ Generate the release-specific bootstrap from the committed template only after t
 
 | Decision | Proposed rule and missing inputs |
 |---|---|
-| Repository | Use the canonical owner-controlled Kurumi source repository. No local remote identifies it. Niri (@notniri) must provide the exact GitHub owner and repository. |
+| Repository | Use the canonical owner-controlled Kurumi source repository. No local remote identifies it. Niri (@0xniri) must provide the exact GitHub owner and repository. |
 | Workflow | Propose .github/workflows/release.yml under review protection. Allow only an owner-approved protected release tag bound to the reviewed commit. Require a protected release environment with human approval. Deny PR, fork and arbitrary ref signing. Pin actions by full reviewed commit. Separate unprivileged builds from a signing job with contents read and id-token write only. Bind expected digests before signing. Grant no publication permission. |
 | Identity | Propose the exact workflow certificate URI constructed from the approved GitHub repository, workflow path and full release tag ref. Proposed compiler tag v0.1.0-alpha.1 remains unreserved. Require independent inspection of the actual certificate claims and owner approval of the full literal before trust. No wildcard, regex, branch fallback or executable placeholder. |
 | Issuer | Proposed literal `https://token.actions.githubusercontent.com` only. Unapproved. Both helper signatures and the compiler manifest must satisfy the same exact pins. |

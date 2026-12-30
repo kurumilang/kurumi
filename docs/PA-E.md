@@ -1,10 +1,10 @@
 # PA-E · Kurumiup technical record
 
-**[PA-E technically closed by Niri (@notniri)](#technical-closure) on 2026-12-21.** Production trust remains disabled. Release approval is outstanding. The [release contract](RELEASE.md#pa-e--official-installer-and-manual-installation) governs both routes. [PA-D technical acceptance](PA-D.md#technical-acceptance) leaves all publication gates open. D4 archives are unsigned test material. Neither release signing nor live distribution is part of this plan.
+**[PA-E technically closed by Niri (@0xniri)](#technical-closure) on 2026-12-21.** Production trust remains disabled. Release approval is outstanding. The [release contract](RELEASE.md#pa-e--official-installer-and-manual-installation) governs both routes. [PA-D technical acceptance](PA-D.md#technical-acceptance) leaves all publication gates open. D4 archives are unsigned test material. Neither release signing nor live distribution is part of this plan.
 
 ## Architecture decision
 
-Niri (@notniri) approved [ADR 007](adr/007-kurumiup.md) architecture for a permanent native Rust toolchain manager. Ship a separately versioned Linux x86-64 GNU executable, tested on the oldest supported host. End users need no Rust, Cargo or Python. Prove dynamic requirements separately from the compiler. Keep the [inspectable script requirement](RELEASE.md#pa-e--official-installer-and-manual-installation) through a small optional POSIX shell bootstrap with a documented manual equivalent. It only verifies and launches the authenticated manager. All persistent installation logic belongs to Kurumiup. Removing the script requires a separate release contract decision.
+Niri (@0xniri) approved [ADR 007](adr/007-kurumiup.md) architecture for a permanent native Rust toolchain manager. Ship a separately versioned Linux x86-64 GNU executable, tested on the oldest supported host. End users need no Rust, Cargo or Python. Prove dynamic requirements separately from the compiler. Keep the [inspectable script requirement](RELEASE.md#pa-e--official-installer-and-manual-installation) through a small optional POSIX shell bootstrap with a documented manual equivalent. It only verifies and launches the authenticated manager. All persistent installation logic belongs to Kurumiup. Removing the script requires a separate release contract decision.
 
 | Placement | Benefit | Cost |
 |---|---|---|
@@ -43,7 +43,7 @@ The [independent workspace](../tools/kurumiup/README.md) uses Rust 1.100.1 and C
 
 [Focused checks](../tools/kurumiup/TESTING.md) passed locally, three unit and five integration cases per profile, formatting and Clippy with warnings denied. E1 covers command syntax, version ordering, manager identity, preliminary read-only doctor and trust refusal. Store operations are unavailable. No extraction, registration, color banner or package verification yet. Confirm actual libc and loader compatibility, access, ownership, free space and filesystem semantics before enabling mutation in E3–E4. Cosign was absent on PATH. No signature, bootstrap or clean-host verification was attempted.
 
-[Production policy](../tools/kurumiup/SECURITY.md) is disabled. GitHub Actions keyless signing is intended. The proposed issuer alone grants no trust. Confirm both exact pins with Niri (@notniri) before PA-F. Keep fixtures separate.
+[Production policy](../tools/kurumiup/SECURITY.md) is disabled. GitHub Actions keyless signing is intended. The proposed issuer alone grants no trust. Confirm both exact pins with Niri (@0xniri) before PA-F. Keep fixtures separate.
 
 ## E2 · Bootstrap and release authentication
 
@@ -63,7 +63,7 @@ PA-E uses isolated controlled fixtures and a test-only verifier boundary outside
 
 ### E2 evidence and limits
 
-On 2026-12-20 Niri (@notniri) accepted E1 and authorized E2. See [local authentication](../tools/kurumiup/AUTHENTICATION.md) for the exact release.v1 schema, bootstrap order, Cosign invocation and prerequisites. The release-specific bootstrap.sh template and native src/{policy,release,verify}.rs reject unset production trust. The shell independently rechecks its downloaded copy and each payload after external authentication. Native verification checks private bytes and returns no installation success. Do not run the template as a trusted installer.
+On 2026-12-20 Niri (@0xniri) accepted E1 and authorized E2. See [local authentication](../tools/kurumiup/AUTHENTICATION.md) for the exact release.v1 schema, bootstrap order, Cosign invocation and prerequisites. The release-specific bootstrap.sh template and native src/{policy,release,verify}.rs reject unset production trust. The shell independently rechecks its downloaded copy and each payload after external authentication. Native verification checks private bytes and returns no installation success. Do not run the template as a trusted installer.
 
 Six focused fixture tests passed. Both manager profiles passed 9 unit and 5 integration tests each, plus formatting, Clippy with warnings denied and shell syntax. Identity, issuer, tool, root, manifest, record, snapshot, length, link, digest and bootstrap handoff controls exercised. The trusted subprocess in tests is a private argument/status stub. No actual Cosign binary, production policy, network-denied signature test, installation or signing. Confirm exact verifier compatibility, binary and root digests, validity, identity and issuer before enabling trust. No dependency or lockfile change. The compiler graph hash still matches E1.
 
@@ -87,7 +87,7 @@ Accept only the expected single gzip stream and versioned ustar root. Enforce co
 
 ### E3 evidence and limits
 
-Niri (@notniri) approved only the two direct crates and eleven listed transitive names for Kurumiup. [Dependency review](../tools/kurumiup/DEPENDENCIES.md) covers all 13 cache checksums and licenses, nine active on GNU Linux. Compiler lock, graph and source remain unchanged. No fresh advisory claim.
+Niri (@0xniri) approved only the two direct crates and eleven listed transitive names for Kurumiup. [Dependency review](../tools/kurumiup/DEPENDENCIES.md) covers all 13 cache checksums and licenses, nine active on GNU Linux. Compiler lock, graph and source remain unchanged. No fresh advisory claim.
 
 See the [binary profile](../tools/kurumiup/SECURITY.md#e3-extraction-boundary). Five focused tests, 19/19 debug and 19/19 release, rustfmt and Clippy passed. A separate synthetic verifier replay checked 30/30 real D4 binary files and the original compiler hash in a private test store. Preserve the distinction from real signature validation. The local sandbox maps system ancestors to UID 65534. Tests anchored storage at private descriptors. Full production XDG traversal on clean hosts remains unverified. No active installation, launcher, receipt, crash recovery or rollback.
 
@@ -105,7 +105,7 @@ Apply activation steps only to first install, update, default and rollback. A si
 
 ### E4 evidence and limits
 
-On 2026-12-20 Niri (@notniri) accepted E3 technically and authorized E4. The [transaction protocol](../tools/kurumiup/SECURITY.md#e4-transactions) covers the eight compiler lifecycle operations. Manager self-installation and manual routes remain separate. No production verifier pins have been approved. The policy still blocks production installation and selection.
+On 2026-12-20 Niri (@0xniri) accepted E3 technically and authorized E4. The [transaction protocol](../tools/kurumiup/SECURITY.md#e4-transactions) covers the eight compiler lifecycle operations. Manager self-installation and manual routes remain separate. No production verifier pins have been approved. The policy still blocks production installation and selection.
 
 [Tests](../tools/kurumiup/TESTING.md#e4-coverage) passed 29/29 debug and 29/29 release with formatting and warning-free Clippy. Fifteen SIGKILL checkpoints, simulated ENOSPC, real permission denial, failed public probing, tampered rollback, contention and foreign paths were exercised. Earlier lock failures and the Clippy diagnostic are preserved. The real D4 archive passed isolated installation, public version and removal with synthetic trust. Compiler SHA-256 `a27ea2a92e243d2d1992920b834c5d5edff35fa59ad91c250e48b2e4cd4a7365`. No clean-host XDG, physical disk exhaustion, power-loss or real signature claim. No compiler changes or new dependencies.
 
@@ -119,7 +119,7 @@ Use a compact pink pixel Kurumi banner on interactive setup, restrained subcomma
 
 ### E5 evidence and limits
 
-Niri (@notniri) accepted E4 technically and authorized E5 on 2026-12-20. See [manual setup](../tools/kurumiup/MANUAL.md), [output and exit codes](../tools/kurumiup/README.md) and the [trust boundary](../tools/kurumiup/SECURITY.md#e5-setup-boundary). The manager substore uses manager/current for the logical manager-current pointer. The standalone manual executable reuses E3 and E4 code in an independent prefix. It needs separate distribution approval and authentication evidence. No signed format changes or additional Cargo dependencies.
+Niri (@0xniri) accepted E4 technically and authorized E5 on 2026-12-20. See [manual setup](../tools/kurumiup/MANUAL.md), [output and exit codes](../tools/kurumiup/README.md) and the [trust boundary](../tools/kurumiup/SECURITY.md#e5-setup-boundary). The manager substore uses manager/current for the logical manager-current pointer. The standalone manual executable reuses E3 and E4 code in an independent prefix. It needs separate distribution approval and authentication evidence. No signed format changes or additional Cargo dependencies.
 
 Evidence in `$EVIDENCE/pa-e5.bq8vP2ay/` includes notes.md, manager.sha256, debug-final.log, release-final.log, pty-final.log, bootstrap-final.log, native.log and baseline.log. SHA256SUMS digest `972ea2bb67a2a18b0d720934c94fca6d1f32fb478899cd1bc768ba8aa7fe4a8f`. Both profiles passed 25 library and eight CLI cases each. A separate real debug manager probe in private storage used fixture trust. Bash and Fish PATH checks passed. Zsh was unavailable. Production Cosign and signer pins, actual full disk, power loss, end-to-end clean-host XDG and supported-host manual equivalence remain unverified. PA-005 and all existing gates remain open.
 
@@ -140,7 +140,7 @@ For each run preserve fresh evidence outside the repository with revision, manag
 
 ### E6 local evidence and limits
 
-Niri (@notniri) accepted E5 technically and authorized E6 on 2026-12-21. Review directory `$EVIDENCE/pa-e6.97DDS7lL/`, entry point REVIEW.md and independent prompt PROMPT.md. Verify SHA256SUMS first. Candidate is the E5 manager.sha256 snapshot, 27 files outside the tracked baseline. No manager or compiler changes. E3 through E5 historical indices and 59 entries verified, plus both E5 debug binaries. E1 and E2 standalone raw logs unavailable. E5 results reused (33 cases per profile). Cached crate and license inventory matched all 13 locked external crates, nine active.
+Niri (@0xniri) accepted E5 technically and authorized E6 on 2026-12-21. Review directory `$EVIDENCE/pa-e6.97DDS7lL/`, entry point REVIEW.md and independent prompt PROMPT.md. Verify SHA256SUMS first. Candidate is the E5 manager.sha256 snapshot, 27 files outside the tracked baseline. No manager or compiler changes. E3 through E5 historical indices and 59 entries verified, plus both E5 debug binaries. E1 and E2 standalone raw logs unavailable. E5 results reused (33 cases per profile). Cached crate and license inventory matched all 13 locked external crates, nine active.
 
 New disposable Linux namespace integration covered 21 commands and four negative cases. Both routes exercised D4 compiler version and hash checks with separate homes for data and launchers on different filesystems. Missing verifier and changed payload rejected. Only a test copy used synthetic policy and a checksum stub. No Cosign proof. Production remained disabled. Network namespace creation failed, so no claim of network isolation. No downloads or live services. See REVIEW.md for the exact boundary.
 
@@ -148,7 +148,7 @@ At initial E6 review LOW E6-01 remained open. Both CLI front ends panic with exi
 
 ### E6 correction review
 
-Niri (@notniri) accepted DeepSeek's **CONDITIONALLY READY FOR OWNER ACCEPTANCE** decision and authorized corrections on 2026-12-21. This is not final PA-E acceptance. Preserve the initial review archive at `$EVIDENCE/pa-e6.97DDS7lL.tar.gz` with SHA-256 `66f7d076ea79e9993590126919439618807f6971e374071f228162f9f251c35a`. Separate evidence is under `$EVIDENCE/pa-e6-fix.63xMsuQg/`.
+Niri (@0xniri) accepted the independent **CONDITIONALLY READY FOR OWNER ACCEPTANCE** decision and authorized corrections on 2026-12-21. This is not final PA-E acceptance. Preserve the initial review archive at `$EVIDENCE/pa-e6.97DDS7lL.tar.gz` with SHA-256 `66f7d076ea79e9993590126919439618807f6971e374071f228162f9f251c35a`. Separate evidence is under `$EVIDENCE/pa-e6-fix.63xMsuQg/`.
 
 | Finding | Local disposition |
 |---|---|
@@ -164,13 +164,13 @@ Current workspace checks passed 27 library cases including the crash worker plus
 
 ### E6 follow-up decision
 
-On 2026-12-21 Niri (@notniri) technically accepted the corrections and approved the [four-file helper architecture](../tools/kurumiup/MANUAL-DISTRIBUTION.md). LOW-4 remains a documented evidence gap. The E5 continuity map does not recover the missing records. The existing 37/37 results per profile apply to the correction snapshot only. This follow-up changes documentation alone. No real signed artifact, production trust decision or verified launcher is supplied.
+On 2026-12-21 Niri (@0xniri) technically accepted the corrections and approved the [four-file helper architecture](../tools/kurumiup/MANUAL-DISTRIBUTION.md). LOW-4 remains a documented evidence gap. The E5 continuity map does not recover the missing records. The existing 37/37 results per profile apply to the correction snapshot only. This follow-up changes documentation alone. No real signed artifact, production trust decision or verified launcher is supplied.
 
 **At submission.** Short independent follow-up and final owner acceptance were pending. [MEDIUM-1, MEDIUM-2 and MEDIUM-3](RELEASE.md#mandatory-pa-f-acceptance-gates-from-the-pa-e-review) remain mandatory and open. PA-001–006 and KRM-005/006/007 remain open. PA-F is not authorized.
 
 ## Technical closure
 
-On 2026-12-21 Niri (@notniri) reported DeepSeek’s follow-up verdict **READY FOR OWNER ACCEPTANCE** with no new CRITICAL, HIGH or MEDIUM blockers and granted final technical acceptance of PA-E. The owner reported 63/63 follow-up and 49/49 correction manifest entries verified. Accepted debug and release evidence is 37/37 per profile (27 library cases including the worker and 10 CLI cases). No rerun for this documentation change.
+On 2026-12-21 Niri (@0xniri) reported the independent follow-up verdict **READY FOR OWNER ACCEPTANCE** with no new CRITICAL, HIGH or MEDIUM blockers and granted final technical acceptance of PA-E. The owner reported 63/63 follow-up and 49/49 correction manifest entries verified. Accepted debug and release evidence is 37/37 per profile (27 library cases including the worker and 10 CLI cases). No rerun for this documentation change.
 
 | Preserved under $EVIDENCE/ | SHA-256 of the named file |
 |---|---|

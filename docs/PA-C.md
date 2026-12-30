@@ -2,7 +2,7 @@
 
 Set `EVIDENCE` to a private directory outside the checkout for the examples below.
 
-**[PA-C accepted by Niri (@notniri)](#final-acceptance) on 2026-12-20 for e2a20ac.**
+**[PA-C accepted by Niri (@0xniri)](#final-acceptance) on 2026-12-20 for e2a20ac.**
 
 Original C1 through C5 container results below describe the accepted **pre-remediation** candidate only. For the corrected candidate see [replacement results](#replacement-c5-portability). Do not run the VM recipe against the old compiler or payload. The [release contract](RELEASE.md#clean-host-matrix) remains in force.
 
@@ -46,7 +46,7 @@ Reverified the Rust 1.100.1 channel signature against fingerprint `108F66205EAEB
 
 ## C2 · Source builds and compiler evidence
 
-Niri (@notniri) ran the verified helpers sequentially on 2026-12-20, 02:47:07–02:53:04 UTC (357 s). Evidence under `c2.CNA0HSsU/` relative to the C1 root. Top-level SHA256SUMS digest `73ff74e6a8553564a3c92f9e7586da4211fe75342aaca2c1b10086d0616cdcc7`. Verified that manifest, all three nested manifests, C1 identities and the pinned helper manifest `919972966a0cec3b1b733e2cdd47a3a5b2e96d4011d9095d03f316304bf3b1f5`. This was a local evidence review without a second build.
+Niri (@0xniri) ran the verified helpers sequentially on 2026-12-20, 02:47:07–02:53:04 UTC (357 s). Evidence under `c2.CNA0HSsU/` relative to the C1 root. Top-level SHA256SUMS digest `73ff74e6a8553564a3c92f9e7586da4211fe75342aaca2c1b10086d0616cdcc7`. Verified that manifest, all three nested manifests, C1 identities and the pinned helper manifest `919972966a0cec3b1b733e2cdd47a3a5b2e96d4011d9095d03f316304bf3b1f5`. This was a local evidence review without a second build.
 
 Exact invocation and container settings are preserved in c2.sh and c2-row.sh. Each disposable container started without target/, offline as UID 10001 with no host mounts. Two Cargo jobs and two test threads. Per system see results/commands-exit-ns for exact commands, statuses and nanoseconds, results/inputs for environment and before/after hashes. Identical dependency trees. All 30 commands, three starts and three containers exited 0. Version and help matched. Both profiles used `cargo test --workspace --locked --offline -j 2 --no-fail-fast` (release adds `--release`). Counted individual successes and 19 harness summaries per profile. No failures, ignored or filtered tests.
 
@@ -91,9 +91,9 @@ Stop on errors or unexpected containers. Preserve stderr and investigate active 
 
 Use only the preserved Ubuntu 22.04 compiler above. No rebuild, stripping or relinking. Check its hash at the source before and after transfer, inside the destination before use and after execution. Keep all failed rows. The owner split the previous proposal into three separate phases.
 
-**Arch reference passed.** Evidence in `c3-arch.DV5SqWfY/`, SHA256SUMS digest `1933faa5c3097e0b2b7a6f69709048bad947a02b3134f8dd09d7d37e76d53928`. Codex ran the row helper under env -i with private HOME and TMPDIR in the Arch sandbox, kernel 7.3.9-arch1-1, glibc 2.44, GCC 16.2.1 and binutils 2.47. Host tools remain installed. This row cannot establish clean-host independence. Loader --list resolved the compiler's libc and libgcc_s under /usr/lib and the smoke program's libc. Version, help, check, format, formatted check, build, direct execution and run exited 0. The unformatted check returned 1 without rewriting. Both executions printed `Kurumi` and LF. Generated SHA-256 `8ac7043a2d3403d290c00b7633da69fffd4676be4f3a693a9808a7cdecca8c08`.
+**Arch reference passed.** Evidence in `c3-arch.DV5SqWfY/`, SHA256SUMS digest `1933faa5c3097e0b2b7a6f69709048bad947a02b3134f8dd09d7d37e76d53928`. The row helper ran under env -i with private HOME and TMPDIR in the Arch sandbox, kernel 7.3.9-arch1-1, glibc 2.44, GCC 16.2.1 and binutils 2.47. Host tools remain installed. This row cannot establish clean-host independence. Loader --list resolved the compiler's libc and libgcc_s under /usr/lib and the smoke program's libc. Version, help, check, format, formatted check, build, direct execution and run exited 0. The unformatted check returned 1 without rewriting. Both executions printed `Kurumi` and LF. Generated SHA-256 `8ac7043a2d3403d290c00b7633da69fffd4676be4f3a693a9808a7cdecca8c08`.
 
-**Clean execution passed.** On 2026-12-20 Niri (@notniri) ran the verified helper outside the sandbox. Evidence in `c3.q6s8g7Ml/`, SHA256SUMS digest `3b4e85c4f950ed20c6a1a96be4fcd99ccc894e9119771da9d8f20ae80ee138c3`. Helper manifest digest `f815a7739c57acaf4c6e9851410f1bbf448bc6a4ad4e9d8c57eba56c7995e2c1`. Seven seconds elapsed, final evidence root 4,519,325,696 bytes. Boot and empty container list checks passed. The Podman log was empty.
+**Clean execution passed.** On 2026-12-20 Niri (@0xniri) ran the verified helper outside the sandbox. Evidence in `c3.q6s8g7Ml/`, SHA256SUMS digest `3b4e85c4f950ed20c6a1a96be4fcd99ccc894e9119771da9d8f20ae80ee138c3`. Helper manifest digest `f815a7739c57acaf4c6e9851410f1bbf448bc6a4ad4e9d8c57eba56c7995e2c1`. Seven seconds elapsed, final evidence root 4,519,325,696 bytes. Boot and empty container list checks passed. The Podman log was empty.
 
 Verified all six manifests, C1 image identities and package lists, candidate hashes before and after each transfer and inside each container before and after use. Sequential offline UID 10001 containers had no bind mounts or developer caches. Only the C2 Ubuntu 22.04 candidate was copied in. The helper supplied the fixture. All 57 recorded statuses matched expectations, including the negative checks. No rebuild of the compiler.
 
@@ -107,7 +107,7 @@ The loader resolved libc.so.6 and libgcc_s.so.1 for the compiler. All rows passe
 
 ## C4 · Behavior on three native images
 
-Niri (@notniri) ran the checksum-pinned helper outside the sandbox on 2026-12-20, 03:43:12–03:43:30 UTC. Evidence: `c4.8HfFA3Gq/`. Top-level SHA256SUMS digest `69feea60f8f88e30be0483958e25bd923885aabbfdad4352bce52f1c17bb9e58`. Helper manifest digest `c479b99e529ee29c6d80c5eaf12d50cc9fc9ef50183c0aefe29b4f32d16adcfb`. Verified the manifests, pinned native identities, fixture inputs, source and destination candidate checks and recorded results without replaying the matrix.
+Niri (@0xniri) ran the checksum-pinned helper outside the sandbox on 2026-12-20, 03:43:12–03:43:30 UTC. Evidence: `c4.8HfFA3Gq/`. Top-level SHA256SUMS digest `69feea60f8f88e30be0483958e25bd923885aabbfdad4352bce52f1c17bb9e58`. Helper manifest digest `c479b99e529ee29c6d80c5eaf12d50cc9fc9ef50183c0aefe29b4f32d16adcfb`. Verified the manifests, pinned native identities, fixture inputs, source and destination candidate checks and recorded results without replaying the matrix.
 
 The helper reuses the frozen candidate and C1 native images sequentially without networking or host mounts. It checks the candidate before and after transfer and execution. Each invocation has a 20 s timeout with a two-second kill grace. Each row limits address space to 1 GiB per process, bounds file size and disables core dumps. Retain the 40 GiB operational stop threshold. No binary crosses distribution boundaries except the compiler.
 
@@ -175,7 +175,7 @@ df -h "$HOME"
 pacman -Sp --needed --print-format '%n %v %s' qemu-system-x86 qemu-ui-sdl libisoburn
 ```
 
-**Post-installation check, 2026-12-20.** Niri (@notniri) reported successful package integrity checks, 21.69 MiB downloaded, 114.60 MiB installed, no upgrades/removals and successful standard hooks including system account creation and unified kernel image regeneration. Locally compared all 22 installed names and versions to the approved transaction (SHA-256 `407b7cc4f0c4155a8befa7187ee5d6e6e1fa82d16a02efcb196348845ec940c6`). The pacman -Qk presence check reported zero missing entries across 2,212 package file records. It does not authenticate contents or independently verify the transaction log. Evidence: `$EVIDENCE/pa-c-host.TX5EjTx3/`, SHA256SUMS digest `7f787353221488590e5de5396dcc4f645d3bb2a5ba20513808d7d6ce9eb5ec4c`.
+**Post-installation check, 2026-12-20.** Niri (@0xniri) reported successful package integrity checks, 21.69 MiB downloaded, 114.60 MiB installed, no upgrades/removals and successful standard hooks including system account creation and unified kernel image regeneration. Locally compared all 22 installed names and versions to the approved transaction (SHA-256 `407b7cc4f0c4155a8befa7187ee5d6e6e1fa82d16a02efcb196348845ec940c6`). The pacman -Qk presence check reported zero missing entries across 2,212 package file records. It does not authenticate contents or independently verify the transaction log. Evidence: `$EVIDENCE/pa-c-host.TX5EjTx3/`, SHA256SUMS digest `7f787353221488590e5de5396dcc4f645d3bb2a5ba20513808d7d6ce9eb5ec4c`.
 
 QEMU 11.1.4 advertises tcg, mshv, nitro and kvm. Both qemu64 (machine-dependent alias) and qemu64-v1 appear in CPU help. xorriso 1.5.8.pl02 responded. Available RAM was 6.64 GiB and free disk 649.49 GiB. Help output does not establish accelerator usability, CPU flags or device access. No VM was started.
 
@@ -377,7 +377,7 @@ For both compiler profiles and both generated profiles, readelf confirmed PIE, B
 
 ## Independent review disposition
 
-DeepSeek V4.1 Flash returned CONDITIONAL PASS on the original corrections, as reported by the owner. No CRITICAL, HIGH or MEDIUM findings. The reviewer verified 61/61 evidence entries, 4/4 focused tests and both fixes on Arch. Niri (@notniri) accepted D-1 through D-3 locally and conditionally accepted D-4 and D-5 as scope limitations. Neither limitation has been eliminated. The follow-up checks are local.
+Independent review returned CONDITIONAL PASS on the original corrections, as reported by the owner. No CRITICAL, HIGH or MEDIUM findings. The reviewer verified 61/61 evidence entries, 4/4 focused tests and both fixes on Arch. Niri (@0xniri) accepted D-1 through D-3 locally and conditionally accepted D-4 and D-5 as scope limitations. Neither limitation has been eliminated. The follow-up checks are local.
 
 Preserve the parent manifest above and its supplement at `$EVIDENCE/pa-c-disposition.ahmTZWFv/` (85 entries, SHA-256 of SHA256SUMS `fec4218ed3d967bae811993638ad04245b61ef896eb1f3e6e02552c4d45e6373`). Check each manifest from its own directory. The supplement binds the parent digest, CLI diff, inputs, test logs, local compiler ELF reports, controls and package preview. Both local CLI hashes still match the parent. Five focused tests passed. Clippy initially rejected err().expect() in a test. After using expect_err(), fmt, check, strict Clippy and locked offline workspace tests passed (135 per profile, none skipped).
 
@@ -431,7 +431,7 @@ The replacement C5 helper uses the frozen native test's ELF checker on the host,
 
 ### Replacement C5 portability
 
-Niri (@notniri) ran the isolated matrix on 2026-12-20. Under the replacement root, `c5/c5.T6V5JkXz/SHA256SUMS` has SHA-256 `a161fe0bee27e672350525c718f1101b10eac1f5126da7b828248ddb8cede40f` (966 entries). The separate local recheck in `c5/review/` has manifest digest `8e61839475b5b41187d3ae9bc9d9e9baa09a6f2e266e80b96497098e355b9648`. Elapsed 36 s, peak sampled evidence storage 14,961,799,168 bytes. Both historical stops and the original C5 header failure remain preserved.
+Niri (@0xniri) ran the isolated matrix on 2026-12-20. Under the replacement root, `c5/c5.T6V5JkXz/SHA256SUMS` has SHA-256 `a161fe0bee27e672350525c718f1101b10eac1f5126da7b828248ddb8cede40f` (966 entries). The separate local recheck in `c5/review/` has manifest digest `8e61839475b5b41187d3ae9bc9d9e9baa09a6f2e266e80b96497098e355b9648`. Elapsed 36 s, peak sampled evidence storage 14,961,799,168 bytes. Both historical stops and the original C5 header failure remain preserved.
 
 Each producer supplied seven programs in both profiles. All 42 hashes matched the corresponding replacement C4 files. Every producer/target pair passed 14/14, including loader resolution, status and byte-exact output. The 126 unique executions include 90 successes and 36 expected status 70 outcomes. Runtime images had no compiler, development headers, source or test runner.
 
@@ -462,7 +462,7 @@ Read-only debugfs extraction from a temporary sparse copy of the stopped guest v
 
 ## Final acceptance
 
-On 2026-12-20 Niri (@notniri) reported DeepSeek’s independent **READY FOR OWNER ACCEPTANCE** verdict and granted final PA-C acceptance for `e2a20acf43f6f3cc9d4981071581b250663342c4`. The review reported 0 CRITICAL, 0 HIGH, 0 MEDIUM and 2 LOW findings. Counts in the execution sections describe owner runs and local checks. No additional independent test runs are inferred from the verdict.
+On 2026-12-20 Niri (@0xniri) reported the independent **READY FOR OWNER ACCEPTANCE** verdict and granted final PA-C acceptance for `e2a20acf43f6f3cc9d4981071581b250663342c4`. The review reported 0 CRITICAL, 0 HIGH, 0 MEDIUM and 2 LOW findings. Counts in the execution sections describe owner runs and local checks. No additional independent test runs are inferred from the verdict.
 
 - LOW-1 addressed in [PROVENANCE](PROVENANCE.md). Initial preparation limits, later execution and temporary package download permission, offline completion and acceptance are recorded separately.
 - LOW-2 addressed by the [C5 replay instructions](#replacement-c5-portability). The preserved checker and evidence are unchanged.

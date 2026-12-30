@@ -57,7 +57,7 @@ The seeded E-03 test uses xorshift64 (13, 7, 17) with seeds 1, 0xc0ffee, 0xdeadb
 
 ### Isolated Miri
 
-Niri (@notniri) installed nightly-2026-12-10 with rust-src and Miri 0.1.0 (4d56d8a174). Run the following in a subshell at the repository root. The standard setup could not resolve index.crates.io and the empty isolated Cargo index lacked cfg-if. Use the pinned rust-src vendor directory in a temporary build cache, without changing the system or toolchain configuration.
+Niri (@0xniri) installed nightly-2026-12-10 with rust-src and Miri 0.1.0 (4d56d8a174). Run the following in a subshell at the repository root. The standard setup could not resolve index.crates.io and the empty isolated Cargo index lacked cfg-if. Use the pinned rust-src vendor directory in a temporary build cache, without changing the system or toolchain configuration.
 
 ```sh
 (
