@@ -26,20 +26,9 @@ The test blob was [Sigstore Cosign v3.1.7 Linux amd64](https://github.com/sigsto
 
 Both `--offline` and `--new-bundle-format` worked with deprecation warnings. Future removal could break both bootstrap and Rust verification. Keep the flags and reviewed version pending a separately approved migration. Require explicit complete bundles and roots, parser checks, empty-cache network denial with observation, positive controls and rejection of incomplete proofs, wrong trust inputs and changed bytes before migration. Never retry with weakened options.
 
-Evidence relative to ~/.local/share/kurumi-evidence/ · preserve both records.
+Evidence relative to $EVIDENCE/ · preserve both records.
 - pa-f1-net-20261221T140300Z-q3_4hgba/SHA256SUMS · 62/62 · `0a6788be3e716533c693881d6ad2d6123bd9832f4a885cbfcf1354938cf90fac`. Includes original erroneous helper pin.
 - pa-f1-network.ogbo78Ww/fix/SHA256SUMS · 34/34 · `352959d2d1837979213cc4e24e57ba2c5315e16291f5556ae6fcf09c1cba5bb0`. Inspect events.log, version, cosign.kms.err, publisher.py, publisher.log and keyless-*/log.
-
-## Proposed commit sequence · unstaged
-
-Base `c736c1113d176274bb27d09cc74c2c2393ccfb3c`. Local path and hash inventory in pa-f1-decision.BgVAHnca/scope.tsv. Split shared files by reviewed hunks. Each intermediate tree must be coherent.
-
-1. PA-D · LICENSE, THIRD-PARTY-NOTICES.md, eight licenses/ records, docs/DEPENDENCIES.md, docs/LICENSE-INVENTORY.md and docs/PA-D.md. Preserve legal holds.
-2. PA-E · tools/kurumiup workspace including independent Alpha version, lock, matching fixtures, bootstrap, docs and tests, docs/PA-E.md and docs/adr/007-kurumiup.md. Reserve F1 launcher additions for the next change.
-3. PA-F1 · src/bin/kurumi-launch.rs and src/verify/launcher.rs under tools/kurumiup, matching lib.rs, verify.rs and MANUAL-DISTRIBUTION.md hunks, tools/release/map-cc, collect.py and test_maps.py.
-4. Integration · docs/PA-F.md, PA-F1.md, PA-F1-preparation.md, PA-F1-lab.md and this brief. Assign docs/HANDOFF.md, PROVENANCE.md and RELEASE.md hunks to their owning phase where coherent, retaining cross-phase links here.
-
-Exclude AGENTS.md, .agents/, local evidence, build products, unrelated changes and compiler code or lock changes. No bulk add. Reconcile exact staged names, modes, contents and tree with owner approval before committing.
 
 ## Release repository decision · 2026-12-21
 
@@ -76,7 +65,7 @@ Decision recorded on 2026-12-21. Stay private on Free. No workflow, ref, visibil
 **Host procedure.** On the trusted Arch login, check native ownership and the cached package without sudo. Run the local comparison below only after checking its contents and digest. It copies public pacman trust data to a disposable directory, verifies the cached signature, reads the package without installation and prints public digests. It does not run gh, Cosign or network operations. Require host ownership checked, Arch TRUST_FULLY, primary fingerprint CCB34EBBB9541EF3F7B366C1D4A753468A5A5B67 and one byte match. Stop on a missing cache, unknown keyring origin, mismatch or warning about unresolved ownership.
 
 ```sh
-cd ~/.local/share/kurumi-evidence/pa-f1-privacy.VSmOhnse &&
+cd $EVIDENCE/pa-f1-privacy.VSmOhnse &&
 echo '7ed162a397dc4492428218ae82c823db9d1671f54edd61410d169c1adfdd5e6e  anchor.py' | sha256sum -c - &&
 /usr/bin/python3 -I anchor.py
 ```
@@ -120,6 +109,6 @@ Niri (@notniri) is the sole release authority. No second human is required. Reta
 
 ### Candidate inventory and privacy disposition
 
-Local evidence under ~/.local/share/kurumi-evidence/pa-f1-anchor.cua2eVIa/. candidate.tsv models HEAD plus the existing 57-file plan by path, Git mode and SHA-256 without staging. Use HEAD for AGENTS.md and exclude .agents/. This is a pre-commit comparison baseline. Reconcile the real final tree and new commit metadata separately. Regenerate derived inputs only after approval of the actual commit. Do not distribute this inventory or the entire source tree as the package.
+The private candidate inventory records file paths, modes and SHA-256 digests before staging. Verify the final tree separately.
 
 The current provenance uses a home-relative location. All 17 reachable commits still expose the prior personal path and unmasked author and committer mail. Retain private history and preserve upstream attribution. Public conversion is blocked without an explicit owner privacy disposition. Prefer a separately authorized sanitized public export with required attribution if disclosure is unacceptable. Do not assume mail mapping, a later edit or a new branch removes old objects. No history rewrite or identity setting change. Review the resulting public object set, identity metadata and hosted logs before disclosure.

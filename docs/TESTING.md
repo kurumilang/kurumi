@@ -1,6 +1,6 @@
 # Verification plan
 
-Phase 1 and Phase 2 results are recorded in the [handoff](HANDOFF.md). Later gates remain unverified.
+See the [verification history](PROVENANCE.md) for results by phase.
 
 ## Phase 1 frontend
 

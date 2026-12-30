@@ -4,7 +4,7 @@ Every transition requires independent Neon review and explicit owner approval. P
 
 ## 0 · Specification
 
-Neon 4 approved the revised architecture and Niri (@notniri) authorized Phase 1. The [handoff](HANDOFF.md) tracks deferred findings, conditional GC and runtime decisions, and the six experiments (E-01 through E-03 passed locally, internal E-04 subset tested, E-05 and E-06 unrun).
+Neon 4 approved the revised architecture and Niri (@notniri) authorized Phase 1. The initial review covered deferred findings, conditional GC and runtime decisions, and the six experiments (E-01 through E-03 passed locally, internal E-04 subset tested, E-05 and E-06 unrun).
 
 ## 1 · Foundation (approved baseline)
 

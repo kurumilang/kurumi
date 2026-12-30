@@ -1,1 +1,7 @@
 /target/
+
+# Local agent instructions and review notes
+AGENTS.md
+.agents/
+HANDOFF.md
+*-HANDOFF.md

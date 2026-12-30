@@ -2,19 +2,9 @@
 
 **Initial inventory.** The [preparation addendum](PA-F1-preparation.md) supersedes the version, toolchain and issuer proposals below. Preserve the hashes as the pre-change baseline.
 
-2026-12-21. Niri (@notniri) accepted PA-E technical closure and the [PA-F plan](PA-F.md). Only F1 is authorized. **Inventory complete. Final freeze blocked.** No repository, workflow, trust policy, tag, final commit or artifact has been approved here. The evidence directory is `~/.local/share/kurumi-evidence/pa-f1.rVQOQ0Hv/`. All hashes below identify inputs, never a signed release.
+2026-12-21. Niri (@notniri) accepted PA-E technical closure and the [PA-F plan](PA-F.md). Only F1 is authorized. **Inventory complete. Final freeze blocked.** No repository, workflow, trust policy, tag, final commit or artifact has been approved here. The evidence directory is `$EVIDENCE/pa-f1.rVQOQ0Hv/`. All hashes below identify inputs, never a signed release.
 
 ## Source boundary
-
-At entry main had HEAD `c736c1113d176274bb27d09cc74c2c2393ccfb3c`, tree `e1168ca43280938cf6f5d14a94385c141474dca7`, no staged changes, local tags, configured remote or tracked release workflow. This PA-C documentation commit predates the manager. It cannot represent the release. No compiler workspace changes were found. See git-before.txt for the exact initial paths.
-
-| Group | Tracked edits and new files to review |
-|---|---|
-| PA-D | docs/PA-D.md and docs/DEPENDENCIES.md modified. LICENSE, THIRD-PARTY-NOTICES.md, docs/LICENSE-INVENTORY.md and eight licenses/ files new. Legal disposition pending. |
-| PA-E | docs/PA-E.md, docs/adr/007-kurumiup.md and tools/kurumiup/ new. 28 reviewed workspace inputs plus .gitignore. Exclude target/. |
-| Cross-phase | docs/HANDOFF.md, docs/PROVENANCE.md and docs/RELEASE.md modified. Review by hunk. Keep internal records outside distribution. |
-| Planning | docs/PA-F.md new at entry. This F1 record and related status edits are planning records. |
-| User tooling | Exclude AGENTS.md and .agents/skills/kurumi-efficient-development/SKILL.md from release staging. Leave edits intact. |
 
 For a later authorized commit, select reviewed paths explicitly from the index, compare the staged tree against the owner-approved list and reject unrelated or secret material. Never stage the whole worktree. Require a clean isolated export of the selected commit without overlays, local tools or hidden inputs. Record the exact commit, tree, timestamp, modes and per-file hashes. Check worktree, index and exported bytes independently. Retain unrelated user edits in the original checkout. Require owner acceptance of the actual resulting commit before any candidate build.
 
