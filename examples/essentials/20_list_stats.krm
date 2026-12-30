@@ -1,0 +1,42 @@
+fn summarize_ints(xs: List<int>) -> (int, int, int) {
+    var lo = xs[0]
+    var hi = xs[0]
+    var sum = 0
+    for x in xs {
+        if x < lo {
+            lo = x
+        }
+        if x > hi {
+            hi = x
+        }
+        sum += x
+    }
+    return (lo, hi, sum)
+}
+
+fn summarize_floats(xs: List<f64>) -> (f64, f64, f64) {
+    var lo = xs[0]
+    var hi = xs[0]
+    var sum = 0.0
+    for x in xs {
+        if x < lo {
+            lo = x
+        }
+        if x > hi {
+            hi = x
+        }
+        sum = sum + x
+    }
+    return (lo, hi, sum)
+}
+
+fn main() {
+    let ints = [42, -7, 19, 100, 3]
+    let istats = summarize_ints(ints)
+    print(f"Ints min={istats.0} max={istats.1} sum={istats.2}")
+
+    let floats = [2.5, 10.0, -1.25, 4.75]
+    let fstats = summarize_floats(floats)
+    let fmean = fstats.2 / float(floats.len())
+    print(f"Floats min={fstats.0} max={fstats.1} sum={fstats.2} mean={fmean}")
+}

@@ -1,0 +1,268 @@
+// Ergonomic callback-driven Kurumi Discord Client.
+// Dispatches all registered fn(...) callbacks on Kurumi's GC main thread.
+
+import discord.builders.ButtonBuilder
+import discord.builders.CommandSpec
+import discord.builders.EmbedBuilder
+import discord.models.CommandContext
+import discord.models.ComponentContext
+import discord.models.MessageContext
+import discord.models.ReadyContext
+import discord.models.User
+import std.bridge.call_int
+import std.bridge.call_str
+import std.bridge.close
+import std.bridge.open
+import std.env.get as env_get
+import std.json.escape as json_quote
+
+fn opt_non_empty(s: str) -> Option<str> {
+    if s.is_empty() {
+        return None
+    }
+    return Some(s)
+}
+
+fn decode_wire(s: str) -> str {
+    let a = s.replace("%7C", "|")
+    let b = a.replace("%0D", "\r")
+    let c = b.replace("%0A", "\n")
+    let d = c.replace("%3B", ";")
+    let e = d.replace("%3D", "=")
+    return e.replace("%25", "%")
+}
+
+pub struct Client {
+    pub lib: int,
+    pub handle: int,
+    pub is_live: bool,
+    pub ready_handlers: List<fn(ReadyContext)>,
+    pub message_handlers: List<fn(MessageContext)>,
+    pub command_handlers: Map<str, fn(CommandContext)>,
+    pub component_handlers: Map<str, fn(ComponentContext)>,
+    pub registered_specs: List<str>,
+}
+
+impl Client {
+    pub fn connect_mock(bridge_path: str) -> Result<Client, IoError> {
+        let lib = open(bridge_path)?
+        let handle = match call_int(lib, "discord_connect_mock", 0, 1024, "") {
+            Ok(h) => h,
+            Err(e) => {
+                let _ = close(lib)
+                return Err(e)
+            }
+        }
+        let r: List<fn(ReadyContext)> = []
+        let m: List<fn(MessageContext)> = []
+        let c: Map<str, fn(CommandContext)> = Map()
+        let comp: Map<str, fn(ComponentContext)> = Map()
+        let specs: List<str> = []
+        return Ok(Client(
+            lib: lib,
+            handle: handle,
+            is_live: false,
+            ready_handlers: r,
+            message_handlers: m,
+            command_handlers: c,
+            component_handlers: comp,
+            registered_specs: specs
+        ))
+    }
+
+    pub fn connect_live(bridge_path: str, intent_flags: int) -> Result<Client, IoError> {
+        let lib = open(bridge_path)?
+        let token = unwrap_or(env_get("DISCORD_TOKEN"), "")
+        let handle = match call_int(lib, "discord_connect_live", 0, intent_flags, token) {
+            Ok(h) => h,
+            Err(e) => {
+                let _ = close(lib)
+                return Err(e)
+            }
+        }
+        let r: List<fn(ReadyContext)> = []
+        let m: List<fn(MessageContext)> = []
+        let c: Map<str, fn(CommandContext)> = Map()
+        let comp: Map<str, fn(ComponentContext)> = Map()
+        let specs: List<str> = []
+        return Ok(Client(
+            lib: lib,
+            handle: handle,
+            is_live: true,
+            ready_handlers: r,
+            message_handlers: m,
+            command_handlers: c,
+            component_handlers: comp,
+            registered_specs: specs
+        ))
+    }
+
+    pub fn on_ready(self, handler: fn(ReadyContext)) {
+        self.ready_handlers.push(handler)
+    }
+
+    pub fn on_message(self, handler: fn(MessageContext)) {
+        self.message_handlers.push(handler)
+    }
+
+    pub fn command(self, name: str, description: str, handler: fn(CommandContext)) {
+        let spec = CommandSpec.new(name, description)
+        self.registered_specs.push(spec.to_json())
+        self.command_handlers.insert(name, handler)
+    }
+
+    pub fn command_with_spec(self, spec: CommandSpec, handler: fn(CommandContext)) {
+        self.registered_specs.push(spec.to_json())
+        self.command_handlers.insert(spec.name, handler)
+    }
+
+    pub fn on_component(self, custom_id: str, handler: fn(ComponentContext)) {
+        self.component_handlers.insert(custom_id, handler)
+    }
+
+    pub fn sync_guild_commands(self, guild_id: str) -> Result<int, IoError> {
+        let joined = self.registered_specs.join(",")
+        let json = f"[{joined}]"
+        return call_int(
+            self.lib,
+            "discord_sync_guild_commands",
+            self.handle,
+            0,
+            f"{guild_id}|{json}"
+        )
+    }
+
+    pub fn send_embed_button(
+        self,
+        channel_id: str,
+        embed: EmbedBuilder,
+        button: ButtonBuilder
+    ) -> Result<str, IoError> {
+        let ch = json_quote(channel_id)
+        let e = embed.to_json()
+        let b = button.to_json()
+        let payload = f"{{\"channel_id\":{ch},\"embeds\":[{e}],\"buttons\":[{b}]}}"
+        return call_str(self.lib, "discord_send_message_rich", self.handle, 0, payload)
+    }
+
+    pub fn moderate(
+        self,
+        action: str,
+        guild_id: str,
+        target_id: str,
+        reason: str
+    ) -> Result<int, IoError> {
+        let a = json_quote(action)
+        let g = json_quote(guild_id)
+        let t = json_quote(target_id)
+        let r = json_quote(reason)
+        let payload = f"{{\"action\":{a},\"guild_id\":{g},\"target_id\":{t},\"reason\":{r}}}"
+        return call_int(self.lib, "discord_mod_action", self.handle, 0, payload)
+    }
+
+    pub fn start_mock_session(self, bot_name: str) -> Result<int, IoError> {
+        return call_int(self.lib, "discord_start_mock_session", self.handle, 0, bot_name)
+    }
+
+    pub fn inject_mock(self, raw: str) -> Result<int, IoError> {
+        return call_int(self.lib, "discord_inject_mock_event", self.handle, 0, raw)
+    }
+
+    pub fn dispatch_once(self, timeout_ms: int) -> Result<bool, IoError> {
+        let raw = call_str(self.lib, "discord_poll_event", self.handle, timeout_ms, "")?
+        if raw == "TIMEOUT" {
+            return Ok(false)
+        }
+        if raw == "SHUTDOWN" {
+            return Ok(false)
+        }
+        let parts = raw.split("|")
+        if parts.len() == 0 {
+            return Ok(false)
+        }
+        let tag = parts[0]
+        if tag == "READY" && parts.len() >= 4 {
+            let ctx = ReadyContext(
+                bot_name: decode_wire(parts[1]),
+                bot_id: parts[2],
+                app_id: parts[3]
+            )
+            for h in self.ready_handlers {
+                h(ctx)
+            }
+            return Ok(true)
+        }
+        if tag == "MESSAGE_CREATE" && parts.len() >= 5 {
+            let ctx = MessageContext(
+                lib: self.lib,
+                handle: self.handle,
+                channel_id: parts[1],
+                message_id: parts[2],
+                author_id: parts[3],
+                content: decode_wire(parts[4])
+            )
+            for h in self.message_handlers {
+                h(ctx)
+            }
+            return Ok(true)
+        }
+        if tag == "INTERACTION_CMD" && parts.len() >= 8 {
+            let cmd_name = decode_wire(parts[3])
+            if let Some(handler) = self.command_handlers.get(cmd_name) {
+                let ctx = CommandContext(
+                    lib: self.lib,
+                    handle: self.handle,
+                    interaction_id: parts[1],
+                    token: decode_wire(parts[2]),
+                    command_name: cmd_name,
+                    guild_id: opt_non_empty(parts[4]),
+                    user: User(id: parts[5], username: decode_wire(parts[6])),
+                    options_raw: parts[7]
+                )
+                handler(ctx)
+            }
+            return Ok(true)
+        }
+        if tag == "INTERACTION_COMP" && parts.len() >= 7 {
+            let cid = decode_wire(parts[3])
+            if let Some(handler) = self.component_handlers.get(cid) {
+                let ctx = ComponentContext(
+                    lib: self.lib,
+                    handle: self.handle,
+                    interaction_id: parts[1],
+                    token: decode_wire(parts[2]),
+                    custom_id: cid,
+                    guild_id: opt_non_empty(parts[4]),
+                    user: User(id: parts[5], username: decode_wire(parts[6]))
+                )
+                handler(ctx)
+            }
+            return Ok(true)
+        }
+        if tag == "RECONNECT" || tag == "DISCONNECT" || tag == "ERROR" || tag == "GUILD_CREATE" {
+            return Ok(true)
+        }
+        return Ok(false)
+    }
+
+    pub fn start_for(self, max_events: int) -> Result<int, IoError> {
+        var processed = 0
+        while processed < max_events {
+            let ok = self.dispatch_once(500)?
+            if !ok {
+                break
+            }
+            processed += 1
+        }
+        return Ok(processed)
+    }
+
+    pub fn queue_stats(self) -> Result<str, IoError> {
+        return call_str(self.lib, "discord_queue_stats", self.handle, 0, "")
+    }
+
+    pub fn shutdown(self) -> Result<unit, IoError> {
+        let _ = call_int(self.lib, "discord_shutdown", self.handle, 0, "")?
+        return close(self.lib)
+    }
+}

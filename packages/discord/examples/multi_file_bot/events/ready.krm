@@ -1,0 +1,5 @@
+import discord.models.ReadyContext
+
+pub fn handle_ready(ctx: ReadyContext) {
+    print(f"[ready] {ctx.bot_name} online (id={ctx.bot_id}, app={ctx.app_id})")
+}

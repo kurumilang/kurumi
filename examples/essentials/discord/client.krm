@@ -1,0 +1,180 @@
+// Modular Kurumi Discord Client backed by Tokio + Twilight 0.18 via kr_bridge_v1.
+// Strictly separates mock transport (`connect_mock`) from live transport (`connect_live`).
+
+import discord.events.DiscordEvent
+import discord.events.parse_event
+import discord.types.json_escape
+import std.bridge.call_int
+import std.bridge.call_str
+import std.bridge.close
+import std.bridge.open
+import std.env.get as env_get
+
+pub struct Client {
+    lib: int,
+    handle: int,
+    is_live: bool,
+}
+
+impl Client {
+    pub fn connect_mock(bridge_path: str, queue_capacity: int) -> Result<Client, IoError> {
+        let lib = open(bridge_path)?
+        let handle = call_int(lib, "discord_connect_mock", 0, queue_capacity, "")?
+        return Ok(Client(lib: lib, handle: handle, is_live: false))
+    }
+
+    pub fn connect_live(bridge_path: str, intent_flags: int) -> Result<Client, IoError> {
+        let lib = open(bridge_path)?
+        let token = unwrap_or(env_get("DISCORD_TOKEN"), "")
+        let handle = call_int(lib, "discord_connect_live", 0, intent_flags, token)?
+        return Ok(Client(lib: lib, handle: handle, is_live: true))
+    }
+
+    pub fn start_gateway(self) -> Result<int, IoError> {
+        return call_int(self.lib, "discord_start_live_gateway", self.handle, 0, "")
+    }
+
+    pub fn sync_guild_commands(self, guild_id: str, commands_json: str) -> Result<int, IoError> {
+        return call_int(
+            self.lib,
+            "discord_sync_guild_commands",
+            self.handle,
+            0,
+            f"{guild_id}|{commands_json}"
+        )
+    }
+
+    pub fn poll(self, timeout_ms: int) -> Result<DiscordEvent, IoError> {
+        let raw = call_str(self.lib, "discord_poll_event", self.handle, timeout_ms, "")?
+        return Ok(parse_event(raw))
+    }
+
+    pub fn reply_interaction(
+        self,
+        interaction_id: str,
+        token: str,
+        content: str,
+        ephemeral: bool
+    ) -> Result<int, IoError> {
+        let esc_id = json_escape(interaction_id)
+        let esc_tok = json_escape(token)
+        let esc_msg = json_escape(content)
+        var eph = "false"
+        if ephemeral {
+            eph = "true"
+        }
+        let payload = f"{{\"interaction_id\":\"{esc_id}\",\"token\":\"{esc_tok}\",\"kind\":\"reply\",\"content\":\"{esc_msg}\",\"ephemeral\":{eph}}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+
+    pub fn defer_interaction(
+        self,
+        interaction_id: str,
+        token: str,
+        ephemeral: bool
+    ) -> Result<int, IoError> {
+        let esc_id = json_escape(interaction_id)
+        let esc_tok = json_escape(token)
+        var eph = "false"
+        if ephemeral {
+            eph = "true"
+        }
+        let payload = f"{{\"interaction_id\":\"{esc_id}\",\"token\":\"{esc_tok}\",\"kind\":\"defer\",\"ephemeral\":{eph}}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+
+    pub fn edit_interaction(
+        self,
+        interaction_id: str,
+        token: str,
+        content: str
+    ) -> Result<int, IoError> {
+        let esc_id = json_escape(interaction_id)
+        let esc_tok = json_escape(token)
+        let esc_msg = json_escape(content)
+        let payload = f"{{\"interaction_id\":\"{esc_id}\",\"token\":\"{esc_tok}\",\"kind\":\"edit\",\"content\":\"{esc_msg}\"}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+
+    pub fn delete_interaction(self, interaction_id: str, token: str) -> Result<int, IoError> {
+        let esc_id = json_escape(interaction_id)
+        let esc_tok = json_escape(token)
+        let payload = f"{{\"interaction_id\":\"{esc_id}\",\"token\":\"{esc_tok}\",\"kind\":\"delete\"}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+
+    pub fn followup_interaction(
+        self,
+        interaction_id: str,
+        token: str,
+        content: str,
+        ephemeral: bool
+    ) -> Result<int, IoError> {
+        let esc_id = json_escape(interaction_id)
+        let esc_tok = json_escape(token)
+        let esc_msg = json_escape(content)
+        var eph = "false"
+        if ephemeral {
+            eph = "true"
+        }
+        let payload = f"{{\"interaction_id\":\"{esc_id}\",\"token\":\"{esc_tok}\",\"kind\":\"followup\",\"content\":\"{esc_msg}\",\"ephemeral\":{eph}}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+
+    pub fn send_message(self, channel_id: str, content: str) -> Result<str, IoError> {
+        let esc_ch = json_escape(channel_id)
+        let esc_msg = json_escape(content)
+        let payload = f"{{\"channel_id\":\"{esc_ch}\",\"content\":\"{esc_msg}\"}}"
+        return call_str(self.lib, "discord_send_message_rich", self.handle, 0, payload)
+    }
+
+    pub fn send_embed_with_button(
+        self,
+        channel_id: str,
+        title: str,
+        description: str,
+        color: int,
+        btn_id: str,
+        btn_label: str
+    ) -> Result<str, IoError> {
+        let esc_ch = json_escape(channel_id)
+        let esc_t = json_escape(title)
+        let esc_d = json_escape(description)
+        let esc_bid = json_escape(btn_id)
+        let esc_bl = json_escape(btn_label)
+        let payload = f"{{\"channel_id\":\"{esc_ch}\",\"embeds\":[{{\"title\":\"{esc_t}\",\"description\":\"{esc_d}\",\"color\":{color}}}],\"buttons\":[{{\"custom_id\":\"{esc_bid}\",\"label\":\"{esc_bl}\",\"style\":\"primary\"}}]}}"
+        return call_str(self.lib, "discord_send_message_rich", self.handle, 0, payload)
+    }
+
+    pub fn edit_message(self, channel_id: str, message_id: str, content: str) -> Result<int, IoError> {
+        let esc_ch = json_escape(channel_id)
+        let esc_mid = json_escape(message_id)
+        let esc_msg = json_escape(content)
+        let payload = f"{{\"channel_id\":\"{esc_ch}\",\"message_id\":\"{esc_mid}\",\"content\":\"{esc_msg}\"}}"
+        return call_int(self.lib, "discord_edit_message", self.handle, 0, payload)
+    }
+
+    pub fn delete_message(self, channel_id: str, message_id: str) -> Result<int, IoError> {
+        let esc_ch = json_escape(channel_id)
+        let esc_mid = json_escape(message_id)
+        let payload = f"{{\"channel_id\":\"{esc_ch}\",\"message_id\":\"{esc_mid}\"}}"
+        return call_int(self.lib, "discord_delete_message", self.handle, 0, payload)
+    }
+
+    pub fn connection_state(self) -> Result<str, IoError> {
+        return call_str(self.lib, "discord_connection_state", self.handle, 0, "")
+    }
+
+    pub fn queue_stats(self) -> Result<str, IoError> {
+        return call_str(self.lib, "discord_queue_stats", self.handle, 0, "")
+    }
+
+    pub fn inject_mock(self, raw_event: str) -> Result<int, IoError> {
+        return call_int(self.lib, "discord_inject_mock_event", self.handle, 0, raw_event)
+    }
+
+    pub fn shutdown(self) -> Result<unit, IoError> {
+        let _ = call_int(self.lib, "discord_shutdown", self.handle, 0, "")?
+        return close(self.lib)
+    }
+}

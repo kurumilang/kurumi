@@ -73,6 +73,7 @@ bad:
                 "align.S",
                 "libkurumi.a",
                 "-static-libgcc",
+                "-lm",
                 "-o",
                 "app",
             ],
@@ -135,6 +136,11 @@ int32_t kr_alloc_v1(struct Context *ctx, struct Frame *frame, uint64_t i,
     memcpy((unsigned char *)frame + sizeof *frame + i * sizeof p, &p, sizeof p);
     return 0;
 }
+int32_t kr_alloc_refs_v1(struct Context *ctx, struct Frame *frame, uint64_t i,
+                         uint64_t count) {
+    (void)ctx; (void)frame; (void)i; (void)count;
+    return 71;
+}
 "#,
     )
     .unwrap();
@@ -147,7 +153,7 @@ int32_t kr_alloc_v1(struct Context *ctx, struct Frame *frame, uint64_t i,
         tool(
             &root,
             "/usr/bin/cc",
-            &["-O2", "-pie", "test.o", "length.c", "-o", "app"],
+            &["-O2", "-pie", "test.o", "length.c", "-lm", "-o", "app"],
         );
         let out = Command::new(root.join("app")).env_clear().output().unwrap();
         assert_eq!(out.status.code(), Some(70), "{out:?}");

@@ -1,0 +1,12 @@
+import std.time.monotonic_ms
+import std.time.sleep_ms
+
+fn main() {
+    let start = monotonic_ms()
+    sleep_ms(15)
+    let lap1 = monotonic_ms() - start
+    sleep_ms(15)
+    let total = monotonic_ms() - start
+    print(f"Lap 1 >= 10ms: {lap1 >= 10}")
+    print(f"Total >= Lap 1: {total >= lap1}")
+}

@@ -1,0 +1,74 @@
+// Independent Kurumi HTTP/HTTPS client SDK (zero compiler special-casing).
+// Uses std.bridge (kr_bridge_v1), std.json, and native Bytes.
+
+import std.bridge.call_bytes
+import std.bridge.call_str
+import std.bridge.close
+import std.bridge.open
+import std.json.escape as json_quote
+import std.json.get_int
+import std.json.get_str
+
+pub struct Response {
+    pub status: int,
+    pub content_type: str,
+    pub body: str,
+}
+
+pub struct HttpClient {
+    pub lib: int,
+    pub timeout_ms: int,
+}
+
+impl HttpClient {
+    pub fn open(bridge_path: str, timeout_ms: int) -> Result<HttpClient, IoError> {
+        let lib = open(bridge_path)?
+        return Ok(HttpClient(lib: lib, timeout_ms: timeout_ms))
+    }
+
+    pub fn request(self, method: str, url: str, body: str, content_type: str) -> Result<Response, IoError> {
+        let m = json_quote(method)
+        let u = json_quote(url)
+        let b = json_quote(body)
+        var payload = f"{{\"method\":{m},\"url\":{u},\"body\":{b}}}"
+        if !content_type.is_empty() {
+            let ct = json_quote(content_type)
+            payload = f"{{\"method\":{m},\"url\":{u},\"body\":{b},\"headers\":{{\"content-type\":{ct}}}}}"
+        }
+        let raw = call_str(self.lib, "http_request", 0, self.timeout_ms, payload)?
+        let status = get_int(raw, "status")?
+        let resp_ct = get_str(raw, "content_type")?
+        let resp_body = get_str(raw, "body")?
+        return Ok(Response(status: status, content_type: resp_ct, body: resp_body))
+    }
+
+    pub fn get(self, url: str) -> Result<Response, IoError> {
+        return self.request("GET", url, "", "")
+    }
+
+    pub fn post_json(self, url: str, json_body: str) -> Result<Response, IoError> {
+        return self.request("POST", url, json_body, "application/json")
+    }
+
+    pub fn put_json(self, url: str, json_body: str) -> Result<Response, IoError> {
+        return self.request("PUT", url, json_body, "application/json")
+    }
+
+    pub fn patch_json(self, url: str, json_body: str) -> Result<Response, IoError> {
+        return self.request("PATCH", url, json_body, "application/json")
+    }
+
+    pub fn delete(self, url: str) -> Result<Response, IoError> {
+        return self.request("DELETE", url, "", "")
+    }
+
+    pub fn get_bytes(self, url: str) -> Result<Bytes, IoError> {
+        let u = json_quote(url)
+        let payload = f"{{\"method\":\"GET\",\"url\":{u}}}"
+        return call_bytes(self.lib, "http_request_bytes", 0, self.timeout_ms, payload)
+    }
+
+    pub fn close(self) -> Result<unit, IoError> {
+        return close(self.lib)
+    }
+}

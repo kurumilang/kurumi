@@ -1,0 +1,55 @@
+// Note: Uses IEEE 754 binary64 (f64) for approximate expense totals.
+// Do not use f64 where exact base-10 monetary rounding is legally required.
+import std.math.max
+import std.math.min
+
+fn main() {
+    var count = 0
+    var total = 0.0
+    var lowest = 0.0
+    var highest = 0.0
+    loop {
+        match read_line() {
+            Ok(opt) => {
+                match opt {
+                    Some(raw) => {
+                        if raw == "" {
+                            continue
+                        }
+                        match float(raw) {
+                            Ok(amount) => {
+                                if amount < 0.0 {
+                                    print(f"Ignoring negative amount: {amount}")
+                                    continue
+                                }
+                                if count == 0 {
+                                    lowest = amount
+                                    highest = amount
+                                } else {
+                                    lowest = min(lowest, amount)
+                                    highest = max(highest, amount)
+                                }
+                                total += amount
+                                count += 1
+                            },
+                            Err(e) => print(f"Invalid amount ({e.message})"),
+                        }
+                    },
+                    None => {
+                        break
+                    },
+                }
+            },
+            Err(e) => {
+                print(f"I/O error: {e.message}")
+                break
+            },
+        }
+    }
+    if count > 0 {
+        let average = total / float(count)
+        print(f"Items: {count}, Total: {total}, Avg: {average}, Min: {lowest}, Max: {highest}")
+    } else {
+        print("No expenses recorded")
+    }
+}

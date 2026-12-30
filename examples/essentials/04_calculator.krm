@@ -1,0 +1,26 @@
+fn main() {
+    loop {
+        let op = input("Op (+, -, *, /, quit): ")
+        if op == "quit" {
+            break
+        }
+        let a = to_int(input("A: "))
+        let b = to_int(input("B: "))
+        if op == "+" {
+            print(f"{a} + {b} = {a + b}")
+        } else if op == "-" {
+            print(f"{a} - {b} = {a - b}")
+        } else if op == "*" {
+            print(f"{a} * {b} = {a * b}")
+        } else if op == "/" {
+            if b == 0 {
+                print("Cannot divide by zero")
+            } else {
+                print(f"{a} / {b} = {a / b}")
+            }
+        } else {
+            print(f"Unknown operator: {op}")
+        }
+    }
+    print("Goodbye")
+}

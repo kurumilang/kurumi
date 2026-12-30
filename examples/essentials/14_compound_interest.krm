@@ -1,0 +1,18 @@
+// Note: Uses IEEE 754 binary64 (f64) for approximate financial projections.
+// Not suitable for exact legal/accounting fixed-point currency ledgers.
+import std.math.pow
+
+fn compound_amount(principal: f64, annual_rate: f64, periods_per_year: f64, years: f64) -> f64 {
+    let factor = 1.0 + annual_rate / periods_per_year
+    return principal * pow(factor, periods_per_year * years)
+}
+
+fn main() {
+    let p = to_float(input("Principal: "))
+    let r = to_float(input("Annual rate (e.g. 0.05): "))
+    let n = to_float(input("Compounds per year: "))
+    let t = to_float(input("Years: "))
+    let final_amount = compound_amount(p, r, n, t)
+    let interest = final_amount - p
+    print(f"Final amount: {final_amount}, Interest earned: {interest}")
+}

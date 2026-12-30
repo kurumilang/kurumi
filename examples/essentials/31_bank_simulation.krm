@@ -1,0 +1,83 @@
+// Uses integer cents for exact monetary accounting (no f64 rounding drift).
+import std.fs.read_text
+import std.fs.remove_file
+import std.fs.write_text
+
+enum TxError {
+    NonPositiveAmount,
+    InsufficientFunds(int),
+}
+
+enum Tx {
+    Deposit(int),
+    Withdraw(int),
+}
+
+pub struct Account {
+    pub owner: str,
+    pub cents: int,
+}
+
+impl Account {
+    pub fn new(owner: str, cents: int) -> Account {
+        return Account(owner: owner, cents: cents)
+    }
+
+    pub fn format_balance(self) -> str {
+        let whole = self.cents / 100
+        let frac = self.cents % 100
+        if frac < 10 {
+            return f"${whole}.0{frac}"
+        }
+        return f"${whole}.{frac}"
+    }
+
+    pub fn apply(self, tx: Tx) -> Result<Account, TxError> {
+        return match tx {
+            Tx.Deposit(amount) => {
+                if amount <= 0 {
+                    return Err(TxError.NonPositiveAmount)
+                }
+                return Ok(Account(owner: self.owner, cents: self.cents + amount))
+            },
+            Tx.Withdraw(amount) => {
+                if amount <= 0 {
+                    return Err(TxError.NonPositiveAmount)
+                }
+                if amount > self.cents {
+                    return Err(TxError.InsufficientFunds(amount - self.cents))
+                }
+                return Ok(Account(owner: self.owner, cents: self.cents - amount))
+            },
+        }
+    }
+}
+
+fn describe_err(e: TxError) -> str {
+    return match e {
+        TxError.NonPositiveAmount => "amount must be positive",
+        TxError.InsufficientFunds(short) => f"insufficient funds (short by {short} cents)",
+    }
+}
+
+fn main() {
+    var acc = Account.new("Niri", 10050)
+    print(f"Initial {acc.owner}: {acc.format_balance()}")
+
+    if let Ok(next) = acc.apply(Tx.Deposit(2500)) {
+        acc = next
+    }
+    if let Ok(next) = acc.apply(Tx.Withdraw(4025)) {
+        acc = next
+    }
+    if let Err(e) = acc.apply(Tx.Withdraw(99999)) {
+        print(f"Rejected: {describe_err(e)}")
+    }
+
+    let path = "/tmp/kurumi_bank_demo.txt"
+    expect(write_text(path, f"{acc.owner}|{acc.cents}\n"), "save failed")
+    let loaded = expect(read_text(path), "load failed").trim().split("|")
+    let restored = Account.new(loaded[0], to_int(loaded[1]))
+    print(f"Restored {restored.owner}: {restored.format_balance()}")
+    expect(remove_file(path), "cleanup failed")
+}

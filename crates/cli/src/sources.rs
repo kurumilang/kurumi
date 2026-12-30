@@ -72,28 +72,46 @@ fn fingerprint(meta: &Metadata) -> (u64, u64, u64, i64, i64, i64, i64) {
 
 pub struct Sources {
     root: File,
+    dep_roots: BTreeMap<String, File>,
     files: BTreeMap<(u64, u64), File>,
+}
+
+fn pin_dir_path(path: &Path) -> io::Result<File> {
+    let mut root = OpenOptions::new()
+        .read(true)
+        .custom_flags(O_PATH)
+        .open(if path.is_absolute() { "/" } else { "." })?;
+    for part in path.components() {
+        if matches!(part, Component::Normal(_) | Component::ParentDir) {
+            root = pin(&root, part.as_os_str(), true)?;
+        }
+    }
+    Ok(root)
 }
 
 impl Sources {
     pub fn new(entry: &Path) -> io::Result<Self> {
-        let mut root = OpenOptions::new()
-            .read(true)
-            .custom_flags(O_PATH)
-            .open(if entry.is_absolute() { "/" } else { "." })?;
-        for part in entry.parent().unwrap_or(Path::new(".")).components() {
-            if matches!(part, Component::Normal(_) | Component::ParentDir) {
-                root = pin(&root, part.as_os_str(), true)?;
-            }
+        let root = pin_dir_path(entry.parent().unwrap_or(Path::new(".")))?;
+        let mut dep_roots = BTreeMap::new();
+        for (name, src_dir) in crate::manifest::discover_dependencies(entry)? {
+            dep_roots.insert(name, pin_dir_path(&src_dir)?);
         }
         Ok(Self {
             root,
+            dep_roots,
             files: BTreeMap::new(),
         })
     }
 
     pub fn read(&mut self, path: &Path, limit: usize) -> io::Result<Vec<u8>> {
         let mut dir = self.root.try_clone()?;
+        if let Some(Component::Normal(first)) = path.components().next()
+            && let Some(first_str) = first.to_str()
+            && let Some(dep_root) = self.dep_roots.get(first_str)
+            && path.components().count() >= 2
+        {
+            dir = dep_root.try_clone()?;
+        }
         let mut parts = path.components().peekable();
         let pinned = loop {
             let Some(Component::Normal(name)) = parts.next() else {
@@ -165,6 +183,7 @@ mod tests {
         fs::write(tmp.0.join("lib.krm"), "pub fn f(){}").unwrap();
         let mut sources = Sources {
             root: File::open(&tmp.0).unwrap(),
+            dep_roots: BTreeMap::new(),
             files: BTreeMap::new(),
         };
         // Preload the entry so a masked procfs reaches the import lookup.

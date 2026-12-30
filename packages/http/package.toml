@@ -1,0 +1,12 @@
+[package]
+name = "http"
+version = "0.1.0-alpha.1"
+edition = "2026"
+license = "MIT OR Apache-2.0"
+description = "Independent Kurumi HTTP/HTTPS client SDK powered by hyper + rustls via kr_bridge_v1"
+
+[native]
+abi_version = 1
+library_name = "kurumi_http_bridge"
+linux_artifact = "libkurumi_http_bridge.so"
+windows_artifact = "kurumi_http_bridge.dll"

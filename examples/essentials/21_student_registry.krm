@@ -1,0 +1,33 @@
+struct Student {
+    id: int,
+    name: str,
+    gpa: f64
+}
+
+fn find_student(roster: List<Student>, query: str) -> Student? {
+    let q = query.trim().to_lower()
+    for s in roster {
+        if s.name.to_lower().contains(q) {
+            return Some(s)
+        }
+    }
+    return None
+}
+
+fn main() {
+    var roster: List<Student> = []
+    roster.push(Student(id: 101, name: "Niri", gpa: 3.9))
+    roster.push(Student(id: 102, name: "Kurumi", gpa: 3.75))
+    roster.push(Student(id: 103, name: "Melis", gpa: 3.85))
+
+    print(f"Registered students: {roster.len()}")
+    for s in roster {
+        print(f"#{s.id} {s.name} (GPA {s.gpa})")
+    }
+
+    let query = input("Search student: ")
+    match find_student(roster, query) {
+        Some(s) => print(f"Found: #{s.id} {s.name} (GPA {s.gpa})"),
+        None => print("Student not found.")
+    }
+}

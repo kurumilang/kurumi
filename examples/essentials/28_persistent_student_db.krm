@@ -1,0 +1,93 @@
+import std.env.args
+import std.fs.exists
+import std.fs.read_text
+import std.fs.write_text
+
+struct Student {
+    id: int,
+    name: str,
+    score: f64
+}
+
+fn load_db(path: str) -> List<Student> {
+    var list: List<Student> = []
+    if !exists(path) {
+        return list
+    }
+    let raw = expect(read_text(path), "cannot read student db").trim()
+    if raw.is_empty() {
+        return list
+    }
+    for line in raw.split("\n") {
+        let parts = line.split("|")
+        if parts.len() == 3 {
+            let sid = to_int(parts[0])
+            let sname = parts[1]
+            let sscore = to_float(parts[2])
+            list.push(Student(id: sid, name: sname, score: sscore))
+        }
+    }
+    return list
+}
+
+fn save_db(path: str, list: List<Student>) {
+    var lines: List<str> = []
+    for s in list {
+        lines.push(f"{s.id}|{s.name}|{s.score}")
+    }
+    expect(write_text(path, lines.join("\n") + "\n"), "cannot save student db")
+}
+
+fn main() {
+    let argv = args()
+    if argv.len() < 3 {
+        print("Usage: student_db <db_file> <add ID NAME SCORE | list | stats | find QUERY>")
+        return
+    }
+    let path = argv[1]
+    let cmd = argv[2]
+    var db = load_db(path)
+
+    if cmd == "add" && argv.len() >= 6 {
+        let sid = to_int(argv[3])
+        let sname = argv[4].replace("|", " ")
+        let sscore = to_float(argv[5])
+        db.push(Student(id: sid, name: sname, score: sscore))
+        save_db(path, db)
+        print(f"Saved student #{sid} {sname} ({sscore}). Total: {db.len()}")
+    } else if cmd == "list" {
+        print(f"Students ({db.len()}):")
+        for s in db {
+            print(f"  #{s.id} {s.name}: {s.score}")
+        }
+    } else if cmd == "stats" {
+        if db.is_empty() {
+            print("No students.")
+            return
+        }
+        var sum = 0.0
+        var best = db[0]
+        for s in db {
+            sum = sum + s.score
+            if s.score > best.score {
+                best = s
+            }
+        }
+        let avg = sum / float(db.len())
+        print(f"Count: {db.len()}, Average: {avg}, Top: {best.name} ({best.score})")
+    } else if cmd == "find" && argv.len() >= 4 {
+        let q = argv[3].to_lower()
+        var matches = 0
+        for s in db {
+            if s.name.to_lower().contains(q) {
+                print(f"Found: #{s.id} {s.name} ({s.score})")
+                matches += 1
+            }
+        }
+        if matches == 0 {
+            print("No matching student.")
+        }
+    } else {
+        print(f"Unknown command: {cmd}")
+    }
+}

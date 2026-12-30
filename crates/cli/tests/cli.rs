@@ -22,15 +22,26 @@ fn syntax_and_semantics() {
     let version = invoke(&["version"], 0);
     assert!(version.stdout.starts_with(b"kurumi "));
     assert!(version.stdout.ends_with(b"(native Linux x86-64)\n"));
+    assert!(version.stderr.is_empty());
+    assert_eq!(invoke(&["--version"], 0), version);
+    assert_eq!(invoke(&["-V"], 0), version);
     assert!(
         String::from_utf8(version.stdout)
             .unwrap()
             .contains(env!("CARGO_PKG_VERSION"))
     );
+    let help = invoke(&["--help"], 0);
+    assert_eq!(invoke(&["-h"], 0), help);
+    assert_eq!(invoke(&["help"], 0), help);
     assert!(
-        String::from_utf8(invoke(&["--help"], 0).stdout)
+        String::from_utf8(help.stdout)
             .unwrap()
             .contains("syntax and semantics")
+    );
+    assert!(
+        String::from_utf8(invoke(&["help", "build"], 0).stdout)
+            .unwrap()
+            .contains("kurumi build [--release] FILE.krm")
     );
     let valid = invoke(&["check", "tests/fixtures/valid.krm"], 0);
     assert_eq!(
@@ -54,6 +65,10 @@ fn usage_and_io_errors() {
         (vec!["bad"], "unknown command"),
         (vec!["run"], "missing source file"),
         (vec!["version", "x"], "unexpected arguments"),
+        (vec!["--version", "x"], "unexpected arguments"),
+        (vec!["-V", "x"], "unexpected arguments"),
+        (vec!["help", "build", "x"], "unexpected arguments"),
+        (vec!["help", "unknown"], "unknown command"),
         (vec!["check", "foo.rs"], "expected a .krm"),
         (vec!["check", "missing.krm"], "cannot read"),
     ] {
@@ -115,4 +130,73 @@ fn bounded_input_and_no_side_effects() {
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
     fs::remove_file(path).unwrap();
     fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn diagnostics_report_consistent_paths_and_line_columns() {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("diag-{}", std::process::id()));
+    let sub = base.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(sub.join("secret.krm"), "fn hidden() {}\npub fn ok() {}\n").unwrap();
+
+    // K1003 without imports vs with imports keeps the exact CLI display path.
+    let main = sub.join("main.krm");
+    let main_arg = main.to_str().unwrap();
+    fs::write(&main, "\nfn main() {\n    let x = missing\n}\n").unwrap();
+    let without_import = invoke(&["check", main_arg], 1);
+    let msg_without = String::from_utf8(without_import.stderr).unwrap();
+    assert!(
+        msg_without.contains(&format!("--> {main_arg}:3:13")),
+        "{msg_without}"
+    );
+
+    fs::write(
+        &main,
+        "import secret.ok\nfn main() {\n    let x = missing\n}\n",
+    )
+    .unwrap();
+    let with_import = invoke(&["check", main_arg], 1);
+    let msg_with = String::from_utf8(with_import.stderr).unwrap();
+    assert!(
+        msg_with.contains(&format!("--> {main_arg}:3:13")),
+        "{msg_with}"
+    );
+
+    // K1109 private item shows CLI display path for both primary and related sites.
+    fs::write(&main, "import secret.hidden\nfn main() {}\n").unwrap();
+    let priv_err = invoke(&["check", main_arg], 1);
+    let msg_priv = String::from_utf8(priv_err.stderr).unwrap();
+    let secret_arg = sub.join("secret.krm");
+    let secret_display = secret_arg.to_str().unwrap();
+    assert!(
+        msg_priv.contains(&format!("--> {main_arg}:1:15")),
+        "{msg_priv}"
+    );
+    assert!(
+        msg_priv.contains(&format!("declared here at {secret_display}:1:4")),
+        "{msg_priv}"
+    );
+
+    // K1107 missing module keeps CLI display path.
+    fs::write(&main, "import absent.item\nfn main() {}\n").unwrap();
+    let missing_mod = invoke(&["check", main_arg], 1);
+    let msg_missing = String::from_utf8(missing_mod.stderr).unwrap();
+    assert!(
+        msg_missing.contains(&format!("--> {main_arg}:1:1")),
+        "{msg_missing}"
+    );
+
+    // Invalid UTF-8 on line 2 reports line and column.
+    let bad = sub.join("bad.krm");
+    let bad_arg = bad.to_str().unwrap();
+    fs::write(&bad, b"fn main() {}\n// \xff\n").unwrap();
+    let utf8_err = invoke(&["check", bad_arg], 1);
+    let msg_utf8 = String::from_utf8(utf8_err.stderr).unwrap();
+    assert!(
+        msg_utf8.contains("error[K0001]: invalid UTF-8")
+            && msg_utf8.contains(&format!("--> {bad_arg}:2:4")),
+        "{msg_utf8}"
+    );
+
+    fs::remove_dir_all(base).unwrap();
 }

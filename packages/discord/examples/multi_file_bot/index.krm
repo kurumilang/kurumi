@@ -1,0 +1,87 @@
+// Multi-file ergonomic Kurumi Discord Bot using packages/discord SDK,
+// static fn(...) callbacks, anonymous functions, builders, moderation, and stateful components.
+
+import commands.help.handle_help
+import commands.moderation.handle_kick
+import discord.builders.ButtonBuilder
+import discord.builders.CommandSpec
+import discord.builders.EmbedBuilder
+import discord.builders.StatefulComponentStore
+import discord.client.Client
+import events.ready.handle_ready
+import std.env.args
+
+fn main() {
+    let argv = args()
+    var bridge_path = "./target/debug/libkurumi_discord_bridge.so"
+    if argv.len() >= 2 {
+        bridge_path = argv[1]
+    }
+
+    let client = expect(Client.connect_mock(bridge_path), "connect failed")
+
+    // 1. Register event handlers (imported function + inline anonymous function)
+    client.on_ready(handle_ready)
+    client.on_message(fn(ctx) {
+        let sent = expect(ctx.reply(f"Seen: {ctx.content}"), "msg reply failed")
+        print(f"[msg #{ctx.channel_id}] {ctx.content} -> {sent}")
+    })
+
+    // 2. Register slash commands (capturing closure + imported command modules)
+    let prefix = "Kurumi"
+    client.command("ping", "Check bot responsiveness", fn(ctx) {
+        let _ = expect(ctx.reply(f"{prefix}: Pong!"), "ping reply failed")
+        print(f"[/ping] -> {prefix}: Pong! by {ctx.user.username}")
+    })
+    client.command("help", "Show help", handle_help)
+
+    let kick_spec = CommandSpec.new("kick", "Kick a member")
+    kick_spec.add_option("user", "Target user snowflake", "user", true)
+    kick_spec.add_option("reason", "Audit log reason", "string", false)
+    client.command_with_spec(kick_spec, handle_kick)
+
+    // 3. Register stateful component store + capturing button handler
+    let store = StatefulComponentStore.new(8)
+    let reg = store.register("ticket_open", "5001", "tier=vip", 1000)
+    client.on_component("ticket_open", fn(ctx) {
+        if let Ok(data) = store.authorize_and_get(ctx.custom_id, ctx.user.id, 950) {
+            let _ = expect(ctx.reply_ephemeral(f"Ticket #101 opened ({data})!"), "ticket reply failed")
+            print(f"[component] ticket_open by {ctx.user.username} ({data})")
+        }
+    })
+
+    let synced = expect(client.sync_guild_commands("111222333444555666"), "sync failed")
+    print(f"[sync] {synced} commands")
+
+    // 4. Embed + Button builder & offline moderation action
+    let embed = EmbedBuilder.new("Support Desk", "Click below to open a ticket")
+    let btn = ButtonBuilder.primary("ticket_open", "Open Ticket")
+    let panel_id = expect(client.send_embed_button("222333444555666777", embed, btn), "panel failed")
+    print(f"[panel] {panel_id}")
+
+    let mod_ok = expect(
+        client.moderate("kick", "111222333444555666", "5009", "spam links"),
+        "mod action failed"
+    )
+    print(f"[mod] kick={mod_ok}")
+
+    // 5. Unauthorized user check before dispatch + sweep after dispatch
+    if let Err(err) = store.authorize_and_get("ticket_open", "9999", 950) {
+        print(f"[state:deny] {err}")
+    }
+
+    // 6. Inject offline mock events and dispatch all registered callbacks on GC main thread
+    let i1 = expect(client.inject_mock("READY|ExampleBot|999000111222333444|888000111222333444"), "e1")
+    let i2 = expect(client.inject_mock("INTERACTION_CMD|701|t1|ping|111222333444555666|5001|Niri|"), "e2")
+    let i3 = expect(client.inject_mock("INTERACTION_CMD|702|t2|help|111222333444555666|5001|Niri|"), "e3")
+    let i4 = expect(client.inject_mock("INTERACTION_CMD|703|t3|kick|111222333444555666|5001|Niri|user=5009;reason=spam"), "e4")
+    let i5 = expect(client.inject_mock("INTERACTION_COMP|704|t4|ticket_open|111222333444555666|5001|Niri"), "e5")
+    let i6 = expect(client.inject_mock("MESSAGE_CREATE|222333444555666777|333|5001|hello sdk"), "e6")
+
+    let handled = expect(client.start_for(6), "start_for failed")
+    print(f"[dispatched] {handled}")
+    let swept = store.sweep_expired(1050)
+    print(f"[state:swept] {swept}")
+    expect(client.shutdown(), "shutdown failed")
+    print("[shutdown] clean")
+}

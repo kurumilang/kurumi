@@ -1,0 +1,29 @@
+import std.env.args
+import std.fs.read_text
+
+fn main() {
+    let argv = args()
+    if argv.len() < 3 {
+        print("Usage: textproc <file> <needle>")
+        return
+    }
+    let path = argv[1]
+    let needle = argv[2]
+    let content = expect(read_text(path), "cannot read input file")
+    let lines = content.split("\n")
+    var hits = 0
+    var line_no = 1
+    for line in lines {
+        let trimmed = line.trim_end()
+        match trimmed.find(needle) {
+            Some(col) => {
+                let preview = trimmed.trim_start()
+                print(f"L{line_no}:C{col}: {preview}")
+                hits += 1
+            },
+            None => ()
+        }
+        line_no += 1
+    }
+    print(f"Matches: {hits}")
+}

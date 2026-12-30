@@ -1,0 +1,22 @@
+[package]
+name = "discord"
+version = "0.1.0-alpha.1"
+edition = "2026"
+license = "MIT OR Apache-2.0"
+description = "Official Kurumi Discord SDK backed by Tokio + Twilight 0.18 via kr_bridge_v1"
+
+[native]
+abi_version = 1
+library_name = "kurumi_discord_bridge"
+linux_artifact = "libkurumi_discord_bridge.so"
+windows_artifact = "kurumi_discord_bridge.dll"
+# Platform note: Linux uses POSIX dlopen/dlsym/dlclose isolated in kr_dynlib_* helpers.
+# Windows port replaces those 3 helpers with LoadLibraryW/GetProcAddress/FreeLibrary.
+
+[dependencies]
+tokio = { version = "1.55", license = "MIT" }
+twilight-gateway = { version = "0.18.0", license = "ISC" }
+twilight-http = { version = "0.18.0", license = "ISC" }
+twilight-model = { version = "0.18.0", license = "ISC" }
+rustls = { version = "0.23", license = "Apache-2.0 OR ISC OR MIT" }
+serde_json = { version = "1", license = "MIT OR Apache-2.0" }

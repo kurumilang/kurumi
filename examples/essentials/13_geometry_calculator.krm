@@ -1,0 +1,28 @@
+import std.math.PI
+import std.math.pow
+import std.math.sqrt
+
+fn circle_area(r: f64) -> f64 {
+    return PI * r * r
+}
+
+fn sphere_volume(r: f64) -> f64 {
+    return (4.0 / 3.0) * PI * pow(r, 3.0)
+}
+
+fn cylinder_volume(r: f64, h: f64) -> f64 {
+    return circle_area(r) * h
+}
+
+fn hypotenuse(a: f64, b: f64) -> f64 {
+    return sqrt(a * a + b * b)
+}
+
+fn main() {
+    let r = to_float(input("Radius: "))
+    let h = to_float(input("Height: "))
+    print(f"Circle area: {circle_area(r)}")
+    print(f"Sphere volume: {sphere_volume(r)}")
+    print(f"Cylinder volume: {cylinder_volume(r, h)}")
+    print(f"Hypotenuse(3, 4): {hypotenuse(3.0, 4.0)}")
+}

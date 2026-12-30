@@ -195,6 +195,7 @@ fn main(){
                 "oracle.c",
                 "runtime.a",
                 "-static-libgcc",
+                "-lm",
                 "-o",
                 "app",
             ])

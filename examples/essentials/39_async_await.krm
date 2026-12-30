@@ -1,0 +1,63 @@
+import std.task.sleep
+import std.task.yield_now
+
+struct JobResult {
+    label: str,
+    value: int,
+}
+
+async fn delayed_job(ms: int, label: str, n: int) -> JobResult {
+    let prefix = f"job-{label}"
+    await sleep(ms)
+    print(f"done:{prefix}")
+    return JobResult(label: prefix, value: n * 2)
+}
+
+async fn nested_compute(x: int) -> int {
+    await yield_now()
+    let sub = await delayed_job(15, "nested", x)
+    return sub.value + 1
+}
+
+async fn fallible_step(ok: bool) -> Result<int, str> {
+    await yield_now()
+    if !ok {
+        return Err("async step failed")
+    }
+    return Ok(42)
+}
+
+async fn fallible_caller(ok: bool) -> Result<int, str> {
+    let v = (await fallible_step(ok))?
+    return Ok(v + 8)
+}
+
+async fn main() {
+    // 1. Real concurrency: launch slow (100ms) first, then fast (20ms).
+    // Even though we await slow first, fast MUST complete and print first!
+    let slow = delayed_job(100, "slow", 10)
+    let fast = delayed_job(20, "fast", 5)
+    let r_slow = await slow
+    let r_fast = await fast
+    print(f"results:{r_slow.label}={r_slow.value},{r_fast.label}={r_fast.value}")
+
+    // 2. Nested await preserving locals across multiple suspensions.
+    let nested = await nested_compute(7)
+    print(f"nested:{nested}")
+
+    // 3. Result '?' propagation inside async fn.
+    let ok_res = await fallible_caller(true)
+    if let Ok(v) = ok_res {
+        print(f"ok:{v}")
+    }
+    let err_res = await fallible_caller(false)
+    if let Err(msg) = err_res {
+        print(f"err:{msg}")
+    }
+
+    // 4. Task cancellation and is_done().
+    let victim = delayed_job(500, "cancelled", 99)
+    print(f"before_cancel_done:{victim.is_done()}")
+    print(f"cancel_ok:{victim.cancel()}")
+    print(f"after_cancel_done:{victim.is_done()}")
+}

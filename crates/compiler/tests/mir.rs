@@ -21,7 +21,10 @@ fn reads_require_initialization_on_every_predecessor() {
         sources: vec![],
         layouts: vec![],
         entry: 0,
+        async_entry: false,
         functions: vec![Function {
+            is_closure: false,
+            is_async_poll: false,
             arity: 0,
             result: Type::Unit,
             locals: vec![Type::Bool, Type::Bool],

@@ -41,7 +41,10 @@ fn render(text: &str, tokens: &[kurumi_compiler::Token]) -> Option<String> {
         let raw = &text[token.span.start..token.span.end];
         end = token.span.end;
         let newline = matches!(kind, Nl | Eof);
-        if matches!(kind, RBrace | RParen | TypeClose | TypeCloseAssign) {
+        if matches!(
+            kind,
+            RBrace | RParen | RBracket | TypeClose | TypeCloseAssign
+        ) {
             depth -= 1;
         }
         if start && (!newline || !gap.is_empty()) {
@@ -53,6 +56,9 @@ fn render(text: &str, tokens: &[kurumi_compiler::Token]) -> Option<String> {
                     | Colon
                     | Assign
                     | AddAssign
+                    | SubAssign
+                    | MulAssign
+                    | DivAssign
                     | Or
                     | And
                     | Eq
@@ -72,7 +78,10 @@ fn render(text: &str, tokens: &[kurumi_compiler::Token]) -> Option<String> {
             out.extend(std::iter::repeat_n(' ', indent));
         } else if !start {
             let tight = prefix
-                || matches!(previous, LParen | Dot | TypeOpen)
+                || matches!(
+                    previous,
+                    LParen | LBracket | Dot | DotDot | DotDotEq | TypeOpen
+                )
                 || matches!(
                     kind,
                     TypeOpen
@@ -80,11 +89,20 @@ fn render(text: &str, tokens: &[kurumi_compiler::Token]) -> Option<String> {
                         | TypeCloseAssign
                         | Question
                         | RParen
+                        | RBracket
                         | Comma
                         | Colon
                         | Dot
+                        | DotDot
+                        | DotDotEq
                 )
-                || matches!((previous, kind), (Ident, LParen) | (LBrace, RBrace));
+                || matches!(
+                    (previous, kind),
+                    (Ident | Type, LParen)
+                        | (Ident | RParen | RBracket, LBracket)
+                        | (LBrace, RBrace)
+                        | (LBracket, RBracket)
+                );
             if !gap.is_empty() || (!newline && !tight) {
                 out.push(' ');
             }
@@ -100,12 +118,15 @@ fn render(text: &str, tokens: &[kurumi_compiler::Token]) -> Option<String> {
         }
         start = newline;
         if !newline {
-            if matches!(kind, LParen | LBrace | TypeOpen) {
+            if matches!(kind, LParen | LBrace | LBracket | TypeOpen) {
                 depth += 1;
             }
             prefix = kind == Bang
                 || (kind == Minus
-                    && !matches!(previous, Ident | Integer | RParen | RBrace | Question));
+                    && !matches!(
+                        previous,
+                        Ident | Integer | Float | RParen | RBrace | RBracket | Question
+                    ));
             previous = kind;
         }
     }

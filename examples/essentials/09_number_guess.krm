@@ -1,0 +1,36 @@
+fn main() {
+    let secret = 42
+    var attempts = 0
+    loop {
+        match read_line() {
+            Ok(opt) => {
+                match opt {
+                    Some(raw) => {
+                        match int(raw) {
+                            Ok(guess) => {
+                                attempts += 1
+                                if guess < secret {
+                                    print("Too low")
+                                } else if guess > secret {
+                                    print("Too high")
+                                } else {
+                                    print(f"Correct in {attempts} attempts!")
+                                    break
+                                }
+                            },
+                            Err(e) => print(f"Enter a number ({e.message})"),
+                        }
+                    },
+                    None => {
+                        print("Gave up (EOF)")
+                        break
+                    },
+                }
+            },
+            Err(e) => {
+                print(f"Input error: {e.message}")
+                break
+            },
+        }
+    }
+}

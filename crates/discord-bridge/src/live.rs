@@ -1,0 +1,835 @@
+//! Real Tokio + Twilight 0.18 Discord Gateway & HTTP transport.
+//!
+//! Safety & security invariants:
+//! - Strictly separated from mock transport; never runs during mock tests.
+//! - Bot tokens are validated for basic format and never logged, echoed, or included in errors.
+//! - Default intents are minimal (`GUILDS | GUILD_MESSAGES`); privileged intents such as
+//!   `MESSAGE_CONTENT` require explicit opt-in via bitflag.
+//! - Default `AllowedMentions` is empty (disables `@everyone`/`@here`/role pings by default).
+//! - All Discord snowflake IDs are serialized as lossless decimal strings (never `f64`).
+//! - Graceful shutdown cancels the Tokio Gateway task via `tokio::sync::watch` and closes
+//!   the shard cleanly before joining the runtime.
+
+use std::{sync::Arc, time::Duration};
+
+use tokio::{runtime::Runtime, sync::watch};
+use twilight_gateway::{
+    CloseFrame, Event, EventTypeFlags, Intents, Shard, ShardId, StreamExt,
+    error::ReceiveMessageErrorType,
+};
+use twilight_http::Client as HttpClient;
+use twilight_model::{
+    application::{
+        command::{
+            Command, CommandOption, CommandOptionChoice, CommandOptionChoiceValue,
+            CommandOptionType, CommandType,
+        },
+        interaction::{InteractionData, application_command::CommandOptionValue},
+    },
+    channel::message::{
+        AllowedMentions, Component, Embed, MessageFlags,
+        component::{ActionRow, Button, ButtonStyle},
+        embed::EmbedFooter,
+    },
+    http::interaction::{InteractionResponse, InteractionResponseData, InteractionResponseType},
+    id::{
+        Id,
+        marker::{ApplicationMarker, ChannelMarker, GuildMarker, InteractionMarker, MessageMarker},
+    },
+};
+
+use crate::queue::{
+    BoundedEventQueue, ConnectionState, EventPriority, encode_option_part, encode_wire_field,
+};
+
+/// Default safe minimum intents: GUILDS | GUILD_MESSAGES.
+pub const INTENT_FLAG_MESSAGE_CONTENT: i64 = 1 << 0;
+pub const INTENT_FLAG_GUILD_MEMBERS: i64 = 1 << 1;
+pub const INTENT_FLAG_GUILD_VOICE_STATES: i64 = 1 << 2;
+
+pub fn build_intents(flags: i64) -> Intents {
+    let mut intents = Intents::GUILDS | Intents::GUILD_MESSAGES;
+    if (flags & INTENT_FLAG_MESSAGE_CONTENT) != 0 {
+        intents |= Intents::MESSAGE_CONTENT;
+    }
+    if (flags & INTENT_FLAG_GUILD_MEMBERS) != 0 {
+        intents |= Intents::GUILD_MEMBERS;
+    }
+    if (flags & INTENT_FLAG_GUILD_VOICE_STATES) != 0 {
+        intents |= Intents::GUILD_VOICE_STATES;
+    }
+    intents
+}
+
+/// Validates a bot token format without ever echoing the token in error messages.
+pub fn validate_bot_token(raw: &str) -> Result<String, String> {
+    let token = raw.trim();
+    if token.is_empty() {
+        return Err("missing Discord bot token (set DISCORD_TOKEN)".to_string());
+    }
+    if token.starts_with("Bearer ") {
+        return Err("OAuth bearer or user tokens are not supported; use a Bot token".to_string());
+    }
+    // Strip optional "Bot " prefix before whitespace validation (twilight-http adds "Bot ").
+    let cleaned = token.strip_prefix("Bot ").map(str::trim).unwrap_or(token);
+    if cleaned.is_empty() {
+        return Err("missing Discord bot token (set DISCORD_TOKEN)".to_string());
+    }
+    if cleaned == "MOCK_TRANSPORT" {
+        return Err("MOCK_TRANSPORT cannot be used with live Discord transport".to_string());
+    }
+    if cleaned.chars().any(char::is_whitespace) {
+        return Err("Discord bot token contains invalid whitespace".to_string());
+    }
+    if cleaned.len() < 20 || cleaned.split('.').count() < 3 {
+        return Err("Discord bot token format appears invalid".to_string());
+    }
+    Ok(cleaned.to_string())
+}
+
+pub struct LiveTransport {
+    pub runtime: Runtime,
+    pub http: Arc<HttpClient>,
+    pub token: String,
+    pub intents: Intents,
+    pub shutdown_tx: std::sync::Mutex<Option<watch::Sender<bool>>>,
+    pub gateway_task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+impl LiveTransport {
+    pub fn new(token: String, intent_flags: i64) -> Result<Self, String> {
+        static TLS_INIT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        TLS_INIT.get_or_init(|| {
+            #[allow(deprecated)]
+            let _ = rustls::crypto::ring::default_provider().install_default();
+        });
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("kurumi-discord-rt")
+            .enable_all()
+            .build()
+            .map_err(|e| format!("failed to build Tokio runtime: {e}"))?;
+        let http = {
+            let _guard = runtime.enter();
+            Arc::new(HttpClient::new(token.clone()))
+        };
+        Ok(Self {
+            runtime,
+            http,
+            token,
+            intents: build_intents(intent_flags),
+            shutdown_tx: std::sync::Mutex::new(None),
+            gateway_task: std::sync::Mutex::new(None),
+        })
+    }
+
+    pub fn start_gateway(&self, queue: Arc<BoundedEventQueue>) -> Result<(), String> {
+        if self
+            .gateway_task
+            .lock()
+            .map_err(|_| "gateway task lock poisoned".to_string())?
+            .is_some()
+        {
+            return Err("live Discord gateway is already running".to_string());
+        }
+        let (tx, mut rx) = watch::channel(false);
+        let token = self.token.clone();
+        let intents = self.intents;
+        queue.set_state(ConnectionState::Connecting);
+
+        let handle = self.runtime.spawn(async move {
+            let mut shard = Shard::new(ShardId::ONE, token, intents);
+            let mut backoff_secs: u64 = 1;
+
+            loop {
+                tokio::select! {
+                    changed = rx.changed() => {
+                        if changed.is_err() || *rx.borrow() {
+                            shard.close(CloseFrame::NORMAL);
+                            break;
+                        }
+                    }
+                    item = shard.next_event(EventTypeFlags::all()) => {
+                        let Some(result) = item else {
+                            queue.set_state(ConnectionState::Disconnected);
+                            queue.push(EventPriority::High, "DISCONNECT|stream_ended".to_string());
+                            break;
+                        };
+                        match result {
+                            Ok(event) => {
+                                backoff_secs = 1;
+                                let is_fatal_close = matches!(
+                                    &event,
+                                    Event::GatewayClose(Some(frame))
+                                        if matches!(frame.code, 4004 | 4010..=4014)
+                                );
+                                forward_twilight_event(&queue, event);
+                                if is_fatal_close {
+                                    break;
+                                }
+                            }
+                            Err(err) => {
+                                let msg = encode_wire_field(&err.to_string());
+                                queue.push(EventPriority::High, format!("ERROR|gateway|{msg}"));
+                                if matches!(err.kind(), ReceiveMessageErrorType::Reconnect) {
+                                    queue.set_state(ConnectionState::Reconnecting);
+                                    tokio::select! {
+                                        _ = tokio::time::sleep(Duration::from_secs(backoff_secs)) => {}
+                                        _ = rx.changed() => {
+                                            if *rx.borrow() {
+                                                shard.close(CloseFrame::NORMAL);
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    backoff_secs = (backoff_secs * 2).min(60);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            queue.mark_shutdown();
+        });
+
+        if let Ok(mut slot) = self.shutdown_tx.lock() {
+            *slot = Some(tx);
+        }
+        if let Ok(mut slot) = self.gateway_task.lock() {
+            *slot = Some(handle);
+        }
+        Ok(())
+    }
+
+    pub fn shutdown(&self, queue: &BoundedEventQueue) {
+        queue.mark_shutdown();
+        if let Ok(mut slot) = self.shutdown_tx.lock()
+            && let Some(tx) = slot.take()
+        {
+            let _ = tx.send(true);
+        }
+        let task = self
+            .gateway_task
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take());
+        if let Some(task) = task {
+            self.runtime.block_on(async {
+                let _ = tokio::time::timeout(Duration::from_secs(3), task).await;
+            });
+        }
+    }
+
+    pub fn resolve_application_id(
+        &self,
+        queue: &BoundedEventQueue,
+    ) -> Result<Id<ApplicationMarker>, String> {
+        if let Some(id) = queue.application_id() {
+            return Ok(Id::new(id));
+        }
+        let http = Arc::clone(&self.http);
+        let app_id = self.runtime.block_on(async move {
+            let resp = http
+                .current_user_application()
+                .await
+                .map_err(|e| format!("failed to fetch bot application: {e}"))?;
+            let app = resp
+                .model()
+                .await
+                .map_err(|e| format!("failed to decode bot application: {e}"))?;
+            Ok::<u64, String>(app.id.get())
+        })?;
+        queue.set_application_id(app_id);
+        Ok(Id::new(app_id))
+    }
+
+    pub fn sync_guild_commands(
+        &self,
+        queue: &BoundedEventQueue,
+        guild_id_str: &str,
+        commands_json: &str,
+    ) -> Result<i64, String> {
+        let guild_id = parse_snowflake::<GuildMarker>(guild_id_str, "guild_id")?;
+        let app_id = self.resolve_application_id(queue)?;
+        let commands = parse_command_specs(commands_json)?;
+        let count = commands.len() as i64;
+        let http = Arc::clone(&self.http);
+        self.runtime.block_on(async move {
+            http.interaction(app_id)
+                .set_guild_commands(guild_id, &commands)
+                .await
+                .map_err(|e| format!("failed to sync guild slash commands: {e}"))?;
+            Ok::<(), String>(())
+        })?;
+        Ok(count)
+    }
+
+    pub fn reply_interaction(
+        &self,
+        queue: &BoundedEventQueue,
+        payload_json: &str,
+    ) -> Result<i64, String> {
+        let v: serde_json::Value = serde_json::from_str(payload_json)
+            .map_err(|e| format!("invalid interaction JSON: {e}"))?;
+        let interaction_id = parse_snowflake::<InteractionMarker>(
+            v.get("interaction_id")
+                .and_then(|s| s.as_str())
+                .unwrap_or(""),
+            "interaction_id",
+        )?;
+        let interaction_token = v
+            .get("token")
+            .and_then(|s| s.as_str())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "missing interaction token".to_string())?
+            .to_string();
+        let kind_str = v.get("kind").and_then(|s| s.as_str()).unwrap_or("reply");
+        let content = v
+            .get("content")
+            .and_then(|s| s.as_str())
+            .map(ToString::to_string);
+        let ephemeral = v
+            .get("ephemeral")
+            .and_then(|b| b.as_bool())
+            .unwrap_or(false);
+        let embeds = parse_embeds(&v);
+        let components = parse_button_components(&v);
+        let app_id = self.resolve_application_id(queue)?;
+
+        let http = Arc::clone(&self.http);
+        self.runtime.block_on(async move {
+            let client = http.interaction(app_id);
+            match kind_str {
+                "defer" => {
+                    let flags = if ephemeral {
+                        Some(MessageFlags::EPHEMERAL)
+                    } else {
+                        None
+                    };
+                    let resp = InteractionResponse {
+                        kind: InteractionResponseType::DeferredChannelMessageWithSource,
+                        data: flags.map(|f| InteractionResponseData {
+                            flags: Some(f),
+                            ..Default::default()
+                        }),
+                    };
+                    client
+                        .create_response(interaction_id, &interaction_token, &resp)
+                        .await
+                        .map_err(|e| format!("failed to defer interaction: {e}"))?;
+                }
+                "edit" => {
+                    let mut req = client.update_response(&interaction_token);
+                    if let Some(ref c) = content {
+                        req = req.content(Some(c));
+                    }
+                    if !embeds.is_empty() {
+                        req = req.embeds(Some(&embeds));
+                    }
+                    if !components.is_empty() {
+                        req = req.components(Some(&components));
+                    }
+                    req.await
+                        .map_err(|e| format!("failed to edit interaction response: {e}"))?;
+                }
+                "delete" => {
+                    client
+                        .delete_response(&interaction_token)
+                        .await
+                        .map_err(|e| format!("failed to delete interaction response: {e}"))?;
+                }
+                "followup" => {
+                    let mut req = client.create_followup(&interaction_token);
+                    if let Some(ref c) = content {
+                        req = req.content(c);
+                    }
+                    if ephemeral {
+                        req = req.flags(MessageFlags::EPHEMERAL);
+                    }
+                    if !embeds.is_empty() {
+                        req = req.embeds(&embeds);
+                    }
+                    if !components.is_empty() {
+                        req = req.components(&components);
+                    }
+                    req.await
+                        .map_err(|e| format!("failed to send interaction followup: {e}"))?;
+                }
+                _ => {
+                    let flags = if ephemeral {
+                        Some(MessageFlags::EPHEMERAL)
+                    } else {
+                        None
+                    };
+                    let data = InteractionResponseData {
+                        allowed_mentions: Some(AllowedMentions::default()),
+                        components: (!components.is_empty()).then_some(components),
+                        content,
+                        embeds: (!embeds.is_empty()).then_some(embeds),
+                        flags,
+                        ..Default::default()
+                    };
+                    let resp = InteractionResponse {
+                        kind: InteractionResponseType::ChannelMessageWithSource,
+                        data: Some(data),
+                    };
+                    client
+                        .create_response(interaction_id, &interaction_token, &resp)
+                        .await
+                        .map_err(|e| format!("failed to reply to interaction: {e}"))?;
+                }
+            }
+            Ok::<(), String>(())
+        })?;
+        Ok(1)
+    }
+
+    pub fn send_message_rich(&self, payload_json: &str) -> Result<String, String> {
+        let v: serde_json::Value =
+            serde_json::from_str(payload_json).map_err(|e| format!("invalid message JSON: {e}"))?;
+        let channel_id = parse_snowflake::<ChannelMarker>(
+            v.get("channel_id").and_then(|s| s.as_str()).unwrap_or(""),
+            "channel_id",
+        )?;
+        let content = v
+            .get("content")
+            .and_then(|s| s.as_str())
+            .map(ToString::to_string);
+        let embeds = parse_embeds(&v);
+        let components = parse_button_components(&v);
+        // Safe default: empty AllowedMentions prevents accidental @everyone/@here/role pings.
+        let allowed_mentions = AllowedMentions::default();
+
+        let http = Arc::clone(&self.http);
+        let msg_id = self.runtime.block_on(async move {
+            let mut req = http
+                .create_message(channel_id)
+                .allowed_mentions(Some(&allowed_mentions));
+            if let Some(ref c) = content {
+                req = req.content(c);
+            }
+            if !embeds.is_empty() {
+                req = req.embeds(&embeds);
+            }
+            if !components.is_empty() {
+                req = req.components(&components);
+            }
+            let resp = req
+                .await
+                .map_err(|e| format!("failed to send Discord message: {e}"))?;
+            let msg = resp
+                .model()
+                .await
+                .map_err(|e| format!("failed to decode sent message: {e}"))?;
+            Ok::<String, String>(msg.id.get().to_string())
+        })?;
+        Ok(msg_id)
+    }
+
+    pub fn edit_message(&self, payload_json: &str) -> Result<i64, String> {
+        let v: serde_json::Value =
+            serde_json::from_str(payload_json).map_err(|e| format!("invalid edit JSON: {e}"))?;
+        let channel_id = parse_snowflake::<ChannelMarker>(
+            v.get("channel_id").and_then(|s| s.as_str()).unwrap_or(""),
+            "channel_id",
+        )?;
+        let message_id = parse_snowflake::<MessageMarker>(
+            v.get("message_id").and_then(|s| s.as_str()).unwrap_or(""),
+            "message_id",
+        )?;
+        let content = v
+            .get("content")
+            .and_then(|s| s.as_str())
+            .map(ToString::to_string);
+        let http = Arc::clone(&self.http);
+        self.runtime.block_on(async move {
+            let mut req = http.update_message(channel_id, message_id);
+            if let Some(ref c) = content {
+                req = req.content(Some(c));
+            }
+            req.await
+                .map_err(|e| format!("failed to edit Discord message: {e}"))?;
+            Ok::<(), String>(())
+        })?;
+        Ok(1)
+    }
+
+    pub fn delete_message(&self, payload_json: &str) -> Result<i64, String> {
+        let v: serde_json::Value =
+            serde_json::from_str(payload_json).map_err(|e| format!("invalid delete JSON: {e}"))?;
+        let channel_id = parse_snowflake::<ChannelMarker>(
+            v.get("channel_id").and_then(|s| s.as_str()).unwrap_or(""),
+            "channel_id",
+        )?;
+        let message_id = parse_snowflake::<MessageMarker>(
+            v.get("message_id").and_then(|s| s.as_str()).unwrap_or(""),
+            "message_id",
+        )?;
+        let http = Arc::clone(&self.http);
+        self.runtime.block_on(async move {
+            http.delete_message(channel_id, message_id)
+                .await
+                .map_err(|e| format!("failed to delete Discord message: {e}"))?;
+            Ok::<(), String>(())
+        })?;
+        Ok(1)
+    }
+}
+
+fn parse_snowflake<T>(raw: &str, field: &str) -> Result<Id<T>, String> {
+    let parsed: u64 = raw
+        .trim()
+        .parse()
+        .map_err(|_| format!("invalid Discord snowflake for {field}"))?;
+    Id::new_checked(parsed).ok_or_else(|| format!("Discord snowflake {field} must be non-zero"))
+}
+
+fn parse_embeds(v: &serde_json::Value) -> Vec<Embed> {
+    let Some(arr) = v.get("embeds").and_then(|e| e.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in arr.iter().take(10) {
+        let title = item
+            .get("title")
+            .and_then(|s| s.as_str())
+            .map(ToString::to_string);
+        let description = item
+            .get("description")
+            .and_then(|s| s.as_str())
+            .map(ToString::to_string);
+        let color = item.get("color").and_then(|c| c.as_u64()).map(|c| c as u32);
+        let footer = item
+            .get("footer")
+            .and_then(|s| s.as_str())
+            .map(|text| EmbedFooter {
+                icon_url: None,
+                proxy_icon_url: None,
+                text: text.to_string(),
+            });
+        out.push(Embed {
+            author: None,
+            color,
+            description,
+            fields: Vec::new(),
+            flags: None,
+            footer,
+            image: None,
+            kind: "rich".to_string(),
+            provider: None,
+            thumbnail: None,
+            timestamp: None,
+            title,
+            url: None,
+            video: None,
+        });
+    }
+    out
+}
+
+fn parse_button_components(v: &serde_json::Value) -> Vec<Component> {
+    let Some(arr) = v.get("buttons").and_then(|b| b.as_array()) else {
+        return Vec::new();
+    };
+    let mut buttons = Vec::new();
+    for item in arr.iter().take(5) {
+        let custom_id = item
+            .get("custom_id")
+            .and_then(|s| s.as_str())
+            .unwrap_or("btn")
+            .to_string();
+        let label = item
+            .get("label")
+            .and_then(|s| s.as_str())
+            .unwrap_or("Button")
+            .to_string();
+        let style = match item
+            .get("style")
+            .and_then(|s| s.as_str())
+            .unwrap_or("primary")
+        {
+            "secondary" => ButtonStyle::Secondary,
+            "success" => ButtonStyle::Success,
+            "danger" => ButtonStyle::Danger,
+            _ => ButtonStyle::Primary,
+        };
+        buttons.push(Component::Button(Button {
+            custom_id: Some(custom_id),
+            disabled: false,
+            emoji: None,
+            id: None,
+            label: Some(label),
+            sku_id: None,
+            style,
+            url: None,
+        }));
+    }
+    if buttons.is_empty() {
+        return Vec::new();
+    }
+    vec![Component::ActionRow(ActionRow {
+        components: buttons,
+        id: None,
+    })]
+}
+
+pub fn parse_command_specs(commands_json: &str) -> Result<Vec<Command>, String> {
+    let arr: Vec<serde_json::Value> =
+        serde_json::from_str(commands_json).map_err(|e| format!("invalid commands JSON: {e}"))?;
+    let mut commands = Vec::with_capacity(arr.len());
+    for spec in arr {
+        let name = spec
+            .get("name")
+            .and_then(|s| s.as_str())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "slash command missing name".to_string())?
+            .to_string();
+        let description = spec
+            .get("description")
+            .and_then(|s| s.as_str())
+            .unwrap_or("Kurumi slash command")
+            .to_string();
+        let mut options = Vec::new();
+        if let Some(opt_arr) = spec.get("options").and_then(|o| o.as_array()) {
+            for opt in opt_arr {
+                let opt_name = opt
+                    .get("name")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("arg")
+                    .to_string();
+                let opt_desc = opt
+                    .get("description")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("Option")
+                    .to_string();
+                let required = opt
+                    .get("required")
+                    .and_then(|b| b.as_bool())
+                    .unwrap_or(false);
+                let kind = match opt.get("type").and_then(|s| s.as_str()).unwrap_or("string") {
+                    "integer" => CommandOptionType::Integer,
+                    "boolean" => CommandOptionType::Boolean,
+                    "user" => CommandOptionType::User,
+                    _ => CommandOptionType::String,
+                };
+                let choices = opt.get("choices").and_then(|c| c.as_array()).map(|list| {
+                    list.iter()
+                        .filter_map(|entry| {
+                            let cname = entry.get("name")?.as_str()?.to_string();
+                            let value = if let Some(s) = entry.get("value").and_then(|v| v.as_str())
+                            {
+                                CommandOptionChoiceValue::String(s.to_string())
+                            } else {
+                                let i = entry.get("value").and_then(|v| v.as_i64())?;
+                                CommandOptionChoiceValue::Integer(i)
+                            };
+                            Some(CommandOptionChoice {
+                                name: cname,
+                                name_localizations: None,
+                                value,
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                });
+                options.push(CommandOption {
+                    autocomplete: None,
+                    channel_types: None,
+                    choices,
+                    description: opt_desc,
+                    description_localizations: None,
+                    file_types: None,
+                    kind,
+                    max_length: None,
+                    max_value: None,
+                    min_length: None,
+                    min_value: None,
+                    name: opt_name,
+                    name_localizations: None,
+                    options: None,
+                    required: Some(required),
+                });
+            }
+        }
+        #[allow(deprecated)]
+        commands.push(Command {
+            application_id: None,
+            contexts: None,
+            default_member_permissions: None,
+            description,
+            description_localizations: None,
+            dm_permission: None,
+            guild_id: None,
+            id: None,
+            integration_types: None,
+            kind: CommandType::ChatInput,
+            name,
+            name_localizations: None,
+            nsfw: None,
+            options,
+            version: Id::new(1),
+        });
+    }
+    Ok(commands)
+}
+
+fn forward_twilight_event(queue: &BoundedEventQueue, event: Event) {
+    match event {
+        Event::Ready(ready) => {
+            queue.set_state(ConnectionState::Connected);
+            queue.set_application_id(ready.application.id.get());
+            let tag = format!(
+                "{}|{}|{}",
+                encode_wire_field(&ready.user.name),
+                ready.user.id.get(),
+                ready.application.id.get()
+            );
+            queue.push(EventPriority::High, format!("READY|{tag}"));
+        }
+        Event::Resumed => {
+            queue.set_state(ConnectionState::Connected);
+            queue.push(EventPriority::High, "RECONNECT|resumed".to_string());
+        }
+        Event::GatewayReconnect => {
+            queue.set_state(ConnectionState::Reconnecting);
+            queue.push(
+                EventPriority::High,
+                "RECONNECT|gateway_requested".to_string(),
+            );
+        }
+        Event::GatewayClose(frame) => {
+            queue.set_state(ConnectionState::Disconnected);
+            let reason = frame
+                .map(|f| format!("{}:{}", f.code, encode_wire_field(&f.reason)))
+                .unwrap_or_else(|| "closed".to_string());
+            queue.push(EventPriority::High, format!("DISCONNECT|{reason}"));
+        }
+        Event::MessageCreate(msg) => {
+            // Skip bot's own messages to avoid reply loops.
+            if msg.author.bot {
+                return;
+            }
+            let rec = format!(
+                "MESSAGE_CREATE|{}|{}|{}|{}",
+                msg.channel_id.get(),
+                msg.id.get(),
+                msg.author.id.get(),
+                encode_wire_field(&msg.content)
+            );
+            queue.push(EventPriority::Normal, rec);
+        }
+        Event::MessageUpdate(upd) => {
+            let content = encode_wire_field(&upd.content);
+            let rec = format!(
+                "MESSAGE_UPDATE|{}|{}|{}",
+                upd.channel_id.get(),
+                upd.id.get(),
+                content
+            );
+            queue.push(EventPriority::Normal, rec);
+        }
+        Event::MessageDelete(del) => {
+            let rec = format!("MESSAGE_DELETE|{}|{}", del.channel_id.get(), del.id.get());
+            queue.push(EventPriority::Normal, rec);
+        }
+        Event::InteractionCreate(inter) => {
+            let id_str = inter.id.get().to_string();
+            let token = encode_wire_field(&inter.token);
+            let guild_id = inter
+                .guild_id
+                .map(|g| g.get().to_string())
+                .unwrap_or_default();
+            let user_id = inter
+                .author_id()
+                .map(|u| u.get().to_string())
+                .unwrap_or_default();
+            let username = inter
+                .member
+                .as_ref()
+                .and_then(|m| m.user.as_ref())
+                .or(inter.user.as_ref())
+                .map(|u| encode_wire_field(&u.name))
+                .unwrap_or_default();
+
+            match inter.data.as_ref() {
+                Some(InteractionData::ApplicationCommand(cmd)) => {
+                    let opts = cmd
+                        .options
+                        .iter()
+                        .map(|o| {
+                            let val = match &o.value {
+                                CommandOptionValue::String(s) => encode_option_part(s),
+                                CommandOptionValue::Integer(i) => i.to_string(),
+                                CommandOptionValue::Boolean(b) => b.to_string(),
+                                CommandOptionValue::User(u) => u.get().to_string(),
+                                CommandOptionValue::Number(f) => encode_option_part(&f.to_string()),
+                                _ => String::new(),
+                            };
+                            format!("{}={val}", encode_option_part(&o.name))
+                        })
+                        .collect::<Vec<_>>()
+                        .join(";");
+                    let rec = format!(
+                        "INTERACTION_CMD|{id_str}|{token}|{}|{guild_id}|{user_id}|{username}|{opts}",
+                        encode_wire_field(&cmd.name)
+                    );
+                    let _ = queue.push_interaction(&id_str, rec);
+                }
+                Some(InteractionData::MessageComponent(comp)) => {
+                    let rec = format!(
+                        "INTERACTION_COMP|{id_str}|{token}|{}|{guild_id}|{user_id}|{username}",
+                        encode_wire_field(&comp.custom_id)
+                    );
+                    let _ = queue.push_interaction(&id_str, rec);
+                }
+                _ => {}
+            }
+        }
+        Event::GuildCreate(guild) => {
+            let rec = format!(
+                "GUILD_CREATE|{}|{}",
+                guild.id().get(),
+                encode_wire_field(match guild.as_ref() {
+                    twilight_model::gateway::payload::incoming::GuildCreate::Available(g) => {
+                        g.name.as_str()
+                    }
+                    twilight_model::gateway::payload::incoming::GuildCreate::Unavailable(_) => {
+                        "unavailable"
+                    }
+                })
+            );
+            queue.push(EventPriority::Normal, rec);
+        }
+        Event::GuildDelete(guild) => {
+            let rec = format!("GUILD_DELETE|{}", guild.id.get());
+            queue.push(EventPriority::Normal, rec);
+        }
+        Event::MemberAdd(m) => {
+            let rec = format!(
+                "GUILD_MEMBER_ADD|{}|{}|{}",
+                m.guild_id.get(),
+                m.user.id.get(),
+                encode_wire_field(&m.user.name)
+            );
+            queue.push(EventPriority::Normal, rec);
+        }
+        Event::MemberRemove(m) => {
+            let rec = format!(
+                "GUILD_MEMBER_REMOVE|{}|{}|{}",
+                m.guild_id.get(),
+                m.user.id.get(),
+                encode_wire_field(&m.user.name)
+            );
+            queue.push(EventPriority::Normal, rec);
+        }
+        Event::VoiceStateUpdate(v) => {
+            let ch = v
+                .channel_id
+                .map(|c| c.get().to_string())
+                .unwrap_or_else(|| "none".to_string());
+            let gid = v.guild_id.map(|g| g.get().to_string()).unwrap_or_default();
+            let rec = format!("VOICE_STATE_UPDATE|{gid}|{}|{ch}", v.user_id.get());
+            queue.push(EventPriority::Normal, rec);
+        }
+        _ => {}
+    }
+}

@@ -1,11 +1,10 @@
 /target/
 
-# Local agent instructions, prompts, and internal review notes
+# Local configuration and private notes
 AGENTS.md
-.agents/
-.claude/
-.codex/
-.gemini/
+.*/
+!.github/
+!.vscode/
 HANDOFF.md
 *-HANDOFF.md
 *PROMPT*.md

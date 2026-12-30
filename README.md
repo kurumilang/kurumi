@@ -19,6 +19,8 @@
 
 **Kurumi** is a statically typed, ahead-of-time compiled programming language that produces standalone Linux `x86-64` executables. It combines a small, semicolon-free syntax with checked integer arithmetic, explicit `Option` / `Result` error handling, and a tracing runtime.
 
+Project owner and maintainer: [@0xniri](https://github.com/0xniri).
+
 > **Status (`0.1.0-alpha.1`):** Pre-release Alpha. Official binary installers are not published yet; building from source on GNU/Linux `x86-64` is currently required. Features marked *Proposed* or *Planned* below are not yet available.
 
 ---

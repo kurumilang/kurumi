@@ -1,0 +1,221 @@
+// Type-safe Discord object models and handler contexts.
+// All Discord snowflake IDs are lossless UTF-8 strings (never f64).
+// Optional Discord fields use Option<str> rather than fake default placeholders.
+
+import std.bridge.call_int
+import std.bridge.call_str
+import std.json.escape as json_quote
+
+pub struct User {
+    pub id: str,
+    pub username: str,
+}
+
+pub struct Guild {
+    pub id: str,
+    pub name: Option<str>,
+}
+
+pub struct ReadyContext {
+    pub bot_name: str,
+    pub bot_id: str,
+    pub app_id: str,
+}
+
+pub struct MessageContext {
+    pub lib: int,
+    pub handle: int,
+    pub channel_id: str,
+    pub message_id: str,
+    pub author_id: str,
+    pub content: str,
+}
+
+impl MessageContext {
+    pub fn reply(self, text: str) -> Result<str, IoError> {
+        let ch = json_quote(self.channel_id)
+        let msg = json_quote(text)
+        let payload = f"{{\"channel_id\":{ch},\"content\":{msg}}}"
+        return call_str(self.lib, "discord_send_message_rich", self.handle, 0, payload)
+    }
+
+    pub fn edit(self, text: str) -> Result<int, IoError> {
+        let ch = json_quote(self.channel_id)
+        let mid = json_quote(self.message_id)
+        let msg = json_quote(text)
+        let payload = f"{{\"channel_id\":{ch},\"message_id\":{mid},\"content\":{msg}}}"
+        return call_int(self.lib, "discord_edit_message", self.handle, 0, payload)
+    }
+
+    pub fn delete(self) -> Result<int, IoError> {
+        let ch = json_quote(self.channel_id)
+        let mid = json_quote(self.message_id)
+        let payload = f"{{\"channel_id\":{ch},\"message_id\":{mid}}}"
+        return call_int(self.lib, "discord_delete_message", self.handle, 0, payload)
+    }
+}
+
+fn decode_wire(s: str) -> str {
+    let a = s.replace("%7C", "|")
+    let b = a.replace("%0D", "\r")
+    let c = b.replace("%0A", "\n")
+    let d = c.replace("%3B", ";")
+    let e = d.replace("%3D", "=")
+    return e.replace("%25", "%")
+}
+
+pub struct CommandContext {
+    pub lib: int,
+    pub handle: int,
+    pub interaction_id: str,
+    pub token: str,
+    pub command_name: str,
+    pub guild_id: Option<str>,
+    pub user: User,
+    pub options_raw: str,
+}
+
+impl CommandContext {
+    pub fn option(self, key: str) -> Option<str> {
+        if self.options_raw.is_empty() {
+            return None
+        }
+        let pairs = self.options_raw.split(";")
+        let prefix = f"{key}="
+        for pair in pairs {
+            if pair.starts_with(prefix) {
+                let raw = pair.substring(prefix.len(), pair.len())
+                return Some(decode_wire(raw))
+            }
+        }
+        return None
+    }
+
+    pub fn reply(self, text: str) -> Result<int, IoError> {
+        let id = json_quote(self.interaction_id)
+        let tok = json_quote(self.token)
+        let msg = json_quote(text)
+        let payload = f"{{\"interaction_id\":{id},\"token\":{tok},\"kind\":\"reply\",\"content\":{msg},\"ephemeral\":false}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+
+    pub fn reply_ephemeral(self, text: str) -> Result<int, IoError> {
+        let id = json_quote(self.interaction_id)
+        let tok = json_quote(self.token)
+        let msg = json_quote(text)
+        let payload = f"{{\"interaction_id\":{id},\"token\":{tok},\"kind\":\"reply\",\"content\":{msg},\"ephemeral\":true}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+
+    pub fn defer(self, ephemeral: bool) -> Result<int, IoError> {
+        let id = json_quote(self.interaction_id)
+        let tok = json_quote(self.token)
+        var eph = "false"
+        if ephemeral {
+            eph = "true"
+        }
+        let payload = f"{{\"interaction_id\":{id},\"token\":{tok},\"kind\":\"defer\",\"ephemeral\":{eph}}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+
+    pub fn edit_reply(self, text: str) -> Result<int, IoError> {
+        let id = json_quote(self.interaction_id)
+        let tok = json_quote(self.token)
+        let msg = json_quote(text)
+        let payload = f"{{\"interaction_id\":{id},\"token\":{tok},\"kind\":\"edit\",\"content\":{msg}}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+
+    pub fn delete_reply(self) -> Result<int, IoError> {
+        let id = json_quote(self.interaction_id)
+        let tok = json_quote(self.token)
+        let payload = f"{{\"interaction_id\":{id},\"token\":{tok},\"kind\":\"delete\"}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+
+    pub fn followup(self, text: str) -> Result<int, IoError> {
+        let id = json_quote(self.interaction_id)
+        let tok = json_quote(self.token)
+        let msg = json_quote(text)
+        let payload = f"{{\"interaction_id\":{id},\"token\":{tok},\"kind\":\"followup\",\"content\":{msg},\"ephemeral\":false}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+
+    pub fn followup_ephemeral(self, text: str) -> Result<int, IoError> {
+        let id = json_quote(self.interaction_id)
+        let tok = json_quote(self.token)
+        let msg = json_quote(text)
+        let payload = f"{{\"interaction_id\":{id},\"token\":{tok},\"kind\":\"followup\",\"content\":{msg},\"ephemeral\":true}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+}
+
+pub struct ComponentContext {
+    pub lib: int,
+    pub handle: int,
+    pub interaction_id: str,
+    pub token: str,
+    pub custom_id: str,
+    pub guild_id: Option<str>,
+    pub user: User,
+}
+
+impl ComponentContext {
+    pub fn reply(self, text: str) -> Result<int, IoError> {
+        let id = json_quote(self.interaction_id)
+        let tok = json_quote(self.token)
+        let msg = json_quote(text)
+        let payload = f"{{\"interaction_id\":{id},\"token\":{tok},\"kind\":\"reply\",\"content\":{msg},\"ephemeral\":false}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+
+    pub fn reply_ephemeral(self, text: str) -> Result<int, IoError> {
+        let id = json_quote(self.interaction_id)
+        let tok = json_quote(self.token)
+        let msg = json_quote(text)
+        let payload = f"{{\"interaction_id\":{id},\"token\":{tok},\"kind\":\"reply\",\"content\":{msg},\"ephemeral\":true}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+
+    pub fn defer(self, ephemeral: bool) -> Result<int, IoError> {
+        let id = json_quote(self.interaction_id)
+        let tok = json_quote(self.token)
+        var eph = "false"
+        if ephemeral {
+            eph = "true"
+        }
+        let payload = f"{{\"interaction_id\":{id},\"token\":{tok},\"kind\":\"defer\",\"ephemeral\":{eph}}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+
+    pub fn edit_reply(self, text: str) -> Result<int, IoError> {
+        let id = json_quote(self.interaction_id)
+        let tok = json_quote(self.token)
+        let msg = json_quote(text)
+        let payload = f"{{\"interaction_id\":{id},\"token\":{tok},\"kind\":\"edit\",\"content\":{msg}}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+
+    pub fn delete_reply(self) -> Result<int, IoError> {
+        let id = json_quote(self.interaction_id)
+        let tok = json_quote(self.token)
+        let payload = f"{{\"interaction_id\":{id},\"token\":{tok},\"kind\":\"delete\"}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+
+    pub fn followup(self, text: str) -> Result<int, IoError> {
+        let id = json_quote(self.interaction_id)
+        let tok = json_quote(self.token)
+        let msg = json_quote(text)
+        let payload = f"{{\"interaction_id\":{id},\"token\":{tok},\"kind\":\"followup\",\"content\":{msg},\"ephemeral\":false}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+
+    pub fn followup_ephemeral(self, text: str) -> Result<int, IoError> {
+        let id = json_quote(self.interaction_id)
+        let tok = json_quote(self.token)
+        let msg = json_quote(text)
+        let payload = f"{{\"interaction_id\":{id},\"token\":{tok},\"kind\":\"followup\",\"content\":{msg},\"ephemeral\":true}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+}

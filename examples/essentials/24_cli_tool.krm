@@ -1,0 +1,21 @@
+import std.env.args
+import std.env.get as env_get
+import std.path.file_name
+import std.process.output as proc_output
+
+fn main() {
+    let argv = args()
+    let prog = unwrap_or(file_name(argv[0]), argv[0])
+    let user = unwrap_or(env_get("USER"), "unknown")
+    print(f"Tool: {prog} (user={user})")
+
+    if argv.len() < 2 {
+        print("Pass a message argument to echo safely via std.process.output.")
+        return
+    }
+
+    let msg = argv[1]
+    let res = expect(proc_output("/bin/echo", [msg]), "failed to run /bin/echo")
+    print(f"Exit code: {res.0}")
+    print(f"Output: {res.1.trim()}")
+}

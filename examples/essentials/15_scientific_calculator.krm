@@ -1,0 +1,46 @@
+import std.math.E
+import std.math.PI
+import std.math.cos
+import std.math.exp
+import std.math.log
+import std.math.log10
+import std.math.pow
+import std.math.sin
+import std.math.sqrt
+import std.math.tan
+
+fn main() {
+    loop {
+        let fn_name = input("Fn (sqrt/pow/sin/cos/tan/log/log10/exp/pi/e/quit): ")
+        if fn_name == "quit" {
+            break
+        } else if fn_name == "pi" {
+            print(f"PI = {PI}")
+        } else if fn_name == "e" {
+            print(f"E = {E}")
+        } else if fn_name == "pow" {
+            let a = to_float(input("Base: "))
+            let b = to_float(input("Exp: "))
+            print(f"pow({a}, {b}) = {pow(a, b)}")
+        } else {
+            let x = to_float(input("X: "))
+            if fn_name == "sqrt" {
+                print(f"sqrt({x}) = {sqrt(x)}")
+            } else if fn_name == "sin" {
+                print(f"sin({x}) = {sin(x)}")
+            } else if fn_name == "cos" {
+                print(f"cos({x}) = {cos(x)}")
+            } else if fn_name == "tan" {
+                print(f"tan({x}) = {tan(x)}")
+            } else if fn_name == "log" {
+                print(f"log({x}) = {log(x)}")
+            } else if fn_name == "log10" {
+                print(f"log10({x}) = {log10(x)}")
+            } else if fn_name == "exp" {
+                print(f"exp({x}) = {exp(x)}")
+            } else {
+                print(f"Unknown function: {fn_name}")
+            }
+        }
+    }
+}

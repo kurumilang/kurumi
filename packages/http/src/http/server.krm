@@ -1,0 +1,145 @@
+// Pure-Kurumi HTTP/1.1 router and REST API server backed by crates/http-bridge.
+// All routing, path parameter extraction, query parsing, and handler dispatch happen in Kurumi.
+
+import std.bridge.call_str
+import std.bridge.close
+import std.bridge.open
+import std.json.escape as json_quote
+import std.json.get_int
+import std.json.get_str
+
+pub struct HttpRequest {
+    pub id: int,
+    pub method: str,
+    pub path: str,
+    pub query: str,
+    pub params: Map<str, str>,
+    pub body: str,
+}
+
+pub struct HttpResponse {
+    pub status: int,
+    pub content_type: str,
+    pub body: str,
+}
+
+impl HttpResponse {
+    pub fn text(status: int, body: str) -> HttpResponse {
+        return HttpResponse(status: status, content_type: "text/plain; charset=utf-8", body: body)
+    }
+
+    pub fn json(status: int, body: str) -> HttpResponse {
+        return HttpResponse(status: status, content_type: "application/json", body: body)
+    }
+
+    pub fn not_found() -> HttpResponse {
+        return HttpResponse(status: 404, content_type: "application/json", body: "{\"error\":\"not found\"}")
+    }
+}
+
+pub struct Route {
+    pub method: str,
+    pub pattern: str,
+    pub handler: fn(HttpRequest) -> HttpResponse,
+}
+
+pub struct HttpServer {
+    pub lib: int,
+    pub handle: int,
+    pub port: int,
+    pub routes: List<Route>,
+}
+
+fn match_pattern(pattern: str, path: str) -> Option<Map<str, str>> {
+    let p_segs = pattern.split("/")
+    let u_segs = path.split("/")
+    if p_segs.len() != u_segs.len() {
+        return None
+    }
+    var params: Map<str, str> = Map()
+    var i = 0
+    while i < p_segs.len() {
+        let ps = p_segs[i]
+        let us = u_segs[i]
+        if ps.starts_with(":") {
+            let key = ps.substring(1, ps.len())
+            params.insert(key, us)
+        } else if ps != us {
+            return None
+        }
+        i += 1
+    }
+    return Some(params)
+}
+
+impl HttpServer {
+    pub fn bind(bridge_path: str, port: int) -> Result<HttpServer, IoError> {
+        let lib = open(bridge_path)?
+        let raw = call_str(lib, "http_server_start", 0, port, "")?
+        let handle = get_int(raw, "handle")?
+        let bound_port = get_int(raw, "port")?
+        let routes: List<Route> = []
+        return Ok(HttpServer(lib: lib, handle: handle, port: bound_port, routes: routes))
+    }
+
+    pub fn route(self, method: str, pattern: str, handler: fn(HttpRequest) -> HttpResponse) {
+        var rs = self.routes
+        rs.push(Route(method: method, pattern: pattern, handler: handler))
+    }
+
+    pub fn get(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse) {
+        self.route("GET", pattern, handler)
+    }
+
+    pub fn post(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse) {
+        self.route("POST", pattern, handler)
+    }
+
+    pub fn delete(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse) {
+        self.route("DELETE", pattern, handler)
+    }
+
+    pub fn serve_once(self, timeout_ms: int) -> Result<bool, IoError> {
+        let raw = call_str(self.lib, "http_server_poll", self.handle, timeout_ms, "")?
+        if raw.is_empty() {
+            return Ok(false)
+        }
+        let req_id = get_int(raw, "id")?
+        let method = get_str(raw, "method")?
+        let path = get_str(raw, "path")?
+        let query = get_str(raw, "query")?
+        let body = get_str(raw, "body")?
+
+        var resp = HttpResponse.not_found()
+        var i = 0
+        while i < self.routes.len() {
+            let r = self.routes[i]
+            if r.method == method {
+                if let Some(params) = match_pattern(r.pattern, path) {
+                    let req = HttpRequest(
+                        id: req_id,
+                        method: method,
+                        path: path,
+                        query: query,
+                        params: params,
+                        body: body,
+                    )
+                    let h = r.handler
+                    resp = h(req)
+                    break
+                }
+            }
+            i += 1
+        }
+        let ct = json_quote(resp.content_type)
+        let rb = json_quote(resp.body)
+        let reply = f"{{\"status\":{resp.status},\"content_type\":{ct},\"body\":{rb}}}"
+        let _ = call_str(self.lib, "http_server_respond", self.handle, req_id, reply)?
+        return Ok(true)
+    }
+
+    pub fn close(self) -> Result<unit, IoError> {
+        let _ = call_str(self.lib, "http_server_stop", self.handle, 0, "")?
+        return close(self.lib)
+    }
+}

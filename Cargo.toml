@@ -1,5 +1,13 @@
 [workspace]
-members = ["crates/compiler", "crates/cli", "crates/native", "crates/runtime"]
+members = [
+    "crates/compiler",
+    "crates/cli",
+    "crates/native",
+    "crates/runtime",
+    "crates/discord-bridge",
+    "crates/http-bridge",
+    "crates/sqlite-bridge",
+]
 resolver = "3"
 
 [workspace.package]

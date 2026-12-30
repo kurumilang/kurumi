@@ -1,0 +1,53 @@
+// Parameterized SQLite3 database SDK for Kurumi (zero compiler special-casing).
+// Uses std.bridge (kr_bridge_v1) + crates/sqlite-bridge.
+// All query values are passed via structured JSON parameter arrays bound with sqlite3_bind_*.
+
+import std.bridge.call_int
+import std.bridge.call_str
+import std.bridge.close
+import std.bridge.open
+import std.json.escape as json_quote
+import std.json.get_int
+
+pub struct Database {
+    pub lib: int,
+    pub handle: int,
+}
+
+impl Database {
+    pub fn open(bridge_path: str, db_path: str) -> Result<Database, IoError> {
+        let lib = open(bridge_path)?
+        let handle = call_int(lib, "sqlite_open", 0, 0, db_path)?
+        return Ok(Database(lib: lib, handle: handle))
+    }
+
+    pub fn exec(self, sql: str, params_json: str) -> Result<int, IoError> {
+        let qsql = json_quote(sql)
+        let payload = f"{{\"sql\":{qsql},\"params\":{params_json}}}"
+        let raw = call_str(self.lib, "sqlite_exec", self.handle, 0, payload)?
+        return get_int(raw, "changes")
+    }
+
+    pub fn query_json(self, sql: str, params_json: str) -> Result<str, IoError> {
+        let qsql = json_quote(sql)
+        let payload = f"{{\"sql\":{qsql},\"params\":{params_json}}}"
+        return call_str(self.lib, "sqlite_query", self.handle, 0, payload)
+    }
+
+    pub fn begin(self) -> Result<int, IoError> {
+        return self.exec("BEGIN TRANSACTION", "[]")
+    }
+
+    pub fn commit(self) -> Result<int, IoError> {
+        return self.exec("COMMIT", "[]")
+    }
+
+    pub fn rollback(self) -> Result<int, IoError> {
+        return self.exec("ROLLBACK", "[]")
+    }
+
+    pub fn close(self) -> Result<unit, IoError> {
+        let _ = call_str(self.lib, "sqlite_close", self.handle, 0, "")?
+        return close(self.lib)
+    }
+}

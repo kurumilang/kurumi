@@ -1,0 +1,37 @@
+// Discord SDK core types, intent flags, and safe JSON serialization helpers.
+// All Discord snowflake IDs are represented as lossless UTF-8 strings (never f64).
+
+pub fn intent_default() -> int {
+    return 0
+}
+
+pub fn intent_message_content() -> int {
+    return 1
+}
+
+pub fn intent_guild_members() -> int {
+    return 2
+}
+
+pub fn intent_guild_voice_states() -> int {
+    return 4
+}
+
+pub fn json_escape(s: str) -> str {
+    let a = s.replace("\\", "\\\\")
+    let b = a.replace("\"", "\\\"")
+    let c = b.replace("\n", "\\n")
+    let d = c.replace("\r", "\\r")
+    return d.replace("\t", "\\t")
+}
+
+pub fn default_commands_json() -> str {
+    // Guild-scoped slash command bundle: /ping, /help, /echo, /userinfo, /serverinfo, /avatar
+    let ping = "{\"name\":\"ping\",\"description\":\"Check bot responsiveness\"}"
+    let help = "{\"name\":\"help\",\"description\":\"List available Kurumi bot commands\"}"
+    let echo = "{\"name\":\"echo\",\"description\":\"Echo back a message\",\"options\":[{\"name\":\"text\",\"description\":\"Text to repeat\",\"type\":\"string\",\"required\":true},{\"name\":\"ephemeral\",\"description\":\"Hide response\",\"type\":\"boolean\",\"required\":false}]}"
+    let userinfo = "{\"name\":\"userinfo\",\"description\":\"Show invoking user info\"}"
+    let serverinfo = "{\"name\":\"serverinfo\",\"description\":\"Show current server ID\"}"
+    let avatar = "{\"name\":\"avatar\",\"description\":\"Show avatar info for invoking user\"}"
+    return f"[{ping},{help},{echo},{userinfo},{serverinfo},{avatar}]"
+}
