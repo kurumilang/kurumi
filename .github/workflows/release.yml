@@ -6,7 +6,7 @@ on:
       phase:
         description: Select a single operation
         type: choice
-        options: [check, probe, sign]
+        options: [check, probe, sign, isolation]
         default: check
         required: true
       record:
@@ -40,6 +40,7 @@ jobs:
           APPROVAL: ${{ secrets.KURUMI_APPROVED_RUN }}
           TOKEN: ${{ github.token }}
           RECORD: ${{ inputs.record }}
+          ISOLATION: ${{ vars.KURUMI_ISOLATION_SHA256 }}
           PROBE_DIGEST: ${{ vars.KURUMI_PROBE_SHA256 }}
           PRODUCER_DIGEST: ${{ vars.KURUMI_PRODUCER_SHA256 }}
           EXPECTED: ${{ vars.KURUMI_RECORD_SHA256 }}
@@ -77,12 +78,20 @@ jobs:
                   and e["GITHUB_WORKFLOW_REF"] == workflow and e["GITHUB_WORKFLOW_SHA"] == commit,
                   "tag or workflow context")
           raw = e["RECORD"].encode("ascii")
-          require(sha(raw) == e["EXPECTED"], "missing or changed external record")
+          phase = e["PHASE"]
+          test = phase == "isolation"
+          if test:
+              require(e["GITHUB_JOB"] == "preflight" and not e["EXPECTED"]
+                      and not e["PROBE_DIGEST"] and not e.get("RUNNER_DEBUG")
+                      and not e.get("ACTIONS_ID_TOKEN_REQUEST_URL")
+                      and not e.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN"), "isolation scope")
+          else:
+              require(not e["ISOLATION"], "isolation pending")
+          require(sha(raw) == e["ISOLATION" if test else "EXPECTED"], "missing or changed external record")
           r = json.loads(raw)
           require(json.dumps(r, sort_keys=True, separators=(",", ":")).encode() == raw,
                   "noncanonical or duplicate fields")
-          phase = e["PHASE"]
-          require(phase in ("probe", "check", "sign") and r["phase"] == phase, "phase")
+          require(phase in ("probe", "check", "sign", "isolation") and r["phase"] == phase, "phase")
           require(type(r["expires"]) is int and time.time() < r["expires"], "stale record")
           if e["GITHUB_JOB"] == "preflight":
               require(not e.pop("APPROVAL"), "approval must be environment-only")
@@ -140,6 +149,14 @@ jobs:
               if e["GITHUB_JOB"] != "preflight":
                   with (Path(e["RUNNER_TEMP"]) / name).open("xb") as f:
                       f.write(data)
+
+          if test:
+              marker = r.get("marker_sha256")
+              require(isinstance(marker, str) and re.fullmatch("[0-9a-f]{64}", marker)
+                      and int(marker, 16) and r == dict(source, marker_sha256=marker)
+                      and r["expires"] <= time.time() + 1800, "invalid isolation record")
+              check_ref()
+              raise SystemExit(0)
 
           if phase == "probe":
               check_ref()
@@ -206,7 +223,14 @@ jobs:
           package, version = r.get("runner_gpg_package"), r.get("runner_gpg_version")
           require(isinstance(package, str) and re.fullmatch(r"[0-9][0-9a-zA-Z.+:~-]*", package)
                   and isinstance(version, str) and re.fullmatch(r"2\.4\.[0-9]+", version), "GnuPG package or version")
-          expected.update(transfer, compiler=v, manager=m, target=target,
+          launcher = r.get("launcher")
+          require(isinstance(launcher, list) and len(launcher) == 4
+                  and launcher[:2] == ["launcher", "kurumi-launch"]
+                  and type(launcher[2]) is int and 0 < launcher[2] <= 64 << 20
+                  and isinstance(launcher[3], str) and re.fullmatch("[0-9a-f]{64}", launcher[3])
+                  and int(launcher[3], 16) and isinstance(r["assets"], list)
+                  and len(r["assets"]) == 9 and launcher == r["assets"][8], "launcher approval")
+          expected.update(transfer, compiler=v, manager=m, target=target, launcher=launcher,
                           runner_gpg_package=package, runner_gpg_version=version)
           require(json.dumps(expected, sort_keys=True, separators=(",", ":")).encode() == raw,
                   "qualification tuple")
@@ -251,9 +275,53 @@ jobs:
           stage("sealed.py", opener)
           PY
 
+  # Only before probe acceptance, with no production credentials provisioned.
+  isolation:
+    needs: preflight
+    if: >-
+      inputs.phase == 'isolation' && github.event.repository.visibility == 'public' &&
+      github.repository == 'kurumilang/kurumi' && github.actor_id == '283932871' &&
+      github.triggering_actor == github.actor && github.run_attempt == '1' &&
+      github.ref == 'refs/tags/v0.1.0-alpha.1' && github.ref_protected &&
+      vars.KURUMI_ISOLATION_SHA256 != '' && vars.KURUMI_RECORD_SHA256 == '' &&
+      vars.KURUMI_PROBE_SHA256 == ''
+    environment: signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Check only the disposable marker
+        shell: bash
+        env:
+          SAMPLE: ${{ secrets.KURUMI_ISOLATION_MARKER }}
+          RECORD: ${{ inputs.record }}
+          EXPECTED: ${{ vars.KURUMI_ISOLATION_SHA256 }}
+        run: |
+          python3 -I - <<'PY'
+          import hashlib, hmac, json, os, re, time
+          e = os.environ
+          run, _, sample = e.pop("SAMPLE").partition(":")
+          raw = e["RECORD"].encode("ascii")
+          r = json.loads(raw)
+          if (e.get("RUNNER_DEBUG") or e.get("ACTIONS_ID_TOKEN_REQUEST_URL")
+                  or e.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+                  or run != e["GITHUB_RUN_ID"] or e["GITHUB_RUN_ATTEMPT"] != "1"
+                  or e["GITHUB_JOB"] != "isolation" or e["GITHUB_WORKFLOW_SHA"] != e["GITHUB_SHA"]
+                  or e["GITHUB_WORKFLOW_REF"] != "kurumilang/kurumi/.github/workflows/release.yml@" + e["GITHUB_REF"]
+                  or r["phase"] != "isolation"
+                  or hashlib.sha256(raw).hexdigest() != e["EXPECTED"]
+                  or r["commit"] != e["GITHUB_SHA"] or r["ref"] != e["GITHUB_REF"]
+                  or time.time() >= r["expires"] or not re.fullmatch("[0-9a-f]{64}", sample)
+                  or not hmac.compare_digest(hashlib.sha256(sample.encode()).hexdigest(), r["marker_sha256"])):
+              raise SystemExit("Isolation check failed")
+          print("Signing marker matched")
+          PY
+
   probe:
     needs: preflight
-    if: inputs.phase == 'probe' && github.event.repository.visibility == 'public'
+    if: >-
+      inputs.phase == 'probe' && github.event.repository.visibility == 'public' &&
+      vars.KURUMI_ISOLATION_SHA256 == '' && github.run_attempt == '1'
     environment: certificate-probe
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -286,7 +354,8 @@ jobs:
   sign:
     needs: preflight
     if: >-
-      inputs.phase == 'sign' && github.event.repository.visibility == 'public' &&
+      inputs.phase == 'sign' && vars.KURUMI_ISOLATION_SHA256 == '' &&
+      github.event.repository.visibility == 'public' &&
       github.repository == 'kurumilang/kurumi' && github.actor_id == '283932871' &&
       github.triggering_actor == github.actor && github.run_attempt == '1' &&
       github.ref == 'refs/tags/v0.1.0-alpha.1' && github.ref_protected
@@ -311,7 +380,7 @@ jobs:
           cd "$RUNNER_TEMP"
           exec python3 -I sealed.py check-runner
       - *cosign
-      - name: F4b sign only the three qualified inputs, never publish
+      - name: F4b sign only the four qualified inputs, never publish
         shell: bash
         env:
           ONE_TIME_KEY: ${{ secrets[format('KURUMI_KEY_{0}', github.run_id)] }}

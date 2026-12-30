@@ -43,11 +43,11 @@ Install the compiler separately from the same verified snapshot.
 
 Use the standalone `kurumi-manual` executable without installing or running Kurumiup. It shares the reviewed native validation and transaction code. It still requires the complete authenticated five-file snapshot as inert input. **The helper itself is outside that manifest.** Follow the [approved four-file architecture](MANUAL-DISTRIBUTION.md). A trusted external launcher must verify both detached signatures, all metadata and the exact immutable executable bytes before every launch. No qualified launcher or approved signed helper is available. Stop here until the PA-F gate passes.
 
-Keep the verified helper in a separate private directory for later operations. The examples below describe the intended arguments after external verification. Supply an absolute RELEASE_DIR. Never invoke the downloaded path directly.
+First authenticate the bootstrap, manifest and snapshot as above. Check the launcher size and SHA-256 against the independently approved record. Keep the launcher and its own bundle in LAUNCH_DIR and only the four helper files in HELPER_DIR. Both directories and RELEASE_DIR must be trusted absolute paths. From the private release directory, substitute the actual values below. Stop on any verification error. This route does not install Kurumiup.
 
 ~~~sh
-VERIFIED_HELPER install V --from RELEASE_DIR
-VERIFIED_HELPER current
+/bin/sh kurumiup-M.sh --launch LAUNCH_DIR HELPER_DIR install V --from RELEASE_DIR
+/bin/sh kurumiup-M.sh --launch LAUNCH_DIR HELPER_DIR current
 "$HOME/.local/kurumi-manual/bin/kurumi" version
 ~~~
 
@@ -73,7 +73,7 @@ For persistence, review and add the appropriate line yourself to ~/.bashrc, ~/.z
 
 ## Selection, recovery and removal
 
-Use the verified `kurumiup` or pass the same arguments to the external launcher for the standalone route. VERIFIED_HELPER denotes an immutable verified handoff, never a path lookup.
+Use the verified `kurumiup` or pass the same arguments to the external launcher for the standalone route.
 
 | Operation | Effect |
 |---|---|
@@ -82,6 +82,8 @@ Use the verified `kurumiup` or pass the same arguments to the external launcher 
 | `update NEW --from DIR` | Authenticate a newer release and switch. Retain the prior version. |
 | `default NEW`, `rollback OLD` | Reverify an installed selection. Explicit rollback is required for a downgrade. |
 | `uninstall V` | Switch first if alternatives exist. Final removal detaches only the owned compiler link. Receipts remain. |
+
+Alpha.1 binds a single approved version and source commit. Rollback accepts only an explicitly selected, already installed, older toolchain that still passes the current signature, version, commit, file and executable checks. An earlier signed build outside policy is ineligible. There is no second production version for Alpha.1. Never install an old trust root or lower a TUF metadata floor to change toolchains.
 
 After interruption preserve the store and run doctor. Resolve permission or space failures before retrying a trusted mutation. Do not delete a journal or force a symlink. Inspect retained partial staging separately. A failed post-commit cleanup can leave a committed selection.
 

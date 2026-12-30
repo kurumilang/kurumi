@@ -245,8 +245,18 @@ fn sealed(path: &Path, size: u64, hash: &str) -> Check<File> {
     Ok(file)
 }
 
-pub fn local(source: &Path, version: &str) -> Check<VerifiedRelease> {
+// Package selection and receipt reactivation share the same fixed authority.
+// A local rollback cannot select a different trust root or release policy.
+fn approved_release(version: &str) -> Check<&'static Policy> {
     let p = policy::production()?;
+    if p.version != version {
+        return Err("release version differs from approved selection");
+    }
+    Ok(p)
+}
+
+pub fn local(source: &Path, version: &str) -> Check<VerifiedRelease> {
+    let p = approved_release(version)?;
     if !cfg!(all(
         target_os = "linux",
         target_arch = "x86_64",
@@ -334,7 +344,11 @@ pub(crate) fn recheck(path: &Path, version: &str) -> Check<Vec<release::Member>>
     receipt(
         path,
         version,
-        Some((policy::production()?, Path::new(VERIFIER), Path::new(ROOT))),
+        Some((
+            approved_release(version)?,
+            Path::new(VERIFIER),
+            Path::new(ROOT),
+        )),
     )
 }
 

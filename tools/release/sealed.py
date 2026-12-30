@@ -27,6 +27,7 @@ H = f"kurumi-manual-{M}-{T}"
 NAMES = ["release.v1", f"kurumiup-{M}.sh", f"kurumiup-{M}-{T}",
          f"kurumi-{V}-source.tar.gz", f"kurumi-{V}-{T}.tar.gz",
          "SHA256SUMS", H, H + ".release.v1", "kurumi-launch"]
+SIGNED = ("SHA256SUMS", H, H + ".release.v1", "kurumi-launch")
 ROLES = "descriptor bootstrap manager source binary checksums helper helper-metadata launcher".split()
 LIMITS = [512, 64, 65536, 65536, 131072, 4, 65536, 4, 65536]
 PROBE = {"probe.txt": b"kurumi-encrypted-transfer-test-v1\n"}
@@ -130,6 +131,9 @@ def validate(files, record):
         require(0 < len(data) <= cap * 1024)
         rows.append([role, name, len(data), sha(data)])
     require(canonical(rows) == canonical(record["assets"]))
+    launcher = files["kurumi-launch"]
+    pin = f"\nlauncher_size={len(launcher)}\nlauncher_sha='{sha(launcher)}'\n".encode()
+    require(files[NAMES[1]].count(pin) == 1)
     checks = "".join(f"{h}  {n}\n" for _, n, _, h in rows[:5])
     header = f"kurumi-release-v1\n{V}\n{M}\n{T}\n{record['commit']}\n"
     header += "".join(f"{size} {n}\n" for _, n, size, _ in rows[1:5])
@@ -200,7 +204,11 @@ def prepare(source, expected, dest, test=False):
         raw = (source / "approved.json").read_bytes()
         record = json.loads(raw)
         require(sha(raw) == expected and canonical(record) == raw
-                and set(record) == {"assets", "commit", "expires"})
+                and set(record) == {"assets", "commit", "expires", "launcher"})
+        # The owner's additional approval belongs to check/sign, not the producer tuple.
+        assets = record["assets"]
+        require(isinstance(assets, list) and len(assets) == len(NAMES)
+                and canonical(record.pop("launcher")) == canonical(assets[8]))
         files = {}
         for root in (source / "a", source / "b"):
             require(root.resolve() == root and sorted(p.name for p in root.iterdir()) == sorted(NAMES))
@@ -265,9 +273,12 @@ def sign():
     require(sha(Path(__file__).read_bytes()) == r["opener_sha256"])
     files = unseal(Path("sealed.gpg").read_bytes(), key, r, pin)
     del key
+    launcher = files["kurumi-launch"]
+    require(canonical(r.get("launcher")) == canonical(
+        ["launcher", "kurumi-launch", len(launcher), sha(launcher)]))
     bundles = []
     with tempfile.TemporaryDirectory(dir="/dev/shm") as tmp:
-        for name in (NAMES[5], H, NAMES[7]):
+        for name in SIGNED:
             require(time.time() < min(r["until"], r["expires"]))
             path = Path(tmp) / name
             path.write_bytes(files[name])
@@ -277,7 +288,10 @@ def sign():
                                   stderr=subprocess.DEVNULL, timeout=120)
             require(proc.returncode == 0 and 0 < bundle.stat().st_size <= 1048576)
             data = bundle.read_bytes()
-            digest = json.loads(data)["messageSignature"]["messageDigest"]
+            path.unlink()
+            message = json.loads(data)["messageSignature"]
+            require(base64.b64decode(message["signature"], validate=True))
+            digest = message["messageDigest"]
             require(digest["algorithm"] == "SHA2_256" and
                     base64.b64decode(digest["digest"], validate=True) == hashlib.sha256(files[name]).digest())
             bundles.append((name, sha(files[name]), data))

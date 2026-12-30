@@ -14,6 +14,8 @@ expires=0
 cosign_sha='51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe'
 root_sha='6494e21ea73fa7ee769f85f57d5a3e6a08725eae1e38c755fc3517c9e6bc0b66'
 commit=''
+launcher_size=0
+launcher_sha=''
 version=''
 manager='0.1.0-alpha.1'
 target='x86_64-unknown-linux-gnu'
@@ -23,13 +25,21 @@ root=/etc/kurumiup/trusted_root.json
 fail() { printf 'kurumiup: error [4]: %s\nCheck the approved offline release and trust policy.\n' "$1" >&2; exit 4; }
 quiet=0
 plain=0
-for opt do
-    case "$opt:$quiet:$plain" in
-        --quiet:0:*) quiet=1 ;;
-        --no-color:*:0) plain=1 ;;
-        *) printf 'Usage: bootstrap.sh [--quiet] [--no-color]\n' >&2; exit 2 ;;
-    esac
-done
+launch_dir=
+if [ "${1-}" = --launch ]; then
+    test "$#" -ge 3 || fail 'expected launcher and helper directories'
+    case "$2" in /*) launch_dir=$2 ;; *) fail 'use an absolute launcher directory' ;; esac
+    case "$3" in /*) ;; *) fail 'use an absolute helper directory' ;; esac
+    shift 2
+else
+    for opt do
+        case "$opt:$quiet:$plain" in
+            --quiet:0:*) quiet=1 ;;
+            --no-color:*:0) plain=1 ;;
+            *) printf 'Usage: bootstrap.sh [--quiet] [--no-color]\n' >&2; exit 2 ;;
+        esac
+    done
+fi
 status() { if [ "$quiet" = 0 ]; then printf '%s\n' "$1" >&2; fi; }
 for pin in "$issuer" "$identity"; do
     case "$pin" in *[!a-zA-Z0-9:/._@-]*) fail 'invalid trust pin';; esac
@@ -114,6 +124,27 @@ expected_hash=$(digest header)
 actual_hash=$(digest received)
 test "$expected_hash" = "$actual_hash" || fail 'release metadata mismatch'
 check_window
+if [ -n "$launch_dir" ]; then
+    # These pins are in the already authenticated, manifest-listed script.
+    test "$launcher_size" -gt 0 && test "$launcher_size" -le 67108864 ||
+        fail 'invalid launcher selection'
+    copy "$launch_dir/kurumi-launch" launcher "$launcher_size"
+    copy "$launch_dir/kurumi-launch.sigstore.json" launcher.sigstore.json 1048576
+    test "$(stat -c %s launcher)" = "$launcher_size" || fail 'launcher length mismatch'
+    chmod 500 launcher
+    exec 3<launcher
+    rm -- launcher
+    test "$(digest /proc/self/fd/3)" = "$launcher_sha" || fail 'launcher digest mismatch'
+    env -i HOME="$scratch" TMPDIR="$scratch" "$verifier" verify-blob --offline --new-bundle-format \
+        --timeout 20s --trusted-root trusted_root.json --bundle launcher.sigstore.json \
+        --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" /proc/self/fd/0 \
+        <&3 >/dev/null 2>&1 || fail 'launcher authentication failed'
+    check_window
+    # No pathname lookup in the download directory after verification.
+    env -i HOME="$HOME" XDG_DATA_HOME="${XDG_DATA_HOME-}" PATH="$user_path" \
+        TERM="${TERM-}" COLUMNS="${COLUMNS-}" LC_ALL=C /proc/self/fd/3 "$@"
+    exit "$?"
+fi
 chmod 700 "$elf"
 # Preserve the user's launcher resolution for conflict checks only.
 status 'Payload checks complete. Starting native verification.'

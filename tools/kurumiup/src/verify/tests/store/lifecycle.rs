@@ -2,12 +2,40 @@ use super::*;
 use crate::release::Member;
 use crate::store::lifecycle::{FAULT, Store};
 use std::os::unix::fs::DirBuilderExt;
-const A: &str = VERSION;
-const B: &str = "0.1.0-alpha.2";
+// Test-only allowlist. The mock checks identity and manifest binding, not cryptography.
+const A: &str = "0.1.0-fixture.1";
+const B: &str = "0.1.0-fixture.2";
 
-fn package(v: &str) -> VerifiedRelease {
+fn selected(v: &str) -> Check<Fixture> {
+    let (identity, commit) = match v {
+        A => (
+            "https://fixture.invalid/one",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        ),
+        B => (
+            "https://fixture.invalid/two",
+            "cccccccccccccccccccccccccccccccccccccccc",
+        ),
+        _ => return Err("unapproved fixture"),
+    };
     let mut f = Fixture::new();
     f.policy.version = v.to_owned().into();
+    f.policy.commit = commit;
+    f.policy.identity = identity;
+    let stub = fs::read_to_string(&f.verifier)
+        .unwrap()
+        .replace(ID, identity)
+        .replace(
+            "= accept",
+            &format!(r#"= "{identity} $(/usr/bin/sha256sum < SHA256SUMS)""#),
+        );
+    fs::write(&f.verifier, stub).unwrap();
+    f.policy.cosign_sha256 = digest(&f.verifier).into();
+    Ok(f)
+}
+
+fn fixture_package(v: &str) -> Fixture {
+    let f = selected(v).unwrap();
     let (raw, list) = sample_for(v);
     let data = gzip(&raw);
     let names = release::names(v);
@@ -19,6 +47,7 @@ fn package(v: &str) -> VerifiedRelease {
     let r = fs::read_to_string(&path)
         .unwrap()
         .replacen(VERSION, v, 1)
+        .replace(&"a".repeat(40), f.policy.commit)
         .replace(&old[3], &names[3])
         .replace(&old[4], &names[4]);
     let before = r.split_once("binary ").unwrap().0;
@@ -32,12 +61,25 @@ fn package(v: &str) -> VerifiedRelease {
         manifest.push_str(&format!("{}  {n}\n", digest(&f.dir.0.join(&n))))
     }
     fs::write(f.dir.0.join(MANIFEST), manifest).unwrap();
+    fs::write(
+        f.dir.0.join(BUNDLE),
+        format!(
+            "{} {}  -",
+            f.policy.identity,
+            digest(&f.dir.0.join(MANIFEST))
+        ),
+    )
+    .unwrap();
+    f
+}
+
+fn package(v: &str) -> VerifiedRelease {
+    let f = fixture_package(v);
     verify(&f.dir.0, v, &f.policy, &f.verifier, &f.root).unwrap()
 }
 
 fn auth(path: &Path, v: &str) -> Check<Vec<Member>> {
-    let mut f = Fixture::new();
-    f.policy.version = v.to_owned().into();
+    let f = selected(v)?;
     receipt(path, v, Some((&f.policy, &f.verifier, &f.root)))
 }
 fn probe(p: &Path, _: &str) -> Check<()> {
@@ -363,4 +405,50 @@ fn e6_early_stage_failure() {
         s.change("update", B, Some(package(B))).unwrap();
         active(&d.0, B);
     }
+}
+
+#[test]
+fn rollback_requires_a_preinstalled_trusted_pair() {
+    let d = init();
+    let s = open(&d.0).unwrap();
+    s.change("update", B, Some(package(B))).unwrap();
+    assert!(selected(VERSION).is_err());
+    assert!(selected("0.0.1").is_err());
+    assert!(s.change("rollback", A, Some(package(A))).is_err());
+    assert!(s.change("rollback", "0.0.1", None).is_err());
+    let path = d.0.join("receipts").join(A);
+    let mut old = selected(A).unwrap();
+    old.policy.commit = selected(B).unwrap().policy.commit;
+    assert!(receipt(&path, A, Some((&old.policy, &old.verifier, &old.root))).is_err());
+    old.policy.commit = selected(A).unwrap().policy.commit;
+    old.policy.expires = 1;
+    assert!(receipt(&path, A, Some((&old.policy, &old.verifier, &old.root))).is_err());
+    let bundle = path.join(BUNDLE);
+    let original = fs::read(&bundle).unwrap();
+    fs::remove_file(&bundle).unwrap();
+    assert!(s.change("rollback", A, None).is_err());
+    fs::write(
+        &bundle,
+        fs::read(d.0.join("receipts").join(B).join(BUNDLE)).unwrap(),
+    )
+    .unwrap();
+    fs::set_permissions(&bundle, fs::Permissions::from_mode(0o400)).unwrap();
+    assert!(s.change("rollback", A, None).is_err());
+    active(&d.0, B);
+    fs::remove_file(&bundle).unwrap();
+    fs::write(&bundle, original).unwrap();
+    fs::set_permissions(&bundle, fs::Permissions::from_mode(0o400)).unwrap();
+    s.change("rollback", A, None).unwrap();
+    active(&d.0, A);
+}
+
+#[test]
+fn unauthorized_or_unsigned_older_package_is_never_admitted() {
+    let old = fixture_package(A);
+    let current = selected(B).unwrap();
+    let check = |v, p: &Fixture| verify(&old.dir.0, v, &p.policy, &p.verifier, &p.root);
+    assert!(check(A, &current).is_err());
+    assert!(check("0.0.1", &old).is_err());
+    fs::remove_file(old.dir.0.join(BUNDLE)).unwrap();
+    assert!(check(A, &old).is_err());
 }

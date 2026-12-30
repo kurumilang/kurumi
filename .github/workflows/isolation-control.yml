@@ -1,0 +1,46 @@
+name: Kurumi isolation control
+# No environment. Dispatch on the same protected tag while the marker exists.
+on:
+  workflow_dispatch:
+    inputs:
+      record:
+        description: The same canonical isolation record, without the marker
+        type: string
+        required: true
+
+permissions: {}
+jobs:
+  isolation-control:
+    if: >-
+      github.event.repository.visibility == 'public' &&
+      github.repository == 'kurumilang/kurumi' && github.repository_id == '1505778230' &&
+      github.actor_id == '283932871' && github.triggering_actor == github.actor &&
+      github.run_attempt == '1' && github.ref == 'refs/tags/v0.1.0-alpha.1' &&
+      github.ref_protected && vars.KURUMI_ISOLATION_SHA256 != '' &&
+      vars.KURUMI_RECORD_SHA256 == '' && vars.KURUMI_PROBE_SHA256 == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Reject marker access outside signing
+        shell: bash
+        env:
+          PRESENT: ${{ secrets.KURUMI_ISOLATION_MARKER != '' }}
+          RECORD: ${{ inputs.record }}
+          EXPECTED: ${{ vars.KURUMI_ISOLATION_SHA256 }}
+        run: |
+          python3 -I - <<'PY'
+          import hashlib, json, os, time
+          e = os.environ
+          raw = e["RECORD"].encode("ascii")
+          r = json.loads(raw)
+          if (e["PRESENT"] != "false" or e.get("RUNNER_DEBUG") or e.get("ACTIONS_ID_TOKEN_REQUEST_URL")
+                  or e.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN") or e["GITHUB_RUN_ATTEMPT"] != "1"
+                  or e["GITHUB_JOB"] != "isolation-control" or e["GITHUB_WORKFLOW_SHA"] != e["GITHUB_SHA"]
+                  or e["GITHUB_WORKFLOW_REF"] != "kurumilang/kurumi/.github/workflows/isolation-control.yml@" + e["GITHUB_REF"]
+                  or hashlib.sha256(raw).hexdigest() != e["EXPECTED"] or r["phase"] != "isolation"
+                  or r["commit"] != e["GITHUB_SHA"] or r["ref"] != e["GITHUB_REF"]
+                  or type(r["expires"]) is not int or not time.time() < r["expires"] <= time.time() + 1800):
+              raise SystemExit("Isolation control failed")
+          print("Sibling marker absent")
+          PY

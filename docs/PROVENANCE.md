@@ -133,6 +133,8 @@ AI-generated specifications, analysis, documentation and future code must not be
 | 2026-12-21 | PA-F1 preparation | Niri (@notniri) and OpenAI Codex | Niri (@notniri) accepted the inventory, Jammy toolchain, manager Alpha version, keyless approach, workflow name and issuer. Codex updated manager version metadata and fixtures, checked four targeted cases and reviewed published Cosign references. No verifier execution or root acquisition. |
 | 2026-12-21 | PA-F1 lab | Niri (@notniri) and OpenAI Codex | Niri (@notniri) authorized isolated preparation. Codex added the disabled launcher, linker driver and collector, checked cached evidence and recorded [limits](PA-F1-lab.md). No F2 or release approval. |
 | 2026-12-21 | PA-F1 network decision | Niri (@notniri) and OpenAI Codex | Niri (@notniri) accepted the network and corrected upstream verification evidence technically. Codex recorded the [pending decisions](PA-F1-decision.md) and unstaged scope. |
+| 2026-12-30 | PA-F4a isolation candidate | Niri and OpenAI Codex | Niri authorized local preparation. Codex added the [disposable marker checks](../tools/release/README.md#disposable-signing-marker) and exercised the workflow code offline with temporary values and simulated API responses. Hosted isolation remains unverified. |
+| 2026-12-30 | PA-F4a launcher and rollback candidate | Niri and OpenAI Codex | Niri authorized local implementation and commit. Codex added the fourth signature path, offline verification, first-use checks, a two-version test fixture and [tool notices](../THIRD-PARTY-NOTICES.md#installation-tools). Local tests used simulated Sigstore and GitHub responses. No actual signatures, legal acceptance or hosted isolation evidence. |
 
 ## Experimental evidence
 

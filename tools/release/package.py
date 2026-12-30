@@ -50,6 +50,11 @@ def archive(kind, root, members, epoch, image):
 
 
 def package(commit, epoch, expiry, files, bootstrap, inventories, image=None):
+    # Both Jammy roots bind their own final launcher before hashing the bootstrap.
+    launcher = files["kurumi-launch"]
+    pin = b"\nlauncher_size=0\nlauncher_sha=''\n"
+    require(bootstrap.count(pin) == 1 and 0 < len(launcher) <= 64 << 20, "launcher binding")
+    bootstrap = bootstrap.replace(pin, f"\nlauncher_size={len(launcher)}\nlauncher_sha='{sha(launcher)}'\n".encode())
     assets = {f"kurumiup-{M}.sh": bootstrap, f"kurumiup-{M}-{TARGET}": files["kurumiup"]}
     rows = ""
     require(sum(map(len, inventories.values())) <= 2048 and

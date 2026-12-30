@@ -1,4 +1,12 @@
-# Kurumi · PA-F1 decision pending · freeze pending
+# Kurumi · PA-F4a release candidate
+
+Local branch based on frozen commit `0d1ca85097fcf118c886015242aa3da5bbb64fd4`. Keep the accepted compiler proofs and the previous wrong-ref denial in their original scope. The [disposable marker](../tools/release/README.md#disposable-signing-marker) needs live authorization and evidence. The producer stays secret-free. No merge, replacement freeze, tag or release authorization follows from local tests.
+
+The owner authorized a fourth detached signature for kurumi-launch in the same job and a controlled rollback pair for Alpha.1 qualification. No live signing permission follows. [Offline verification](../tools/release/README.md#offline-bundle-gate) requires all four bundles. The script pins the launcher after both tool builds. Keep the independently authenticated bootstrap, external verifier, approved root and launcher delivery requirements. No test fixture can authorize a production rollback.
+
+Before the next freeze, include all four workflows, installer sources, updated notices, packaging and verifier recipes in provenance. Bind the final merged identity and check time-sensitive trust and budget again. Use the [release sequence](PA-F.md) for the probe, independent builds, fresh maps, actual license review, signing, clean-host evidence and owner decision. Preserve the old evidence on failure and check live state before resuming. No automatic retries.
+
+## Historical PA-F1 handoff
 
 **Accepted · F1-01 private transfer accepted by owner, 2026-12-26.** Private main at `f119060903dbac6bc9fa4d4bd20a656bc6e06156`. Workflow 469363346, run 51990732890, owner-reported job 160748124746 (ID absent from saved log), artifact 17928827299. The runner receipt, downloaded 408-byte ZIP and two exact inert files agree. SHA-256 `3793ba474e927dca398f99edb4ff1fe3547e73d89550c6a73a830513c1165b44`. Saved logs confirm the pinned upload action and read-only Actions, Contents and Metadata. Cleanup recorded for both temporary variables. Private evidence manifest `PRIVATE-TRANSFER.sha256` digest `a3e70839b87d25523bb9f34843c22de3a6fb0e0406de189e8c433cd6f281349b`. No live re-query.
 
