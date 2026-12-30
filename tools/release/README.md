@@ -130,3 +130,15 @@ Mount the reviewed tools/release directory read-only at /inputs/release. Use its
 3. On the offline host, use `python3 -B tools/release/prepare.py launcher C APPROVED_SHA RUN` with the corresponding host root. This regenerates sources from C and binds only that run's helper. Jammy has no Python. Resume the same isolated root with `env -i /bin/sh /inputs/release/manager.sh RUN EPOCH C APPROVED_SHA launcher`. Keep caches private to each root. Never overlay one build on another.
 4. Record RUN/roles.tsv with role, actual absolute linker output and exact absolute host-side RUN/bin/ROLE separated by tabs for kurumi, kurumiup, kurumi-manual and kurumi-launch. Invoke `python3 -B tools/release/package.py C APPROVED_SHA LEFT RIGHT NEW_DEST JAMMY_ROOT` from clean C. Supply an independently verified read-only Jammy root. The host coordinates packaging via unshare and bwrap, while pinned Jammy tar and gzip process the staged files. No fallback to host tools in pair(). Require matched.sha256 and both map reports. The source list is compiler-only. Reconcile separate tool redistribution obligations and notices under PA-004.
 5. Complete all deferred F2/F3 tests on the exact bytes. Preserve both outputs and qualify the exact encrypted transfer. F4b requires fresh authorization. Keep the signed set for MEDIUM-1/2/3. Do not publish on workflow success alone.
+
+## Source and dependency checks
+
+PR verification runs two offline checks. `test_source.py` checks the explicit source inventory, builds two archives from differently ordered inputs and reads the extracted Cargo workspace. This checks archive consistency with the host tools. The pinned release environment must still reproduce the final binaries and archives. `test_scan.py` checks the scanner report rules against fixtures.
+
+For a dependency check, supply independently verified cargo-audit and OSV-Scanner binaries and a new private output directory outside the repository. Run from the repository root in a disposable environment with Python 3.11 or newer.
+
+```sh
+python3 -B tools/release/scan.py /path/to/cargo-audit /path/to/osv-scanner /path/to/new-evidence
+```
+
+The scanners use a fresh home directory. OSV downloads its crates.io database, then scans both locks offline. The check compares every registry name and version, verifies RustSec dependency counts and rejects warnings, exclusions and findings. A RustSec revision older than seven days requires investigation. Review the saved diagnostics and database timestamps, verify the OSV archive against upstream metadata and run the [positive control](../../docs/PA-B.md) before release. A passing development scan covers only the recorded lockfiles.
