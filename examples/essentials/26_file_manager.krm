@@ -1,0 +1,38 @@
+import std.fs.copy
+import std.fs.create_dir
+import std.fs.exists
+import std.fs.is_dir
+import std.fs.is_file
+import std.fs.list_dir
+import std.fs.read_text
+import std.fs.remove_file
+import std.fs.rename
+import std.fs.write_text
+import std.path.canonicalize
+import std.path.join
+import std.path.normalize
+
+fn main() {
+    let root = normalize("/tmp/kurumi_fm_demo/./sub/..")
+    if !exists(root) {
+        expect(create_dir(root), "mkdir failed")
+    }
+    let a = join(root, "draft.txt")
+    let b = join(root, "backup.txt")
+    let c = join(root, "final.txt")
+
+    expect(write_text(a, "Kurumi file manager demo\n"), "write failed")
+    expect(copy(a, b), "copy failed")
+    expect(rename(b, c), "rename failed")
+
+    let real_root = expect(canonicalize(root), "canonicalize failed")
+    print(f"Workspace: {real_root} (dir={is_dir(real_root)})")
+    for entry in expect(list_dir(root), "list_dir failed") {
+        let full = join(root, entry)
+        print(f"  {entry} (file={is_file(full)})")
+    }
+    print(f"Final content: {expect(read_text(c), "read failed").trim()}")
+
+    expect(remove_file(a), "remove draft failed")
+    expect(remove_file(c), "remove final failed")
+}

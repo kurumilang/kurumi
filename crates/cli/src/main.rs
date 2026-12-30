@@ -2,23 +2,95 @@
 
 mod build;
 mod format;
+mod manifest;
 mod sources;
 mod staging;
 
 use kurumi_compiler::{MAX_BYTES, check_project, escape, parse};
 use std::{
     env,
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     path::Path,
     process::ExitCode,
 };
 
-const USAGE:&str="Usage: kurumi version | kurumi check FILE.krm | kurumi fmt [--check] FILE.krm | kurumi build [--release] FILE.krm | kurumi run FILE.krm
+const USAGE: &str = "Usage: kurumi [--version | -V | version] | kurumi help [COMMAND] | kurumi init DIR | kurumi add NAME --path DIR | kurumi remove NAME | kurumi tree | kurumi clean | kurumi test [DIR] | kurumi check [--format=json] [FILE.krm] | kurumi fmt [--check] FILE.krm | kurumi build [--release] [FILE.krm] | kurumi run [FILE.krm]
 check validates syntax and semantics. fmt formats in place unless --check is set. build writes a new sibling executable. run builds and runs a temporary executable.";
+
+fn use_color() -> bool {
+    io::stderr().is_terminal()
+        && env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
+        && env::var_os("TERM").is_none_or(|v| v != "dumb")
+}
+
+fn colorize_diagnostic(rendered: &str) -> String {
+    let mut out = String::with_capacity(rendered.len() + 64);
+    for line in rendered.split_inclusive('\n') {
+        if let Some(rest) = line.strip_prefix("error[")
+            && let Some((code, tail)) = rest.split_once("]: ")
+        {
+            out.push_str("\x1b[1;31merror[");
+            out.push_str(code);
+            out.push_str("]\x1b[0m: \x1b[1m");
+            out.push_str(tail.trim_end_matches('\n'));
+            out.push_str("\x1b[0m\n");
+        } else if let Some(rest) = line.strip_prefix(" --> ") {
+            out.push_str(" \x1b[1;34m-->\x1b[0m ");
+            out.push_str(rest);
+        } else if let Some(rest) = line.strip_prefix("   = ") {
+            out.push_str("   \x1b[1;36m=\x1b[0m ");
+            out.push_str(rest);
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
+}
 
 fn usage(message: &str) -> io::Result<u8> {
     writeln!(io::stderr(), "error: {message}\n{USAGE}")?;
     Ok(2)
+}
+
+fn command_help(subcommand: Option<&str>) -> io::Result<u8> {
+    let text = match subcommand {
+        Some("version") => {
+            "Usage: kurumi version | kurumi --version | kurumi -V\nPrint compiler version information."
+        }
+        Some("check") => {
+            "Usage: kurumi check FILE.krm\nValidate syntax and semantics without emitting an executable."
+        }
+        Some("fmt") => {
+            "Usage: kurumi fmt [--check] FILE.krm\nFormat FILE.krm in place, or verify formatting when --check is set."
+        }
+        Some("build") => {
+            "Usage: kurumi build [--release] FILE.krm\nCompile FILE.krm to a new sibling native executable."
+        }
+        Some("run") => {
+            "Usage: kurumi run [FILE.krm]\nCompile FILE.krm (or kurumi.toml entry) to a temporary executable and run it."
+        }
+        Some("init") => {
+            "Usage: kurumi init DIR\nCreate a new Kurumi project with kurumi.toml and src/main.krm."
+        }
+        Some("add") => {
+            "Usage: kurumi add NAME --path DIR\nAdd a local package dependency to kurumi.toml and update kurumi.lock."
+        }
+        Some("remove") => {
+            "Usage: kurumi remove NAME\nRemove a dependency from kurumi.toml and update kurumi.lock."
+        }
+        Some("tree") => {
+            "Usage: kurumi tree\nDisplay resolved project dependencies and native ABI metadata."
+        }
+        Some("clean") => {
+            "Usage: kurumi clean\nRemove built native artifacts for the current Kurumi project."
+        }
+        Some("test") => {
+            "Usage: kurumi test [DIR]\nDiscover and execute *_test.krm native test programs."
+        }
+        _ => return usage("unknown command"),
+    };
+    writeln!(io::stdout(), "{text}")?;
+    Ok(0)
 }
 
 fn run() -> io::Result<u8> {
@@ -28,7 +100,7 @@ fn run() -> io::Result<u8> {
     };
     let mut file = args.next();
     let command = match cmd.to_str() {
-        Some("version") if file.is_none() => {
+        Some("version" | "--version" | "-V") if file.is_none() => {
             writeln!(
                 io::stdout(),
                 "kurumi {} (native Linux x86-64)",
@@ -36,26 +108,95 @@ fn run() -> io::Result<u8> {
             )?;
             return Ok(0);
         }
-        Some("-h" | "--help") if file.is_none() => {
+        Some("-h" | "--help" | "help") if file.is_none() => {
             writeln!(io::stdout(), "{USAGE}")?;
             return Ok(0);
         }
-        Some("version" | "-h" | "--help") => return usage("unexpected arguments"),
+        Some("help") => {
+            if args.next().is_some() {
+                return usage("unexpected arguments");
+            }
+            return command_help(file.as_deref().and_then(|s| s.to_str()));
+        }
+        Some("version" | "--version" | "-V" | "-h" | "--help") => {
+            return usage("unexpected arguments");
+        }
+        Some("init") => {
+            let Some(dir) = file else {
+                return usage("missing project directory");
+            };
+            if args.next().is_some() {
+                return usage("unexpected arguments");
+            }
+            return manifest::cmd_init(Path::new(&dir));
+        }
+        Some("add") => {
+            let Some(dep_name) = file.as_deref().and_then(|s| s.to_str()) else {
+                return usage("missing package name");
+            };
+            let flag = args.next();
+            let dep_path = args.next();
+            if flag.as_deref().and_then(|s| s.to_str()) != Some("--path")
+                || dep_path.is_none()
+                || args.next().is_some()
+            {
+                return usage("expected: kurumi add NAME --path DIR");
+            }
+            return manifest::cmd_add(dep_name, Path::new(&dep_path.unwrap()));
+        }
+        Some("remove") => {
+            let Some(dep_name) = file.as_deref().and_then(|s| s.to_str()) else {
+                return usage("missing package name");
+            };
+            if args.next().is_some() {
+                return usage("unexpected arguments");
+            }
+            return manifest::cmd_remove(dep_name);
+        }
+        Some("tree") => {
+            if file.is_some() {
+                return usage("unexpected arguments");
+            }
+            return manifest::cmd_tree();
+        }
+        Some("clean") => {
+            if file.is_some() {
+                return usage("unexpected arguments");
+            }
+            return manifest::cmd_clean();
+        }
+        Some("test") => {
+            if args.next().is_some() {
+                return usage("unexpected arguments");
+            }
+            let root = file
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::path::PathBuf::from("."));
+            return run_tests(&root);
+        }
         Some(c @ ("check" | "build" | "run" | "fmt")) => c,
         _ => return usage("unknown command"),
     };
     let release = command == "build" && file.as_ref().is_some_and(|f| f == "--release");
     let check_only = command == "fmt" && file.as_ref().is_some_and(|f| f == "--check");
-    if release || check_only {
+    let json_diag = command == "check" && file.as_ref().is_some_and(|f| f == "--format=json");
+    if release || check_only || json_diag {
         file = args.next();
     }
     if args.next().is_some() {
         return usage("unexpected arguments");
     }
-    let Some(file) = file else {
-        return usage("missing source file");
+    let file = match file {
+        Some(f) => std::path::PathBuf::from(f),
+        None if matches!(command, "check" | "build" | "run")
+            && Path::new("kurumi.toml").is_file() =>
+        {
+            let text = std::fs::read_to_string("kurumi.toml")?;
+            manifest::parse_project_manifest(&text)?.entry
+        }
+        None => return usage("missing source file"),
     };
-    let path = Path::new(&file);
+    let path = file.as_path();
     if !path.extension().is_some_and(|ext| ext == "krm") {
         return usage("expected a .krm source file");
     }
@@ -87,8 +228,40 @@ fn run() -> io::Result<u8> {
     drop(sources);
     if !result.diagnostics.is_empty() {
         let mut stderr = io::stderr().lock();
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+        let format_path = |graph_path: &str| -> String {
+            if graph_path == entry {
+                display.clone().into_owned()
+            } else if let Some(dir) = parent {
+                dir.join(graph_path).to_string_lossy().into_owned()
+            } else {
+                graph_path.to_owned()
+            }
+        };
+        if json_diag {
+            let mut items = Vec::with_capacity(result.diagnostics.len());
+            for diagnostic in &result.diagnostics {
+                let (src_file, _) = result.source_span(diagnostic.span);
+                let shown = format_path(src_file);
+                let (line, col) = result.location(diagnostic.span.start).unwrap_or((1, 1));
+                items.push(format!(
+                    "{{\"code\":{},\"severity\":\"error\",\"file\":{},\"line\":{line},\"col\":{col},\"message\":{}}}",
+                    json_str(diagnostic.code),
+                    json_str(&shown),
+                    json_str(&diagnostic.message),
+                ));
+            }
+            writeln!(io::stdout(), "[{}]", items.join(","))?;
+            return Ok(1);
+        }
+        let color = use_color();
         for diagnostic in &result.diagnostics {
-            stderr.write_all(result.render(diagnostic).as_bytes())?;
+            let rendered = result.render_with(diagnostic, format_path);
+            if color {
+                stderr.write_all(colorize_diagnostic(&rendered).as_bytes())?;
+            } else {
+                stderr.write_all(rendered.as_bytes())?;
+            }
         }
         return Ok(1);
     }
@@ -96,14 +269,75 @@ fn run() -> io::Result<u8> {
         return format::run(&result, path, check_only);
     }
     if command == "check" {
-        writeln!(
-            io::stdout(),
-            "{}: OK (syntax and semantics)",
-            escape(&display)
-        )?;
+        if json_diag {
+            writeln!(io::stdout(), "[]")?;
+        } else {
+            writeln!(
+                io::stdout(),
+                "{}: OK (syntax and semantics)",
+                escape(&display)
+            )?;
+        }
         return Ok(0);
     }
     build::native(&result, path, release, command == "run")
+}
+
+fn json_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write;
+                let _ = write!(&mut out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn run_tests(root: &Path) -> io::Result<u8> {
+    let files = manifest::discover_test_files(root)?;
+    if files.is_empty() {
+        writeln!(io::stdout(), "running 0 tests")?;
+        return Ok(0);
+    }
+    writeln!(io::stdout(), "running {} test(s)", files.len())?;
+    let exe = env::current_exe()?;
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    for test_file in &files {
+        let out = std::process::Command::new(&exe)
+            .arg("run")
+            .arg(test_file)
+            .output()?;
+        if out.status.success() {
+            passed += 1;
+            writeln!(io::stdout(), "test {} ... ok", test_file.display())?;
+        } else {
+            failed += 1;
+            writeln!(io::stdout(), "test {} ... FAILED", test_file.display())?;
+            if !out.stderr.is_empty() {
+                io::stderr().write_all(&out.stderr)?;
+            }
+        }
+    }
+    writeln!(
+        io::stdout(),
+        "\ntest result: {}. {} passed; {} failed",
+        if failed == 0 { "ok" } else { "FAILED" },
+        passed,
+        failed
+    )?;
+    Ok(if failed == 0 { 0 } else { 1 })
 }
 
 fn main() -> ExitCode {

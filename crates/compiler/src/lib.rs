@@ -14,7 +14,7 @@ pub use layout::{Field, Layout, LayoutKind};
 pub use lexer::{Kind, Token};
 pub use parser::{Ast, Node, NodeId, Syntax};
 
-pub use semantic::{Semantics, Symbol, Type};
+pub use semantic::{MathConst, MathFn, Semantics, StdFn, Symbol, Type};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CompileError {
@@ -42,6 +42,8 @@ pub struct Span {
     pub end: usize,
 }
 
+use std::collections::BTreeMap;
+
 #[derive(Debug)]
 pub struct Analysis<'a> {
     pub path: &'a str,
@@ -51,6 +53,20 @@ pub struct Analysis<'a> {
     pub semantics: Option<Semantics>,
     pub diagnostics: Vec<Diagnostic>,
     starts: Vec<usize>,
+    fallback_locations: BTreeMap<usize, (usize, usize)>,
+}
+
+pub(crate) fn prefix_location(valid_utf8: &str) -> (usize, usize) {
+    let mut row = 1usize;
+    let mut last_nl = 0usize;
+    for (idx, b) in valid_utf8.bytes().enumerate() {
+        if b == b'\n' {
+            row = row.saturating_add(1);
+            last_nl = idx + 1;
+        }
+    }
+    let col = valid_utf8[last_nl..].chars().count().saturating_add(1);
+    (row, col)
 }
 
 impl Analysis<'_> {
@@ -68,6 +84,9 @@ impl Analysis<'_> {
     }
 
     pub fn location(&self, byte: usize) -> Option<(usize, usize)> {
+        if let Some(&loc) = self.fallback_locations.get(&byte) {
+            return Some(loc);
+        }
         let (row, col) = self.global_location(byte)?;
         let file = self.ast.files.get(self.ast.file(byte));
         if file.is_some_and(|f| f.invalid) {
@@ -106,8 +125,10 @@ pub fn parse<'a>(path: &'a str, bytes: &'a [u8]) -> Analysis<'a> {
         diagnostics: Vec::new(),
         semantics: None,
         starts: vec![0],
+        fallback_locations: BTreeMap::new(),
     };
     if bytes.len() > MAX_BYTES {
+        result.fallback_locations.insert(0, (1, 1));
         result
             .diagnostics
             .push(Diagnostic::limit(Span::default(), "source exceeds 4 MiB"));
@@ -115,6 +136,7 @@ pub fn parse<'a>(path: &'a str, bytes: &'a [u8]) -> Analysis<'a> {
     }
     const BOM: &[u8] = "\u{feff}".as_bytes();
     if bytes.starts_with(BOM) {
+        result.fallback_locations.insert(0, (1, 1));
         result.diagnostics.push(Diagnostic::error(
             "K0001",
             Span {
@@ -129,6 +151,10 @@ pub fn parse<'a>(path: &'a str, bytes: &'a [u8]) -> Analysis<'a> {
         Ok(s) => s,
         Err(err) => {
             let start = err.valid_up_to();
+            let valid = std::str::from_utf8(&bytes[..start]).unwrap_or("");
+            result
+                .fallback_locations
+                .insert(start, prefix_location(valid));
             result.diagnostics.push(Diagnostic::error(
                 "K0001",
                 Span {

@@ -5,8 +5,13 @@ const MAX_TOKENS: usize = 250_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Fn,
+    Async,
+    Await,
     Struct,
+    Enum,
+    Impl,
     Pub,
+    Const,
     Import,
     Match,
     FatArrow,
@@ -15,26 +20,41 @@ pub enum Kind {
     TypeClose,
     TypeCloseAssign,
     Dot,
+    DotDot,
+    DotDotEq,
     Let,
     Var,
     If,
     Else,
+    While,
+    Loop,
+    For,
+    In,
+    Break,
+    Continue,
     Return,
     True,
     False,
     Type,
     Ident,
     Integer,
+    Float,
     String,
+    FString,
     LParen,
     RParen,
     LBrace,
     RBrace,
+    LBracket,
+    RBracket,
     Comma,
     Colon,
     Arrow,
     Assign,
     AddAssign,
+    SubAssign,
+    MulAssign,
+    DivAssign,
     Or,
     And,
     Eq,
@@ -130,6 +150,70 @@ impl Scanner<'_> {
             }
         }
     }
+
+    fn fstring(&mut self, open: Span, reports: &mut Reports) {
+        let mut brace_depth = 0usize;
+        let mut in_nested_string = false;
+        while !reports.stopped() {
+            let start = self.pos;
+            match self.peek() {
+                None | Some('\n' | '\r') => {
+                    reports.push(Diagnostic::error("K0003", open, "unterminated string"));
+                    return;
+                }
+                Some('"') if brace_depth == 0 => {
+                    self.bump();
+                    return;
+                }
+                Some('"') => {
+                    self.bump();
+                    in_nested_string = !in_nested_string;
+                }
+                Some('\\') if brace_depth == 0 || in_nested_string => {
+                    self.bump();
+                    let slash = self.span(start);
+                    match self.peek() {
+                        Some('"' | '\\' | 'r' | 't' | 'n' | '0') => {
+                            self.bump();
+                        }
+                        None | Some('\n' | '\r') => {}
+                        _ => {
+                            self.bump();
+                            reports.push(Diagnostic::error(
+                                "K0003",
+                                slash,
+                                "unknown escape sequence",
+                            ));
+                        }
+                    }
+                }
+                Some('{') if !in_nested_string => {
+                    self.bump();
+                    if brace_depth == 0 && self.eat('{') {
+                        continue;
+                    }
+                    brace_depth += 1;
+                }
+                Some('}') if !in_nested_string => {
+                    self.bump();
+                    if brace_depth == 0 && self.eat('}') {
+                        continue;
+                    }
+                    brace_depth = brace_depth.saturating_sub(1);
+                }
+                Some(c) => {
+                    self.bump();
+                    if c < ' ' {
+                        reports.push(Diagnostic::error(
+                            "K0003",
+                            self.span(start),
+                            "control character in string",
+                        ));
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub(crate) fn scan(
@@ -171,41 +255,99 @@ pub(crate) fn scan(
                 {
                     s.bump();
                 }
-                match &text[start..s.pos] {
-                    "fn" => Fn,
-                    "struct" => Struct,
-                    "match" => Match,
-                    "pub" => Pub,
-                    "import" => Import,
-                    "let" => Let,
-                    "var" => Var,
-                    "if" => If,
-                    "else" => Else,
-                    "return" => Return,
-                    "true" => True,
-                    "false" => False,
-                    "int" | "i64" | "bool" | "str" | "unit" => Type,
-                    _ => Ident,
+                if &text[start..s.pos] == "f" && s.eat('"') {
+                    FString
+                } else {
+                    match &text[start..s.pos] {
+                        "fn" => Fn,
+                        "async" => Async,
+                        "await" => Await,
+                        "struct" => Struct,
+                        "enum" => Enum,
+                        "impl" => Impl,
+                        "match" => Match,
+                        "pub" => Pub,
+                        "const" => Const,
+                        "import" => Import,
+                        "let" => Let,
+                        "var" => Var,
+                        "if" => If,
+                        "else" => Else,
+                        "while" => While,
+                        "loop" => Loop,
+                        "for" => For,
+                        "in" => In,
+                        "break" => Break,
+                        "continue" => Continue,
+                        "return" => Return,
+                        "true" => True,
+                        "false" => False,
+                        "int" | "i64" | "bool" | "str" | "unit" => Type,
+                        _ => Ident,
+                    }
                 }
             }
             '0'..='9' => {
                 while s.peek().is_some_and(|c| c.is_ascii_digit()) {
                     s.bump();
                 }
-                Integer
+                let mut is_float = false;
+                if s.peek() == Some('.')
+                    && s.text[s.pos + 1..]
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_ascii_digit())
+                {
+                    is_float = true;
+                    s.bump(); // '.'
+                    while s.peek().is_some_and(|c| c.is_ascii_digit()) {
+                        s.bump();
+                    }
+                }
+                if matches!(s.peek(), Some('e' | 'E')) {
+                    is_float = true;
+                    s.bump();
+                    if matches!(s.peek(), Some('+' | '-')) {
+                        s.bump();
+                    }
+                    let exp_start = s.pos;
+                    while s.peek().is_some_and(|c| c.is_ascii_digit()) {
+                        s.bump();
+                    }
+                    if s.pos == exp_start {
+                        reports.push(Diagnostic::error(
+                            "K0002",
+                            s.span(start),
+                            "invalid float exponent",
+                        ));
+                    }
+                }
+                if is_float { Float } else { Integer }
             }
             '"' => String,
             '(' => LParen,
             ')' => RParen,
             '{' => LBrace,
             '}' => RBrace,
+            '[' => LBracket,
+            ']' => RBracket,
+            '.' if s.eat('.') => {
+                if s.eat('=') {
+                    DotDotEq
+                } else {
+                    DotDot
+                }
+            }
             '.' => Dot,
             ',' => Comma,
             ':' => Colon,
             '?' => Question,
             '=' if s.eat('>') => FatArrow,
             '-' if s.eat('>') => Arrow,
+            '-' if s.eat('=') => SubAssign,
             '+' if s.eat('=') => AddAssign,
+            '*' if s.eat('=') => MulAssign,
+            '/' if s.eat('=') => DivAssign,
             '|' if s.eat('|') => Or,
             '&' if s.eat('&') => And,
             '=' if s.eat('=') => Eq,
@@ -239,6 +381,8 @@ pub(crate) fn scan(
         }
         if kind == String {
             s.string(s.span(start), reports);
+        } else if kind == FString {
+            s.fstring(s.span(start), reports);
         }
         if kind == Nl {
             starts.push(s.pos);

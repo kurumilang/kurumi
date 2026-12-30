@@ -5,6 +5,7 @@ pub(crate) const MAX_LAYOUTS: usize = 65_536 - 4; // Four primitive types.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Field {
     pub name: Span,
+    pub builtin_name: Option<&'static str>,
     pub ty: Type,
     pub offset: [usize; 2],
 }
@@ -12,14 +13,22 @@ pub struct Field {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutKind {
     Struct,
+    Enum,
+    Tuple,
+    List,
+    Map,
+    Set,
+    Task,
     Option,
     Result,
+    Fn,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
     pub kind: LayoutKind,
     pub name: Span,
+    pub builtin_name: Option<&'static str>,
     pub fields: Vec<Field>,
     pub width: [usize; 2],
     pub depth: usize,
@@ -29,18 +38,31 @@ impl Type {
     pub fn aggregate(self) -> Option<(usize, LayoutKind)> {
         match self {
             Self::Struct(i) => Some((i, LayoutKind::Struct)),
+            Self::Enum(i) => Some((i, LayoutKind::Enum)),
+            Self::Tuple(i) => Some((i, LayoutKind::Tuple)),
             Self::Option(i) => Some((i, LayoutKind::Option)),
             Self::Result(i) => Some((i, LayoutKind::Result)),
+            Self::Fn(i) => Some((i, LayoutKind::Fn)),
             _ => None,
         }
     }
     /// Scalar words first, managed words second. Unit has no storage.
     pub fn width(self, layouts: &[Layout]) -> [usize; 2] {
         match self {
-            Self::Struct(i) | Self::Option(i) | Self::Result(i) => layouts[i].width,
-            Self::Int | Self::Bool => [1, 0],
-            Self::Str => [0, 1],
-            Self::Unit => [0, 0],
+            Self::Struct(i)
+            | Self::Enum(i)
+            | Self::Tuple(i)
+            | Self::Option(i)
+            | Self::Result(i)
+            | Self::Fn(i) => layouts[i].width,
+            Self::Int | Self::Float | Self::Bool => [1, 0],
+            Self::Str
+            | Self::Bytes
+            | Self::List(_)
+            | Self::Map(_)
+            | Self::Set(_)
+            | Self::Task(_) => [0, 1],
+            Self::Unit | Self::Param(_) => [0, 0],
         }
     }
 }
@@ -61,6 +83,9 @@ fn visit(
     active: &mut [bool],
     level: usize,
 ) -> Result<(), Diagnostic> {
+    if layouts[i].kind == LayoutKind::Fn {
+        return finish(layouts, i);
+    }
     if active[i] {
         return Err(Diagnostic::error(
             "K1101",
@@ -89,7 +114,23 @@ fn visit(
 
 // Signatures use postorder resolution. Inferred applications have completed children.
 pub(crate) fn finish(layouts: &mut [Layout], i: usize) -> Result<(), Diagnostic> {
-    let tagged = layouts[i].kind != LayoutKind::Struct;
+    if layouts[i].kind == LayoutKind::Fn {
+        layouts[i].width = [1, 1];
+        layouts[i].depth = 1;
+        return Ok(());
+    }
+    if matches!(
+        layouts[i].kind,
+        LayoutKind::List | LayoutKind::Map | LayoutKind::Set | LayoutKind::Task
+    ) {
+        layouts[i].width = [0, 1];
+        layouts[i].depth = 1;
+        return Ok(());
+    }
+    let tagged = matches!(
+        layouts[i].kind,
+        LayoutKind::Option | LayoutKind::Result | LayoutKind::Enum
+    );
     let mut depth = 1;
     let mut width = [usize::from(tagged), 0];
     for j in 0..layouts[i].fields.len() {

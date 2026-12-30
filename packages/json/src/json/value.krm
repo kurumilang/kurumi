@@ -1,0 +1,639 @@
+// Recursive type-safe RFC 8259 JsonValue data model, parser, and formatter in pure Kurumi.
+//
+// Security & semantic guarantees:
+// - Maximum input size: 4 MiB (4,194,304 bytes).
+// - Maximum nesting depth: 64 for both `parse()` and `stringify_checked()` / `pretty()`,
+//   preventing stack exhaustion from deeply nested input or cyclic user-mutated JsonValue graphs.
+// - Exact integer vs f64 distinction (no silent precision loss on 64-bit integers).
+// - Strict RFC 8259 string unescaping including UTF-16 surrogate pairs; lone surrogates rejected.
+// - Duplicate object keys: last-write-wins (standard Map.insert semantics).
+// - Parse errors include byte offset, 1-based line, and 1-based column.
+
+import std.bytes.from_list
+import std.json.escape as json_quote
+
+const MAX_JSON_BYTES: int = 4194304
+const MAX_JSON_DEPTH: int = 64
+
+pub struct JsonError {
+    pub message: str,
+    pub offset: int,
+    pub line: int,
+    pub col: int,
+}
+
+pub enum JsonValue {
+    Null,
+    Bool(bool),
+    Int(int),
+    Float(f64),
+    Str(str),
+    Array(List<JsonValue>),
+    Object(Map<str, JsonValue>),
+}
+
+pub fn array_empty() -> JsonValue {
+    let xs: List<JsonValue> = []
+    return JsonValue.Array(xs)
+}
+
+pub fn object_empty() -> JsonValue {
+    let m: Map<str, JsonValue> = Map()
+    return JsonValue.Object(m)
+}
+
+fn make_err(msg: str, bytes: Bytes, pos: int) -> JsonError {
+    var line = 1
+    var col = 1
+    var i = 0
+    var limit = pos
+    if bytes.len() < limit {
+        limit = bytes.len()
+    }
+    while i < limit {
+        if bytes[i] == 10 {
+            line += 1
+            col = 1
+        } else {
+            col += 1
+        }
+        i += 1
+    }
+    return JsonError(message: msg, offset: pos, line: line, col: col)
+}
+
+fn skip_ws(bytes: Bytes, start: int) -> int {
+    var i = start
+    let n = bytes.len()
+    while i < n {
+        let c = bytes[i]
+        if c == 32 || c == 9 || c == 10 || c == 13 {
+            i += 1
+        } else {
+            break
+        }
+    }
+    return i
+}
+
+fn hex_digit(b: int) -> int {
+    if b >= 48 && b <= 57 {
+        return b - 48
+    }
+    if b >= 65 && b <= 70 {
+        return b - 65 + 10
+    }
+    if b >= 97 && b <= 102 {
+        return b - 97 + 10
+    }
+    return -1
+}
+
+fn parse_u16_hex(bytes: Bytes, pos: int) -> Result<int, JsonError> {
+    if pos + 4 > bytes.len() {
+        return Err(make_err("truncated \\uXXXX unicode escape", bytes, pos))
+    }
+    var val = 0
+    var i = 0
+    while i < 4 {
+        let d = hex_digit(bytes[pos + i])
+        if d < 0 {
+            return Err(make_err("invalid hex digit in \\uXXXX escape", bytes, pos + i))
+        }
+        val = val * 16 + d
+        i += 1
+    }
+    return Ok(val)
+}
+
+fn push_utf8(out: List<int>, cp: int) {
+    var buf = out
+    if cp < 128 {
+        buf.push(cp)
+    } else if cp < 2048 {
+        buf.push(192 + (cp / 64))
+        buf.push(128 + (cp % 64))
+    } else if cp < 65536 {
+        buf.push(224 + (cp / 4096))
+        buf.push(128 + ((cp / 64) % 64))
+        buf.push(128 + (cp % 64))
+    } else {
+        buf.push(240 + (cp / 262144))
+        buf.push(128 + ((cp / 4096) % 64))
+        buf.push(128 + ((cp / 64) % 64))
+        buf.push(128 + (cp % 64))
+    }
+}
+
+fn parse_string(bytes: Bytes, start: int) -> Result<(str, int), JsonError> {
+    let n = bytes.len()
+    if start >= n || bytes[start] != 34 {
+        return Err(make_err("expected '\"'", bytes, start))
+    }
+    var i = start + 1
+    var out: List<int> = []
+    while i < n {
+        let b = bytes[i]
+        if b == 34 {
+            let raw = from_list(out)
+            match raw {
+                Ok(bs) => {
+                    match bs.to_utf8() {
+                        Ok(s) => {
+                            return Ok((s, i + 1))
+                        },
+                        Err(_) => {
+                            return Err(make_err("invalid UTF-8 in JSON string", bytes, start))
+                        },
+                    }
+                },
+                Err(_) => {
+                    return Err(make_err("internal byte buffer error", bytes, start))
+                },
+            }
+        }
+        if b < 32 {
+            return Err(make_err("unescaped control character in string", bytes, i))
+        }
+        if b == 92 {
+            i += 1
+            if i >= n {
+                return Err(make_err("unterminated escape sequence", bytes, i))
+            }
+            let esc = bytes[i]
+            if esc == 34 {
+                out.push(34)
+                i += 1
+            } else if esc == 92 {
+                out.push(92)
+                i += 1
+            } else if esc == 47 {
+                out.push(47)
+                i += 1
+            } else if esc == 98 {
+                out.push(8)
+                i += 1
+            } else if esc == 102 {
+                out.push(12)
+                i += 1
+            } else if esc == 110 {
+                out.push(10)
+                i += 1
+            } else if esc == 114 {
+                out.push(13)
+                i += 1
+            } else if esc == 116 {
+                out.push(9)
+                i += 1
+            } else if esc == 117 {
+                let u1 = parse_u16_hex(bytes, i + 1)?
+                i += 5
+                if u1 >= 55296 && u1 <= 56319 {
+                    // High surrogate: must be followed by \uDC00..\uDFFF low surrogate
+                    if i + 6 > n || bytes[i] != 92 || bytes[i + 1] != 117 {
+                        return Err(make_err("unpaired high UTF-16 surrogate", bytes, i))
+                    }
+                    let u2 = parse_u16_hex(bytes, i + 2)?
+                    if u2 < 56320 || u2 > 57343 {
+                        return Err(make_err("invalid low UTF-16 surrogate", bytes, i))
+                    }
+                    i += 6
+                    let cp = 65536 + (u1 - 55296) * 1024 + (u2 - 56320)
+                    push_utf8(out, cp)
+                } else if u1 >= 56320 && u1 <= 57343 {
+                    return Err(make_err("unpaired low UTF-16 surrogate", bytes, i - 5))
+                } else {
+                    push_utf8(out, u1)
+                }
+            } else {
+                return Err(make_err("invalid escape sequence in string", bytes, i))
+            }
+        } else {
+            out.push(b)
+            i += 1
+        }
+    }
+    return Err(make_err("unterminated string literal", bytes, start))
+}
+
+fn parse_number(bytes: Bytes, start: int) -> Result<(JsonValue, int), JsonError> {
+    let n = bytes.len()
+    var i = start
+    if i < n && bytes[i] == 45 {
+        i += 1
+    }
+    if i >= n {
+        return Err(make_err("expected digit in number", bytes, i))
+    }
+    if bytes[i] == 48 {
+        i += 1
+        if i < n && bytes[i] >= 48 && bytes[i] <= 57 {
+            return Err(make_err("leading zeros are not allowed in JSON numbers", bytes, i))
+        }
+    } else if bytes[i] >= 49 && bytes[i] <= 57 {
+        while i < n && bytes[i] >= 48 && bytes[i] <= 57 {
+            i += 1
+        }
+    } else {
+        return Err(make_err("invalid number syntax", bytes, i))
+    }
+
+    var is_float = false
+    if i < n && bytes[i] == 46 {
+        is_float = true
+        i += 1
+        if i >= n || bytes[i] < 48 || bytes[i] > 57 {
+            return Err(make_err("expected digit after decimal point", bytes, i))
+        }
+        while i < n && bytes[i] >= 48 && bytes[i] <= 57 {
+            i += 1
+        }
+    }
+    if i < n && (bytes[i] == 101 || bytes[i] == 69) {
+        is_float = true
+        i += 1
+        if i < n && (bytes[i] == 43 || bytes[i] == 45) {
+            i += 1
+        }
+        if i >= n || bytes[i] < 48 || bytes[i] > 57 {
+            return Err(make_err("expected digit in exponent", bytes, i))
+        }
+        while i < n && bytes[i] >= 48 && bytes[i] <= 57 {
+            i += 1
+        }
+    }
+
+    let raw_slice = bytes.slice(start, i)
+    let Ok(num_str) = raw_slice.to_utf8() else {
+        return Err(make_err("invalid UTF-8 in number", bytes, start))
+    }
+    if !is_float {
+        match int(num_str) {
+            Ok(v) => {
+                return Ok((JsonValue.Int(v), i))
+            },
+            Err(_) => {
+                // Fall back to f64 only if integer overflows i64
+                match float(num_str) {
+                    Ok(fv) => {
+                        return Ok((JsonValue.Float(fv), i))
+                    },
+                    Err(_) => {
+                        return Err(make_err("number out of range", bytes, start))
+                    },
+                }
+            },
+        }
+    }
+    match float(num_str) {
+        Ok(fv) => {
+            return Ok((JsonValue.Float(fv), i))
+        },
+        Err(_) => {
+            return Err(make_err("invalid floating-point number", bytes, start))
+        },
+    }
+}
+
+fn parse_value(bytes: Bytes, start: int, depth: int) -> Result<(JsonValue, int), JsonError> {
+    if depth > MAX_JSON_DEPTH {
+        return Err(make_err("JSON nesting exceeds maximum depth of 64", bytes, start))
+    }
+    let i = skip_ws(bytes, start)
+    let n = bytes.len()
+    if i >= n {
+        return Err(make_err("unexpected end of JSON input", bytes, i))
+    }
+    let b = bytes[i]
+    // "string"
+    if b == 34 {
+        let (s, next) = parse_string(bytes, i)?
+        return Ok((JsonValue.Str(s), next))
+    }
+    // { object }
+    if b == 123 {
+        var m: Map<str, JsonValue> = Map()
+        var pos = skip_ws(bytes, i + 1)
+        if pos < n && bytes[pos] == 125 {
+            return Ok((JsonValue.Object(m), pos + 1))
+        }
+        loop {
+            pos = skip_ws(bytes, pos)
+            if pos >= n || bytes[pos] != 34 {
+                return Err(make_err("expected string key in object", bytes, pos))
+            }
+            let (k, after_key) = parse_string(bytes, pos)?
+            pos = skip_ws(bytes, after_key)
+            if pos >= n || bytes[pos] != 58 {
+                return Err(make_err("expected ':' after object key", bytes, pos))
+            }
+            let (v, after_val) = parse_value(bytes, pos + 1, depth + 1)?
+            m.insert(k, v)
+            pos = skip_ws(bytes, after_val)
+            if pos >= n {
+                return Err(make_err("unterminated object", bytes, pos))
+            }
+            if bytes[pos] == 125 {
+                return Ok((JsonValue.Object(m), pos + 1))
+            }
+            if bytes[pos] != 44 {
+                return Err(make_err("expected ',' or '}' in object", bytes, pos))
+            }
+            pos += 1
+        }
+    }
+    // [ array ]
+    if b == 91 {
+        var xs: List<JsonValue> = []
+        var pos = skip_ws(bytes, i + 1)
+        if pos < n && bytes[pos] == 93 {
+            return Ok((JsonValue.Array(xs), pos + 1))
+        }
+        loop {
+            let (v, after_val) = parse_value(bytes, pos, depth + 1)?
+            xs.push(v)
+            pos = skip_ws(bytes, after_val)
+            if pos >= n {
+                return Err(make_err("unterminated array", bytes, pos))
+            }
+            if bytes[pos] == 93 {
+                return Ok((JsonValue.Array(xs), pos + 1))
+            }
+            if bytes[pos] != 44 {
+                return Err(make_err("expected ',' or ']' in array", bytes, pos))
+            }
+            pos += 1
+        }
+    }
+    // true
+    if b == 116 {
+        if i + 4 <= n && bytes[i + 1] == 114 && bytes[i + 2] == 117 && bytes[i + 3] == 101 {
+            return Ok((JsonValue.Bool(true), i + 4))
+        }
+        return Err(make_err("invalid literal (expected 'true')", bytes, i))
+    }
+    // false
+    if b == 102 {
+        if i + 5 <= n && bytes[i + 1] == 97 && bytes[i + 2] == 108 && bytes[i + 3] == 115 && bytes[i + 4] == 101 {
+            return Ok((JsonValue.Bool(false), i + 5))
+        }
+        return Err(make_err("invalid literal (expected 'false')", bytes, i))
+    }
+    // null
+    if b == 110 {
+        if i + 4 <= n && bytes[i + 1] == 117 && bytes[i + 2] == 108 && bytes[i + 3] == 108 {
+            return Ok((JsonValue.Null, i + 4))
+        }
+        return Err(make_err("invalid literal (expected 'null')", bytes, i))
+    }
+    // number
+    if b == 45 || (b >= 48 && b <= 57) {
+        return parse_number(bytes, i)
+    }
+    return Err(make_err("unexpected character in JSON", bytes, i))
+}
+
+pub fn parse(text: str) -> Result<JsonValue, JsonError> {
+    let bytes = text.to_bytes()
+    if bytes.len() > MAX_JSON_BYTES {
+        return Err(JsonError(message: "JSON input exceeds 4 MiB limit", offset: 0, line: 1, col: 1))
+    }
+    let (val, end_pos) = parse_value(bytes, 0, 0)?
+    let tail = skip_ws(bytes, end_pos)
+    if tail != bytes.len() {
+        return Err(make_err("unexpected trailing characters after JSON value", bytes, tail))
+    }
+    return Ok(val)
+}
+
+fn stringify_depth(val: JsonValue, depth: int) -> Result<str, JsonError> {
+    if depth > MAX_JSON_DEPTH {
+        return Err(JsonError(message: "JSON stringify depth exceeds 64 (possible cycle)", offset: 0, line: 0, col: 0))
+    }
+    match val {
+        JsonValue.Null => {
+            return Ok("null")
+        },
+        JsonValue.Bool(b) => {
+            if b {
+                return Ok("true")
+            }
+            return Ok("false")
+        },
+        JsonValue.Int(n) => {
+            return Ok(str(n))
+        },
+        JsonValue.Float(x) => {
+            // RFC 8259 forbids NaN/Infinity literals
+            if x != x || x == 1.0 / 0.0 || x == -1.0 / 0.0 {
+                return Ok("null")
+            }
+            return Ok(str(x))
+        },
+        JsonValue.Str(s) => {
+            return Ok(json_quote(s))
+        },
+        JsonValue.Array(items) => {
+            var parts: List<str> = []
+            for item in items {
+                parts.push(stringify_depth(item, depth + 1)?)
+            }
+            let joined = parts.join(",")
+            return Ok(f"[{joined}]")
+        },
+        JsonValue.Object(obj) => {
+            var parts: List<str> = []
+            for k in obj.keys() {
+                if let Some(v) = obj.get(k) {
+                    let qk = json_quote(k)
+                    let sv = stringify_depth(v, depth + 1)?
+                    parts.push(f"{qk}:{sv}")
+                }
+            }
+            let joined = parts.join(",")
+            return Ok(f"{{{joined}}}")
+        },
+    }
+}
+
+pub fn stringify_checked(val: JsonValue) -> Result<str, JsonError> {
+    return stringify_depth(val, 0)
+}
+
+pub fn stringify(val: JsonValue) -> str {
+    return expect(stringify_depth(val, 0), "JSON stringify exceeded maximum depth")
+}
+
+fn pretty_depth(val: JsonValue, indent: int, depth: int) -> Result<str, JsonError> {
+    if depth > MAX_JSON_DEPTH {
+        return Err(JsonError(message: "JSON pretty-print depth exceeds 64 (possible cycle)", offset: 0, line: 0, col: 0))
+    }
+    let pad_inner = " ".repeat((depth + 1) * indent)
+    let pad_close = " ".repeat(depth * indent)
+    match val {
+        JsonValue.Array(items) => {
+            if items.is_empty() {
+                return Ok("[]")
+            }
+            var parts: List<str> = []
+            for item in items {
+                let sv = pretty_depth(item, indent, depth + 1)?
+                parts.push(f"{pad_inner}{sv}")
+            }
+            let joined = parts.join(",\n")
+            return Ok(f"[\n{joined}\n{pad_close}]")
+        },
+        JsonValue.Object(obj) => {
+            let ks = obj.keys()
+            if ks.is_empty() {
+                return Ok("{}")
+            }
+            var parts: List<str> = []
+            for k in ks {
+                if let Some(v) = obj.get(k) {
+                    let qk = json_quote(k)
+                    let sv = pretty_depth(v, indent, depth + 1)?
+                    parts.push(f"{pad_inner}{qk}: {sv}")
+                }
+            }
+            let joined = parts.join(",\n")
+            return Ok(f"{{\n{joined}\n{pad_close}}}")
+        },
+        _ => {
+            return stringify_depth(val, depth)
+        },
+    }
+}
+
+pub fn pretty(val: JsonValue, indent: int) -> Result<str, JsonError> {
+    var step = indent
+    if step < 0 {
+        step = 0
+    }
+    return pretty_depth(val, step, 0)
+}
+
+pub fn obj_set(target: JsonValue, key: str, val: JsonValue) -> bool {
+    match target {
+        JsonValue.Object(obj) => {
+            var m = obj
+            m.insert(key, val)
+            return true
+        },
+        _ => {
+            return false
+        },
+    }
+}
+
+pub fn obj_get(target: JsonValue, key: str) -> Option<JsonValue> {
+    match target {
+        JsonValue.Object(obj) => {
+            return obj.get(key)
+        },
+        _ => {
+            return None
+        },
+    }
+}
+
+pub fn get_path(root: JsonValue, keys: List<str>) -> Option<JsonValue> {
+    var cur = root
+    for k in keys {
+        let Some(next) = obj_get(cur, k) else {
+            return None
+        }
+        cur = next
+    }
+    return Some(cur)
+}
+
+pub fn arr_push(target: JsonValue, val: JsonValue) -> bool {
+    match target {
+        JsonValue.Array(items) => {
+            var xs = items
+            xs.push(val)
+            return true
+        },
+        _ => {
+            return false
+        },
+    }
+}
+
+pub fn is_null(val: JsonValue) -> bool {
+    match val {
+        JsonValue.Null => {
+            return true
+        },
+        _ => {
+            return false
+        },
+    }
+}
+
+pub fn as_str(val: JsonValue) -> Option<str> {
+    match val {
+        JsonValue.Str(s) => {
+            return Some(s)
+        },
+        _ => {
+            return None
+        },
+    }
+}
+
+pub fn as_int(val: JsonValue) -> Option<int> {
+    match val {
+        JsonValue.Int(n) => {
+            return Some(n)
+        },
+        _ => {
+            return None
+        },
+    }
+}
+
+pub fn as_float(val: JsonValue) -> Option<f64> {
+    match val {
+        JsonValue.Float(x) => {
+            return Some(x)
+        },
+        _ => {
+            return None
+        },
+    }
+}
+
+pub fn as_bool(val: JsonValue) -> Option<bool> {
+    match val {
+        JsonValue.Bool(b) => {
+            return Some(b)
+        },
+        _ => {
+            return None
+        },
+    }
+}
+
+pub fn as_array(val: JsonValue) -> Option<List<JsonValue>> {
+    match val {
+        JsonValue.Array(xs) => {
+            return Some(xs)
+        },
+        _ => {
+            return None
+        },
+    }
+}
+
+pub fn as_object(val: JsonValue) -> Option<Map<str, JsonValue>> {
+    match val {
+        JsonValue.Object(m) => {
+            return Some(m)
+        },
+        _ => {
+            return None
+        },
+    }
+}

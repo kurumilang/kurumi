@@ -1,0 +1,76 @@
+import std.fs.read_text
+import std.fs.remove_file
+import std.fs.write_text
+import std.time.monotonic_ms
+
+fn main() {
+    // 1. Integer loop (10,000,000 iterations)
+    let t0 = monotonic_ms()
+    var isum = 0
+    for i in 0..10000000 {
+        isum += i
+    }
+    let dt_int = monotonic_ms() - t0
+    print(f"int_loop_10m: {dt_int} ms (sum={isum})")
+
+    // 2. Float loop (5,000,000 iterations)
+    let t1 = monotonic_ms()
+    var fsum = 0.0
+    for i in 0..5000000 {
+        fsum = fsum + 0.5
+    }
+    let dt_float = monotonic_ms() - t1
+    print(f"float_loop_5m: {dt_float} ms (sum={fsum})")
+
+    // 3. List push + traversal (100,000 ints)
+    let t2 = monotonic_ms()
+    var xs: List<int> = []
+    for i in 0..100000 {
+        xs.push(i)
+    }
+    let dt_push = monotonic_ms() - t2
+
+    let t3 = monotonic_ms()
+    var lsum = 0
+    for x in xs {
+        lsum += x
+    }
+    let dt_trav = monotonic_ms() - t3
+    print(f"list_push_100k: {dt_push} ms")
+    print(f"list_traversal_100k: {dt_trav} ms (sum={lsum})")
+
+    // 4. String interpolation (10,000 iterations)
+    let t4 = monotonic_ms()
+    var last_len = 0
+    for i in 0..10000 {
+        let s = f"item-{i}-value-{i * 2}"
+        last_len = s.byte_len()
+    }
+    let dt_fstr = monotonic_ms() - t4
+    print(f"fstring_10k: {dt_fstr} ms (last_len={last_len})")
+
+    // 5. String split (2,000 iterations of 20-token CSV)
+    let csv = "a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t"
+    let t5 = monotonic_ms()
+    var total_parts = 0
+    for _i in 0..2000 {
+        let parts = csv.split(",")
+        total_parts += parts.len()
+    }
+    let dt_split = monotonic_ms() - t5
+    print(f"str_split_2k: {dt_split} ms (parts={total_parts})")
+
+    // 6. File read (500 reads of 16 KiB UTF-8 file)
+    let path = "/tmp/kurumi_bench_16k.txt"
+    let payload = "KurumiBench01234".repeat(1024)
+    expect(write_text(path, payload), "bench write failed")
+    let t6 = monotonic_ms()
+    var total_bytes = 0
+    for _i in 0..500 {
+        let txt = expect(read_text(path), "bench read failed")
+        total_bytes += txt.byte_len()
+    }
+    let dt_read = monotonic_ms() - t6
+    expect(remove_file(path), "bench cleanup failed")
+    print(f"fs_read_16k_x500: {dt_read} ms (bytes={total_bytes})")
+}

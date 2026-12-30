@@ -1,0 +1,52 @@
+import discord.DiscordClient
+import discord.DiscordEvent
+import std.env.args
+
+fn main() {
+    let argv = args()
+    var bridge_path = "./target/debug/libkurumi_discord_bridge.so"
+    if argv.len() >= 2 {
+        bridge_path = argv[1]
+    }
+
+    let client = expect(DiscordClient.connect(bridge_path), "connect failed")
+    let reg_count = expect(client.register_slash("ping"), "register /ping failed")
+    let started = expect(client.start_mock_gateway("KurumiBot"), "gateway start failed")
+
+    var handled = 0
+    while handled < 4 {
+        let ev = expect(client.poll_event(1000), "poll_event failed")
+        match ev {
+            DiscordEvent.Ready(tag) => {
+                print(f"[ready] {tag}")
+                handled += 1
+            },
+            DiscordEvent.Message(chan, body) => {
+                print(f"[msg #{chan}] {body}")
+                let sent = expect(client.send_message(chan, "Welcome from Kurumi!"), "send failed")
+                handled += 1
+            },
+            DiscordEvent.SlashCommand(iid, cmd) => {
+                print(f"[slash /{cmd}] id={iid}")
+                if cmd == "ping" {
+                    let replied = expect(client.respond_interaction(iid, "Pong!"), "reply failed")
+                }
+                handled += 1
+            },
+            DiscordEvent.Reconnect(info) => {
+                print(f"[reconnect] {info}")
+                handled += 1
+            },
+            DiscordEvent.Timeout => {
+                break
+            },
+            DiscordEvent.Shutdown => {
+                break
+            },
+        }
+    }
+
+    print(f"[stats] {expect(client.stats(), "stats failed")}")
+    expect(client.shutdown(), "shutdown failed")
+    print("[shutdown] clean")
+}

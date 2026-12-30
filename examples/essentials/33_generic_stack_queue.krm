@@ -1,0 +1,49 @@
+enum ContainerError {
+    Empty,
+}
+
+fn reverse_list < T > (xs: List<T>) -> List<T> {
+    var out: List<T> = []
+    var i = xs.len() - 1
+    while i >= 0 {
+        out.push(xs[i])
+        i -= 1
+    }
+    return out
+}
+
+fn peek_top < T > (xs: List<T>) -> Result<T, ContainerError> {
+    if xs.is_empty() {
+        return Err(ContainerError.Empty)
+    }
+    return Ok(xs[xs.len() - 1])
+}
+
+fn enqueue_all < T > (dst: List<T>, src: List<T>) -> List<T> {
+    var out: List<T> = []
+    for x in dst {
+        out.push(x)
+    }
+    for x in src {
+        out.push(x)
+    }
+    return out
+}
+
+fn main() {
+    let nums = [10, 20, 30]
+    let rev_nums = reverse_list(nums)
+    print(f"Top rev int: {expect(peek_top(rev_nums), "empty")}")
+
+    let words = ["first", "second", "third"]
+    let rev_words = reverse_list(words)
+    print(f"Reversed words: {rev_words.join(", ")}")
+
+    let merged = enqueue_all(["a", "b"], ["c", "d"])
+    print(f"Queue ({merged.len()}): {merged.join(" -> ")}")
+
+    let empty_ints: List<int> = []
+    if let Err(_) = peek_top(empty_ints) {
+        print("Empty stack handled cleanly")
+    }
+}

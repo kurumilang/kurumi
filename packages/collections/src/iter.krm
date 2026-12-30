@@ -1,0 +1,99 @@
+// Pure-Kurumi generic eager collection utilities powered by monomorphized generics
+// and GC-safe capturing closures (`fn(T) -> U`).
+// Zero compiler hardcoding; zero extra overhead on standard `for` loops.
+
+pub fn map<T, U>(items: List<T>, f: fn(T) -> U) -> List<U> {
+    var out: List<U> = []
+    for item in items {
+        out.push(f(item))
+    }
+    return out
+}
+
+pub fn filter<T>(items: List<T>, pred: fn(T) -> bool) -> List<T> {
+    var out: List<T> = []
+    for item in items {
+        if pred(item) {
+            out.push(item)
+        }
+    }
+    return out
+}
+
+pub fn fold<T, A>(items: List<T>, init: A, step: fn(A, T) -> A) -> A {
+    var acc = init
+    for item in items {
+        acc = step(acc, item)
+    }
+    return acc
+}
+
+pub fn find<T>(items: List<T>, pred: fn(T) -> bool) -> Option<T> {
+    for item in items {
+        if pred(item) {
+            return Some(item)
+        }
+    }
+    return None
+}
+
+pub fn any<T>(items: List<T>, pred: fn(T) -> bool) -> bool {
+    for item in items {
+        if pred(item) {
+            return true
+        }
+    }
+    return false
+}
+
+pub fn all<T>(items: List<T>, pred: fn(T) -> bool) -> bool {
+    for item in items {
+        if !pred(item) {
+            return false
+        }
+    }
+    return true
+}
+
+pub fn count<T>(items: List<T>, pred: fn(T) -> bool) -> int {
+    var n = 0
+    for item in items {
+        if pred(item) {
+            n += 1
+        }
+    }
+    return n
+}
+
+pub fn take<T>(items: List<T>, limit: int) -> List<T> {
+    var out: List<T> = []
+    var i = 0
+    while i < items.len() && i < limit {
+        out.push(items[i])
+        i += 1
+    }
+    return out
+}
+
+pub fn skip<T>(items: List<T>, offset: int) -> List<T> {
+    var out: List<T> = []
+    var i = offset
+    if i < 0 {
+        i = 0
+    }
+    while i < items.len() {
+        out.push(items[i])
+        i += 1
+    }
+    return out
+}
+
+pub fn reverse<T>(items: List<T>) -> List<T> {
+    var out: List<T> = []
+    var i = items.len() - 1
+    while i >= 0 {
+        out.push(items[i])
+        i -= 1
+    }
+    return out
+}

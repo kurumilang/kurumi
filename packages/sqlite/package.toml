@@ -1,0 +1,9 @@
+[package]
+name = "sqlite"
+version = "0.1.0-alpha.1"
+description = "Parameterized SQLite3 database package for Kurumi via Native Bridge v1"
+license = "MIT OR Apache-2.0"
+
+[native]
+abi_version = 1
+library_name = "libkurumi_sqlite_bridge.so"

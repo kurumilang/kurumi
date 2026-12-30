@@ -1,0 +1,195 @@
+// Discord CommandBuilder, EmbedBuilder, ButtonBuilder, and StatefulComponentStore.
+// Uses std.json.escape for RFC 8259 safe JSON serialization.
+
+import std.json.escape as json_quote
+
+pub struct EmbedBuilder {
+    pub title: str,
+    pub description: str,
+    pub color: int,
+    pub footer: str,
+}
+
+impl EmbedBuilder {
+    pub fn new(title: str, description: str) -> EmbedBuilder {
+        return EmbedBuilder(
+            title: title,
+            description: description,
+            color: 5793266,
+            footer: ""
+        )
+    }
+
+    pub fn to_json(self) -> str {
+        let t = json_quote(self.title)
+        let d = json_quote(self.description)
+        if self.footer.is_empty() {
+            return f"{{\"title\":{t},\"description\":{d},\"color\":{self.color}}}"
+        }
+        let ftr = json_quote(self.footer)
+        return f"{{\"title\":{t},\"description\":{d},\"color\":{self.color},\"footer\":{ftr}}}"
+    }
+}
+
+pub struct ButtonBuilder {
+    pub custom_id: str,
+    pub label: str,
+    pub style: str,
+}
+
+impl ButtonBuilder {
+    pub fn primary(custom_id: str, label: str) -> ButtonBuilder {
+        return ButtonBuilder(custom_id: custom_id, label: label, style: "primary")
+    }
+
+    pub fn danger(custom_id: str, label: str) -> ButtonBuilder {
+        return ButtonBuilder(custom_id: custom_id, label: label, style: "danger")
+    }
+
+    pub fn to_json(self) -> str {
+        let cid = json_quote(self.custom_id)
+        let lbl = json_quote(self.label)
+        let sty = json_quote(self.style)
+        return f"{{\"custom_id\":{cid},\"label\":{lbl},\"style\":{sty}}}"
+    }
+}
+
+pub struct CommandSpec {
+    pub name: str,
+    pub description: str,
+    pub options_json: List<str>,
+}
+
+impl CommandSpec {
+    pub fn new(name: str, description: str) -> CommandSpec {
+        let empty: List<str> = []
+        return CommandSpec(name: name, description: description, options_json: empty)
+    }
+
+    pub fn add_option(self, opt_name: str, desc: str, kind: str, required: bool) {
+        let n = json_quote(opt_name)
+        let d = json_quote(desc)
+        let k = json_quote(kind)
+        var req = "false"
+        if required {
+            req = "true"
+        }
+        let entry = f"{{\"name\":{n},\"description\":{d},\"type\":{k},\"required\":{req}}}"
+        self.options_json.push(entry)
+    }
+
+    pub fn subcommand(self, command: CommandSpec) {
+        let n = json_quote(command.name)
+        let d = json_quote(command.description)
+        let opts = command.options_json.join(",")
+        self.options_json.push(f"{{\"name\":{n},\"description\":{d},\"type\":\"subcommand\",\"options\":[{opts}]}}")
+    }
+
+    pub fn integer(self, name: str, description: str, required: bool) {
+        self.add_option(name, description, "integer", required)
+    }
+
+    pub fn boolean(self, name: str, description: str, required: bool) {
+        self.add_option(name, description, "boolean", required)
+    }
+
+    pub fn string(self, name: str, description: str, required: bool) {
+        self.add_option(name, description, "string", required)
+    }
+
+    pub fn user(self, name: str, description: str, required: bool) {
+        self.add_option(name, description, "user", required)
+    }
+
+    pub fn channel(self, name: str, description: str, required: bool) {
+        self.add_option(name, description, "channel", required)
+    }
+
+    pub fn role(self, name: str, description: str, required: bool) {
+        self.add_option(name, description, "role", required)
+    }
+
+    pub fn mentionable(self, name: str, description: str, required: bool) {
+        self.add_option(name, description, "mentionable", required)
+    }
+
+    pub fn attachment(self, name: str, description: str, required: bool) {
+        self.add_option(name, description, "attachment", required)
+    }
+
+    pub fn number(self, name: str, description: str, required: bool) {
+        self.add_option(name, description, "number", required)
+    }
+
+    pub fn to_json(self) -> str {
+        let n = json_quote(self.name)
+        let d = json_quote(self.description)
+        if self.options_json.is_empty() {
+            return f"{{\"name\":{n},\"description\":{d}}}"
+        }
+        let opts = self.options_json.join(",")
+        return f"{{\"name\":{n},\"description\":{d},\"options\":[{opts}]}}"
+    }
+}
+
+// Bounded stateful component session registry with owner authorization & expiration.
+pub struct ComponentSession {
+    pub owner_id: str,
+    pub payload: str,
+    pub expires_at_unix: int,
+}
+
+pub struct StatefulComponentStore {
+    pub max_sessions: int,
+    pub sessions: Map<str, ComponentSession>,
+}
+
+impl StatefulComponentStore {
+    pub fn new(max_sessions: int) -> StatefulComponentStore {
+        let m: Map<str, ComponentSession> = Map()
+        return StatefulComponentStore(max_sessions: max_sessions, sessions: m)
+    }
+
+    pub fn register(self, custom_id: str, owner_id: str, payload: str, expires_at_unix: int) -> bool {
+        if self.sessions.len() >= self.max_sessions && !self.sessions.contains(custom_id) {
+            return false
+        }
+        self.sessions.insert(
+            custom_id,
+            ComponentSession(
+                owner_id: owner_id,
+                payload: payload,
+                expires_at_unix: expires_at_unix
+            )
+        )
+        return true
+    }
+
+    pub fn authorize_and_get(self, custom_id: str, actor_id: str, now_unix: int) -> Result<str, str> {
+        if let Some(sess) = self.sessions.get(custom_id) {
+            if now_unix > sess.expires_at_unix {
+                let _ = self.sessions.remove(custom_id)
+                return Err("session_expired")
+            }
+            if sess.owner_id != actor_id {
+                return Err("unauthorized_user")
+            }
+            return Ok(sess.payload)
+        }
+        return Err("session_not_found")
+    }
+
+    pub fn sweep_expired(self, now_unix: int) -> int {
+        let keys = self.sessions.keys()
+        var removed = 0
+        for k in keys {
+            if let Some(sess) = self.sessions.get(k) {
+                if now_unix > sess.expires_at_unix {
+                    let _ = self.sessions.remove(k)
+                    removed += 1
+                }
+            }
+        }
+        return removed
+    }
+}

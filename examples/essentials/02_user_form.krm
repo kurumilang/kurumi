@@ -1,0 +1,5 @@
+fn main() {
+    let name = input("Name: ")
+    let age = to_int(input("Age: "))
+    print(f"Registered {name} (age {age}, adult={age >= 18})")
+}

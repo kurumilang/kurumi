@@ -1,0 +1,23 @@
+fn main() {
+    let text = "Kurumi native fast kurumi GC safe fast kurumi İstanbul istanbul"
+    let words = text.to_lower().split(" ")
+
+    var freq = Map < str, int > ()
+    var unique = Set < str > ()
+    for w in words {
+        if !w.is_empty() {
+            let _ = unique.insert(w)
+            if let Some(prev) = freq.get(w) {
+                freq.insert(w, prev + 1)
+            } else {
+                freq.insert(w, 1)
+            }
+        }
+    }
+
+    print(f"Total words: {words.len()}")
+    print(f"Unique words: {unique.len()}")
+    print(f"kurumi: {unwrap_or(freq.get("kurumi"), 0)}")
+    print(f"fast: {unwrap_or(freq.get("fast"), 0)}")
+    print(f"istanbul: {unwrap_or(freq.get("istanbul"), 0)}")
+}

@@ -27,6 +27,12 @@ pub struct Node {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+pub enum FPart {
+    Literal(std::string::String),
+    Expr(NodeId),
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub enum Syntax {
     Import {
         path: std::string::String,
@@ -35,23 +41,92 @@ pub enum Syntax {
     },
     Struct {
         name: Span,
+        type_params: Vec<Span>,
         fields: Vec<(Span, NodeId)>,
     },
+    Enum {
+        name: Span,
+        type_params: Vec<Span>,
+        variants: Vec<(Span, Vec<NodeId>)>,
+    },
+    Impl {
+        target: Span,
+        methods: Vec<NodeId>,
+    },
+    Const {
+        name: Span,
+        ty: NodeId,
+        value: NodeId,
+    },
+    LetElse {
+        variant: Span,
+        binding: Span,
+        value: NodeId,
+        else_block: NodeId,
+    },
+    SelfType,
     Construct {
         name: Span,
+        type_args: Vec<NodeId>,
         fields: Vec<(Span, NodeId)>,
     },
     Project {
         base: NodeId,
         field: Span,
     },
-    Unit,
-    Function {
+    TupleProject {
+        base: NodeId,
+        index: Span,
+    },
+    Tuple(Vec<NodeId>),
+    TupleType(Vec<NodeId>),
+    FnType {
+        params: Vec<NodeId>,
+        result: Option<NodeId>,
+    },
+    LambdaParam {
         name: Span,
+        ty: Option<NodeId>,
+    },
+    Lambda {
         params: Vec<NodeId>,
         result: Option<NodeId>,
         body: NodeId,
     },
+    TupleBind {
+        mutable: bool,
+        name: Span,
+    },
+    TupleDestructure {
+        mutable: bool,
+        bindings: Vec<NodeId>,
+        value: NodeId,
+    },
+    List(Vec<NodeId>),
+    Index {
+        base: NodeId,
+        index: NodeId,
+    },
+    IndexAssign {
+        target: Span,
+        index: NodeId,
+        value: NodeId,
+    },
+    MethodCall {
+        receiver: NodeId,
+        name: Span,
+        args: Vec<NodeId>,
+    },
+    Unit,
+    Function {
+        is_async: bool,
+        name: Span,
+        type_params: Vec<Span>,
+        params: Vec<NodeId>,
+        result: Option<NodeId>,
+        body: NodeId,
+    },
+    Await(NodeId),
     Parameter {
         name: Span,
         ty: NodeId,
@@ -71,8 +146,11 @@ pub enum Syntax {
         arms: Vec<NodeId>,
     },
     Arm {
+        qualifier: Option<Span>,
         pattern: Span,
+        synthetic: Option<&'static str>,
         binding: Option<Span>,
+        bindings: Vec<NodeId>,
         body: NodeId,
     },
     Block(Vec<NodeId>),
@@ -92,10 +170,37 @@ pub enum Syntax {
         then_block: NodeId,
         else_block: Option<NodeId>,
     },
+    IfExpr {
+        condition: NodeId,
+        then_expr: NodeId,
+        else_expr: NodeId,
+    },
+    While {
+        condition: NodeId,
+        body: NodeId,
+    },
+    Loop {
+        body: NodeId,
+    },
+    For {
+        var: Span,
+        start: NodeId,
+        end: NodeId,
+        inclusive: bool,
+        body: NodeId,
+    },
+    ForIn {
+        var: Span,
+        iterable: NodeId,
+        body: NodeId,
+    },
+    Break,
+    Continue,
     Return(Option<NodeId>),
     UnitStatement(NodeId),
     Call {
         name: Span,
+        type_args: Vec<NodeId>,
         args: Vec<NodeId>,
     },
     Group(NodeId),
@@ -109,7 +214,9 @@ pub enum Syntax {
         right: NodeId,
     },
     Integer,
+    Float,
     String,
+    FString(Vec<FPart>),
     Boolean(bool),
     Name,
     Error,
@@ -160,18 +267,37 @@ pub(crate) fn parse(text: &str, tokens: &mut [Token], ast: &mut Ast, reports: &m
     while !p.at(Eof) && !p.reports.stopped() {
         let start = p.token().span.start;
         let public = p.eat(Pub);
-        let item = if matches!(p.token().kind, Fn | Struct) {
-            let kind = p.bump().kind;
-            if public {
-                p.ast.public.insert(p.token().span.start);
-            }
-            if kind == Fn {
-                p.function(start)
+        let item = if matches!(p.token().kind, Async | Fn | Struct | Enum | Impl | Const) {
+            let is_async = p.eat(Async);
+            if is_async {
+                if !p.at(Fn) {
+                    p.unexpected("expected 'fn' after 'async'")
+                } else {
+                    p.bump();
+                    if public {
+                        p.ast.public.insert(p.token().span.start);
+                    }
+                    p.function(start, true)
+                }
             } else {
-                p.structure(start)
+                let kind = p.bump().kind;
+                if public && kind != Impl {
+                    p.ast.public.insert(p.token().span.start);
+                }
+                if kind == Fn {
+                    p.function(start, false)
+                } else if kind == Struct {
+                    p.structure(start)
+                } else if kind == Enum {
+                    p.enum_decl(start)
+                } else if kind == Const {
+                    p.const_decl(start)
+                } else {
+                    p.impl_block(start)
+                }
             }
         } else {
-            p.unexpected("expected a function or struct declaration")
+            p.unexpected("expected a function, struct, enum, const, or impl declaration")
         };
         match item.or_else(|_| p.recover(Context::File, start)) {
             Ok(id) => p.ast.roots.push(id),
@@ -264,7 +390,15 @@ impl Parser<'_> {
         i
     }
     fn boundary(&self) -> bool {
-        if matches!(self.token().kind, RBrace | Fn | Struct | Pub | Eof) {
+        let is_fn_decl = |idx: usize| {
+            self.tokens.get(idx).is_some_and(|t| t.kind == Fn)
+                && self.tokens.get(idx + 1).is_some_and(|t| t.kind != LParen)
+        };
+        if matches!(
+            self.token().kind,
+            RBrace | Struct | Enum | Impl | Const | Pub | Eof
+        ) || is_fn_decl(self.pos)
+        {
             return true;
         }
         if !self.at(Nl) {
@@ -272,7 +406,8 @@ impl Parser<'_> {
         }
         let i = self.after_lines();
         match self.tokens[i].kind {
-            Let | Var | If | Return | Fn | Struct | RBrace | Eof => true,
+            Let | Var | If | Return | Struct | Enum | Impl | Const | RBrace | Eof => true,
+            Fn => is_fn_decl(i),
             Ident => matches!(self.tokens[i.saturating_add(1)].kind, Assign | AddAssign),
             _ => false,
         }
@@ -351,8 +486,35 @@ impl Parser<'_> {
         )
     }
 
-    fn function(&mut self, start: usize) -> Parsed<NodeId> {
+    fn const_decl(&mut self, start: usize) -> Parsed<NodeId> {
+        let name = self.need(Ident, "expected constant name")?;
+        self.need(Colon, "expected ':' and explicit type in const declaration")?;
+        self.continuation();
+        let ty = self.type_at(0)?;
+        if !self.eat(TypeCloseAssign) {
+            self.need(Assign, "expected '=' in const declaration")?;
+        }
+        self.continuation();
+        let value = self.expr(0, 1)?;
+        let h = self.ast.nodes[value].height.saturating_add(1);
+        self.node(start, Syntax::Const { name, ty, value }, h)
+    }
+
+    fn function(&mut self, start: usize, is_async: bool) -> Parsed<NodeId> {
         let name = self.need(Ident, "expected function name")?;
+        let mut type_params = Vec::new();
+        if self.eat(Lt) {
+            self.lines();
+            while !self.at(Gt) && !self.at(Eof) {
+                type_params.push(self.need(Ident, "expected type parameter name")?);
+                self.lines();
+                if !self.eat(Comma) {
+                    break;
+                }
+                self.lines();
+            }
+            self.need(Gt, "expected '>' after type parameters")?;
+        }
         let params = self.list(Context::Params, 0)?;
         let result = if self.eat(Arrow) {
             self.continuation();
@@ -364,7 +526,9 @@ impl Parser<'_> {
         self.node(
             start,
             Syntax::Function {
+                is_async,
                 name,
+                type_params,
                 params,
                 result,
                 body,
@@ -374,9 +538,101 @@ impl Parser<'_> {
     }
     fn structure(&mut self, start: usize) -> Parsed<NodeId> {
         let name = self.need(Ident, "expected struct name")?;
+        let type_params = self.parse_type_params()?;
         self.need(LBrace, "expected '{' after struct name")?;
         let fields = self.fields(RBrace, 0)?;
-        self.node(start, Syntax::Struct { name, fields }, 0)
+        self.node(
+            start,
+            Syntax::Struct {
+                name,
+                type_params,
+                fields,
+            },
+            0,
+        )
+    }
+
+    fn parse_type_params(&mut self) -> Parsed<Vec<Span>> {
+        let mut type_params = Vec::new();
+        if self.eat(Lt) {
+            self.lines();
+            while !self.at(Gt) && !self.at(Eof) {
+                type_params.push(self.need(Ident, "expected type parameter name")?);
+                self.lines();
+                if !self.eat(Comma) {
+                    break;
+                }
+                self.lines();
+            }
+            self.need(Gt, "expected '>' after type parameters")?;
+        }
+        Ok(type_params)
+    }
+
+    fn enum_decl(&mut self, start: usize) -> Parsed<NodeId> {
+        let name = self.need(Ident, "expected enum name")?;
+        let type_params = self.parse_type_params()?;
+        self.need(LBrace, "expected '{' after enum name")?;
+        let mut variants = Vec::new();
+        loop {
+            let next = self.after_lines();
+            if self.tokens[next].kind == RBrace {
+                self.pos = next;
+                self.bump();
+                break;
+            }
+            self.lines();
+            let vname = self.need(Ident, "expected variant name")?;
+            let mut payloads = Vec::new();
+            if self.eat(LParen) {
+                self.lines();
+                while !self.at(RParen) && !self.at(Eof) {
+                    payloads.push(self.type_at(1)?);
+                    self.lines();
+                    if !self.eat(Comma) {
+                        break;
+                    }
+                    self.lines();
+                }
+                self.need(RParen, "expected ')' after variant payload types")?;
+            }
+            variants.push((vname, payloads));
+            if !self.eat(Comma) && self.tokens[self.after_lines()].kind != RBrace {
+                return self.unexpected("expected ',' or '}' after enum variant");
+            }
+            self.lines();
+        }
+        if variants.is_empty() {
+            return self.unexpected("enum must declare at least one variant");
+        }
+        self.node(
+            start,
+            Syntax::Enum {
+                name,
+                type_params,
+                variants,
+            },
+            0,
+        )
+    }
+
+    fn impl_block(&mut self, start: usize) -> Parsed<NodeId> {
+        let target = self.need(Ident, "expected type name after 'impl'")?;
+        self.need(LBrace, "expected '{' after impl target")?;
+        let mut methods = Vec::new();
+        self.lines();
+        while !self.eat(RBrace) && !self.at(Eof) {
+            let mstart = self.token().span.start;
+            let public = self.eat(Pub);
+            let is_async = self.eat(Async);
+            self.need(Fn, "expected 'fn' inside impl block")?;
+            if public {
+                self.ast.public.insert(self.token().span.start);
+            }
+            methods.push(self.function(mstart, is_async)?);
+            self.lines();
+        }
+        self.node(start, Syntax::Impl { target, methods }, 0)
     }
 
     fn fields(&mut self, close: Kind, depth: usize) -> Parsed<Vec<(Span, NodeId)>> {
@@ -418,6 +674,81 @@ impl Parser<'_> {
         self.type_at(0)
     }
     fn type_at(&mut self, depth: usize) -> Parsed<NodeId> {
+        if self.at(LParen) {
+            let open = self.bump().span;
+            let nested = self.deeper(depth)?;
+            self.lines();
+            let mut items = Vec::new();
+            let mut height = 0usize;
+            if !self.at(RParen) {
+                loop {
+                    let elem = self.type_at(nested)?;
+                    height = height.max(self.ast.nodes[elem].height);
+                    items.push(elem);
+                    self.lines();
+                    if self.eat(Comma) {
+                        self.lines();
+                        if self.at(RParen) {
+                            break;
+                        }
+                        continue;
+                    }
+                    break;
+                }
+            }
+            self.need(RParen, "expected ')' to close tuple type")?;
+            let mut id = self.node(open.start, Syntax::TupleType(items), height + 1)?;
+            while self.eat(Question) {
+                let next = self.ast.nodes[id].height.saturating_add(1);
+                self.deeper(depth.saturating_add(next))?;
+                id = self.node(open.start, Syntax::Nullable(id), next)?;
+            }
+            return Ok(id);
+        }
+        if self.at(Fn)
+            && self
+                .tokens
+                .get(self.pos + 1)
+                .is_some_and(|t| t.kind == LParen)
+        {
+            let start = self.bump().span.start;
+            let nested = self.deeper(depth)?;
+            self.need(LParen, "expected '(' after 'fn' in function type")?;
+            let mut params = Vec::new();
+            let mut height = 0usize;
+            self.lines();
+            if !self.at(RParen) {
+                loop {
+                    let param = self.type_at(nested)?;
+                    height = height.max(self.ast.nodes[param].height);
+                    params.push(param);
+                    self.lines();
+                    if self.eat(Comma) {
+                        self.lines();
+                        if self.at(RParen) {
+                            break;
+                        }
+                        continue;
+                    }
+                    break;
+                }
+            }
+            self.need(RParen, "expected ')' to close function type parameters")?;
+            let result = if self.eat(Arrow) {
+                let ret = self.type_at(nested)?;
+                height = height.max(self.ast.nodes[ret].height);
+                Some(ret)
+            } else {
+                None
+            };
+            let mut id = self.node(start, Syntax::FnType { params, result }, height + 1)?;
+            while self.eat(Question) {
+                let next = self.ast.nodes[id].height.saturating_add(1);
+                self.deeper(depth.saturating_add(next))?;
+                id = self.node(start, Syntax::Nullable(id), next)?;
+            }
+            return Ok(id);
+        }
         let span = if self.at(Ident) {
             self.bump().span
         } else {
@@ -471,6 +802,10 @@ impl Parser<'_> {
     }
     fn parameter(&mut self) -> Parsed<NodeId> {
         let name = self.need(Ident, "expected parameter name")?;
+        if &self.text[name.start..name.end] == "self" && !self.at(Colon) {
+            let ty = self.node(name.start, Syntax::SelfType, 0)?;
+            return self.node(name.start, Syntax::Parameter { name, ty }, 0);
+        }
         self.need(Colon, "expected ':' after parameter name")?;
         self.continuation();
         let ty = self.ty()?;
@@ -571,33 +906,130 @@ impl Parser<'_> {
         let kind = match t.kind {
             Let | Var => {
                 self.bump();
-                let name = self.need(Ident, "expected binding name")?;
-                let ty = if self.eat(Colon) {
+                let mutable = t.kind == Var;
+                if self.eat(LParen) {
+                    let mut bindings = Vec::new();
+                    self.lines();
+                    while !self.at(RParen) && !self.at(Eof) {
+                        let bname = self.need(Ident, "expected binding name in tuple pattern")?;
+                        let bid = self.node(
+                            bname.start,
+                            Syntax::TupleBind {
+                                mutable,
+                                name: bname,
+                            },
+                            0,
+                        )?;
+                        bindings.push(bid);
+                        self.lines();
+                        if !self.eat(Comma) {
+                            break;
+                        }
+                        self.lines();
+                    }
+                    self.need(RParen, "expected ')' after tuple pattern")?;
+                    if bindings.is_empty() {
+                        return self
+                            .unexpected("tuple destructuring requires at least one binding");
+                    }
+                    self.need(Assign, "expected '=' in tuple destructuring")?;
                     self.continuation();
-                    Some(self.type_at(depth)?)
+                    let value = self.expr(depth, 1)?;
+                    Syntax::TupleDestructure {
+                        mutable,
+                        bindings,
+                        value,
+                    }
+                } else if !mutable
+                    && self.at(Ident)
+                    && self
+                        .tokens
+                        .get(self.pos + 1)
+                        .is_some_and(|t| t.kind == LParen)
+                {
+                    let variant = self.bump().span;
+                    self.bump(); // '('
+                    let binding = self.need(Ident, "expected binding name in let-else pattern")?;
+                    self.need(RParen, "expected ')' after let-else binding")?;
+                    self.need(Assign, "expected '=' in let-else statement")?;
+                    self.continuation();
+                    let value = self.expr(depth, 1)?;
+                    self.need(Else, "expected 'else' block in let-else statement")?;
+                    let else_block = self.block(depth)?;
+                    Syntax::LetElse {
+                        variant,
+                        binding,
+                        value,
+                        else_block,
+                    }
                 } else {
-                    None
-                };
-                if !self.eat(TypeCloseAssign) {
-                    self.need(Assign, "expected '=' in binding")?;
-                }
-                self.continuation();
-                let value = self.expr(depth, 1)?;
-                Syntax::Binding {
-                    mutable: t.kind == Var,
-                    name,
-                    ty,
-                    value,
+                    let name = self.need(Ident, "expected binding name")?;
+                    let ty = if self.eat(Colon) {
+                        self.continuation();
+                        Some(self.type_at(depth)?)
+                    } else {
+                        None
+                    };
+                    if !self.eat(TypeCloseAssign) {
+                        self.need(Assign, "expected '=' in binding")?;
+                    }
+                    self.continuation();
+                    let value = self.expr(depth, 1)?;
+                    Syntax::Binding {
+                        mutable,
+                        name,
+                        ty,
+                        value,
+                    }
                 }
             }
-            Ident if matches!(self.tokens[self.pos + 1].kind, Assign | AddAssign) => {
+            Ident
+                if matches!(
+                    self.tokens[self.pos + 1].kind,
+                    Assign | AddAssign | SubAssign | MulAssign | DivAssign
+                ) =>
+            {
                 let name = self.bump().span;
                 let op = self.bump();
                 self.continuation();
                 let value = self.expr(depth, 1)?;
                 Syntax::Assignment { name, op, value }
             }
-            Ident | Match | LParen | Integer | String | True | False => {
+            Await | Ident | Match | LParen | LBracket | Integer | Float | String | FString
+            | True | False => {
+                let value = self.expr(depth, 1)?;
+                if self.eat(Assign) {
+                    if let Syntax::Index { base, index } = self.ast.nodes[value].syntax
+                        && self.ast.nodes[base].syntax == Syntax::Name
+                    {
+                        let target = self.ast.nodes[base].span;
+                        self.continuation();
+                        let rhs = self.expr(depth, 1)?;
+                        Syntax::IndexAssign {
+                            target,
+                            index,
+                            value: rhs,
+                        }
+                    } else {
+                        return self.unexpected("invalid assignment target");
+                    }
+                } else {
+                    if !matches!(
+                        self.ast.nodes[value].syntax,
+                        Syntax::Call { .. }
+                            | Syntax::MethodCall { .. }
+                            | Syntax::Construct { .. }
+                            | Syntax::Match { .. }
+                            | Syntax::Propagate { .. }
+                            | Syntax::Await(_)
+                    ) {
+                        return self
+                            .unexpected("expected a call, match, await or propagation statement");
+                    }
+                    Syntax::UnitStatement(value)
+                }
+            }
+            Type if self.tokens[self.pos + 1].kind == LParen => {
                 let value = self.expr(depth, 1)?;
                 if !matches!(
                     self.ast.nodes[value].syntax,
@@ -613,22 +1045,199 @@ impl Parser<'_> {
             If => {
                 let nested = self.deeper(depth)?;
                 self.bump();
-                let condition = self.expr(nested, 1)?;
-                let then_block = self.block(nested)?;
-                let else_block = if self.eat(Else) {
-                    Some(self.block(nested)?)
+                if self.eat(Let) {
+                    let first = self.need(Ident, "expected pattern in 'if let'")?;
+                    let (qualifier, pattern) = if self.eat(Dot) {
+                        (
+                            Some(first),
+                            self.need(Ident, "expected variant name after '.'")?,
+                        )
+                    } else {
+                        (None, first)
+                    };
+                    let mut binding = None;
+                    let mut bindings = Vec::new();
+                    if self.eat(LParen) {
+                        self.lines();
+                        while !self.at(RParen) && !self.at(Eof) {
+                            let bname = self.need(Ident, "expected binding name or '_'")?;
+                            if binding.is_none() {
+                                binding = Some(bname);
+                            }
+                            let bid = self.node(
+                                bname.start,
+                                Syntax::TupleBind {
+                                    mutable: false,
+                                    name: bname,
+                                },
+                                0,
+                            )?;
+                            bindings.push(bid);
+                            self.lines();
+                            if !self.eat(Comma) {
+                                break;
+                            }
+                            self.lines();
+                        }
+                        self.need(RParen, "expected ')' after if-let bindings")?;
+                    }
+                    self.need(Assign, "expected '=' in 'if let'")?;
+                    self.continuation();
+                    let input = self.expr(nested, 1)?;
+                    let then_block = self.block(nested)?;
+                    let else_block = if self.eat(Else) {
+                        if self.at(If) {
+                            let elif_start = self.token().span.start;
+                            let elif = self.statement(nested)?;
+                            let h = self.ast.nodes[elif].height;
+                            self.node(elif_start, Syntax::Block(vec![elif]), h + 1)?
+                        } else {
+                            self.block(nested)?
+                        }
+                    } else {
+                        self.node(start, Syntax::Block(Vec::new()), 0)?
+                    };
+                    let pat_str = &self.text[pattern.start..pattern.end];
+                    let (else_synth, else_binding) = if qualifier.is_some() {
+                        ("_", None)
+                    } else {
+                        match pat_str {
+                            "Some" => ("None", None),
+                            "None" => ("Some", Some(pattern)),
+                            "Ok" => ("Err", Some(pattern)),
+                            "Err" => ("Ok", Some(pattern)),
+                            _ => ("_", None),
+                        }
+                    };
+                    let then_arm = self.node(
+                        first.start,
+                        Syntax::Arm {
+                            qualifier,
+                            pattern,
+                            synthetic: None,
+                            binding,
+                            bindings,
+                            body: then_block,
+                        },
+                        0,
+                    )?;
+                    let else_arm = self.node(
+                        start,
+                        Syntax::Arm {
+                            qualifier: None,
+                            pattern,
+                            synthetic: Some(else_synth),
+                            binding: else_binding,
+                            bindings: Vec::new(),
+                            body: else_block,
+                        },
+                        0,
+                    )?;
+                    let h = self.ast.nodes[input]
+                        .height
+                        .max(self.ast.nodes[then_block].height)
+                        .max(self.ast.nodes[else_block].height)
+                        .saturating_add(1);
+                    let m = self.node(
+                        start,
+                        Syntax::Match {
+                            input,
+                            arms: vec![then_arm, else_arm],
+                        },
+                        h,
+                    )?;
+                    Syntax::UnitStatement(m)
                 } else {
-                    None
-                };
-                Syntax::Conditional {
-                    condition,
-                    then_block,
-                    else_block,
+                    let condition = self.expr(nested, 1)?;
+                    let then_block = self.block(nested)?;
+                    let else_block = if self.eat(Else) {
+                        if self.at(If) {
+                            let elif_start = self.token().span.start;
+                            let elif = self.statement(nested)?;
+                            let h = self.ast.nodes[elif].height;
+                            Some(self.node(elif_start, Syntax::Block(vec![elif]), h + 1)?)
+                        } else {
+                            Some(self.block(nested)?)
+                        }
+                    } else {
+                        None
+                    };
+                    Syntax::Conditional {
+                        condition,
+                        then_block,
+                        else_block,
+                    }
                 }
+            }
+            While => {
+                let nested = self.deeper(depth)?;
+                self.bump();
+                let condition = self.expr(nested, 1)?;
+                let body = self.block(nested)?;
+                Syntax::While { condition, body }
+            }
+            Loop => {
+                let nested = self.deeper(depth)?;
+                self.bump();
+                let body = self.block(nested)?;
+                Syntax::Loop { body }
+            }
+            For => {
+                let nested = self.deeper(depth)?;
+                self.bump();
+                let var = self.need(Ident, "expected loop variable name")?;
+                self.need(In, "expected 'in' after loop variable")?;
+                self.continuation();
+                let first = self.expr(nested, 1)?;
+                if self.eat(DotDotEq) {
+                    self.continuation();
+                    let range_end = self.expr(nested, 1)?;
+                    let body = self.block(nested)?;
+                    Syntax::For {
+                        var,
+                        start: first,
+                        end: range_end,
+                        inclusive: true,
+                        body,
+                    }
+                } else if self.eat(DotDot) {
+                    self.continuation();
+                    let range_end = self.expr(nested, 1)?;
+                    let body = self.block(nested)?;
+                    Syntax::For {
+                        var,
+                        start: first,
+                        end: range_end,
+                        inclusive: false,
+                        body,
+                    }
+                } else {
+                    let body = self.block(nested)?;
+                    Syntax::ForIn {
+                        var,
+                        iterable: first,
+                        body,
+                    }
+                }
+            }
+            Break => {
+                self.bump();
+                Syntax::Break
+            }
+            Continue => {
+                self.bump();
+                Syntax::Continue
             }
             Return => {
                 self.bump();
-                let value = if matches!(self.token().kind, Nl | RBrace | Fn | Struct | Pub | Eof) {
+                let is_fn_decl = self.at(Fn)
+                    && self
+                        .tokens
+                        .get(self.pos + 1)
+                        .is_some_and(|t| t.kind != LParen);
+                let value = if matches!(self.token().kind, Nl | RBrace | Struct | Pub | Eof)
+                    || is_fn_decl
+                {
                     None
                 } else {
                     Some(self.expr(depth, 1)?)
@@ -641,6 +1250,7 @@ impl Parser<'_> {
         // checking an enclosing chain, even though the parser loops over it.
         let height = match &kind {
             Syntax::Binding { value, .. }
+            | Syntax::TupleDestructure { value, .. }
             | Syntax::Assignment { value, .. }
             | Syntax::UnitStatement(value)
             | Syntax::Return(Some(value)) => self.ast.nodes[*value].height,
@@ -654,12 +1264,67 @@ impl Parser<'_> {
                     .max(self.ast.nodes[*then_block].height)
                     .max(else_block.map_or(0, |x| self.ast.nodes[x].height))
             }
+            Syntax::While { condition, body } => {
+                1 + self.ast.nodes[*condition]
+                    .height
+                    .max(self.ast.nodes[*body].height)
+            }
+            Syntax::Loop { body } => 1 + self.ast.nodes[*body].height,
+            Syntax::For {
+                start, end, body, ..
+            } => {
+                1 + self.ast.nodes[*start]
+                    .height
+                    .max(self.ast.nodes[*end].height)
+                    .max(self.ast.nodes[*body].height)
+            }
+            Syntax::ForIn { iterable, body, .. } => {
+                1 + self.ast.nodes[*iterable]
+                    .height
+                    .max(self.ast.nodes[*body].height)
+            }
+            Syntax::IndexAssign { index, value, .. } => {
+                1 + self.ast.nodes[*index]
+                    .height
+                    .max(self.ast.nodes[*value].height)
+            }
             _ => 0,
         };
         self.node(start, kind, height)
     }
 
-    fn call(&mut self, name: Span, depth: usize) -> Parsed<NodeId> {
+    fn looks_like_type_args(&self) -> bool {
+        if !self.at(Lt) {
+            return false;
+        }
+        let mut i = self.pos + 1;
+        let mut angle = 1usize;
+        let mut paren = 0usize;
+        while i < self.tokens.len() && angle > 0 {
+            match self.tokens[i].kind {
+                Lt => angle += 1,
+                Gt => {
+                    angle -= 1;
+                    if angle == 0 {
+                        return self.tokens.get(i + 1).is_some_and(|t| t.kind == LParen);
+                    }
+                }
+                LParen => paren += 1,
+                RParen => {
+                    if paren == 0 {
+                        return false;
+                    }
+                    paren -= 1;
+                }
+                Ident | Type | Comma | Question => {}
+                _ => return false,
+            }
+            i += 1;
+        }
+        false
+    }
+
+    fn call(&mut self, name: Span, type_args: Vec<NodeId>, depth: usize) -> Parsed<NodeId> {
         let nested = self.deeper(depth)?;
         let mut i = self.pos.saturating_add(1);
         while self.tokens[i].kind == Nl {
@@ -674,7 +1339,15 @@ impl Parser<'_> {
                 .max()
                 .unwrap_or(0)
                 .saturating_add(1);
-            return self.node(name.start, Syntax::Construct { name, fields }, height);
+            return self.node(
+                name.start,
+                Syntax::Construct {
+                    name,
+                    type_args,
+                    fields,
+                },
+                height,
+            );
         }
         let args = self.list(Context::CallArgs, nested)?;
         let height = args
@@ -683,7 +1356,104 @@ impl Parser<'_> {
             .max()
             .unwrap_or(0)
             .saturating_add(1);
-        self.node(name.start, Syntax::Call { name, args }, height)
+        self.node(
+            name.start,
+            Syntax::Call {
+                name,
+                type_args,
+                args,
+            },
+            height,
+        )
+    }
+    fn lambda_expr(&mut self, depth: usize) -> Parsed<NodeId> {
+        let start = self.bump().span.start;
+        let nested = self.deeper(depth)?;
+        self.need(LParen, "expected '(' after 'fn' in anonymous function")?;
+        let mut params = Vec::new();
+        let mut height = 0usize;
+        self.lines();
+        if !self.at(RParen) {
+            loop {
+                let pname = self.need(Ident, "expected parameter name in anonymous function")?;
+                let ty = if self.eat(Colon) {
+                    let t = self.type_at(nested)?;
+                    height = height.max(self.ast.nodes[t].height);
+                    Some(t)
+                } else {
+                    None
+                };
+                let pid = self.node(
+                    pname.start,
+                    Syntax::LambdaParam { name: pname, ty },
+                    height.saturating_add(1),
+                )?;
+                params.push(pid);
+                self.lines();
+                if self.eat(Comma) {
+                    self.lines();
+                    if self.at(RParen) {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+        }
+        self.need(RParen, "expected ')' after anonymous function parameters")?;
+        let result = if self.eat(Arrow) {
+            let ret = self.type_at(nested)?;
+            height = height.max(self.ast.nodes[ret].height);
+            Some(ret)
+        } else {
+            None
+        };
+        let body = self.block(nested)?;
+        height = height.max(self.ast.nodes[body].height);
+        self.node(
+            start,
+            Syntax::Lambda {
+                params,
+                result,
+                body,
+            },
+            height.saturating_add(1),
+        )
+    }
+    fn if_expr(&mut self, depth: usize) -> Parsed<NodeId> {
+        let start = self.bump().span.start;
+        let nested = self.deeper(depth)?;
+        let condition = self.expr(nested, 1)?;
+        self.need(LBrace, "expected '{' after if condition")?;
+        self.lines();
+        let then_expr = self.expr(nested, 1)?;
+        self.lines();
+        self.need(RBrace, "expected '}' after if branch expression")?;
+        self.need(Else, "expected 'else' in if expression")?;
+        let else_expr = if self.at(If) {
+            self.if_expr(nested)?
+        } else {
+            self.need(LBrace, "expected '{' after else")?;
+            self.lines();
+            let e = self.expr(nested, 1)?;
+            self.lines();
+            self.need(RBrace, "expected '}' after else branch expression")?;
+            e
+        };
+        let h = self.ast.nodes[condition]
+            .height
+            .max(self.ast.nodes[then_expr].height)
+            .max(self.ast.nodes[else_expr].height)
+            .saturating_add(1);
+        self.node(
+            start,
+            Syntax::IfExpr {
+                condition,
+                then_expr,
+                else_expr,
+            },
+            h,
+        )
     }
     fn match_expr(&mut self, depth: usize) -> Parsed<NodeId> {
         let start = self.bump().span.start;
@@ -694,16 +1464,41 @@ impl Parser<'_> {
         let mut height = self.ast.nodes[input].height;
         self.lines();
         while !self.eat(RBrace) {
-            let pattern = self.need(Ident, "expected a variant pattern")?;
-            let binding = if self.eat(LParen) {
-                self.lines();
-                let name = self.need(Ident, "expected a payload name or '_'")?;
-                self.lines();
-                self.need(RParen, "expected ')' after payload name")?;
-                Some(name)
+            let first = self.need(Ident, "expected a variant pattern")?;
+            let (qualifier, pattern) = if self.eat(Dot) {
+                (
+                    Some(first),
+                    self.need(Ident, "expected variant name after '.'")?,
+                )
             } else {
-                None
+                (None, first)
             };
+            let mut binding = None;
+            let mut bindings = Vec::new();
+            if self.eat(LParen) {
+                self.lines();
+                while !self.at(RParen) && !self.at(Eof) {
+                    let bname = self.need(Ident, "expected a payload name or '_'")?;
+                    if binding.is_none() {
+                        binding = Some(bname);
+                    }
+                    let bid = self.node(
+                        bname.start,
+                        Syntax::TupleBind {
+                            mutable: false,
+                            name: bname,
+                        },
+                        0,
+                    )?;
+                    bindings.push(bid);
+                    self.lines();
+                    if !self.eat(Comma) {
+                        break;
+                    }
+                    self.lines();
+                }
+                self.need(RParen, "expected ')' after payload bindings")?;
+            }
             self.need(FatArrow, "expected '=>' after pattern")?;
             self.lines();
             let body = if self.at(LBrace) {
@@ -713,10 +1508,13 @@ impl Parser<'_> {
             };
             height = height.max(self.ast.nodes[body].height);
             arms.push(self.node(
-                pattern.start,
+                first.start,
                 Syntax::Arm {
+                    qualifier,
                     pattern,
+                    synthetic: None,
                     binding,
+                    bindings,
                     body,
                 },
                 0,
@@ -728,11 +1526,188 @@ impl Parser<'_> {
         }
         self.node(start, Syntax::Match { input, arms }, height + 1)
     }
+
+    fn parse_fstring(&mut self, span: Span, depth: usize) -> Parsed<NodeId> {
+        let nested = self.deeper(depth)?;
+        let raw = &self.text[span.start..span.end];
+        if !raw.starts_with("f\"") || !raw.ends_with('"') || raw.len() < 3 {
+            return self.node(span.start, Syntax::FString(Vec::new()), 1);
+        }
+        let body_start = span.start + 2;
+        let body_end = span.end - 1;
+        let bytes = self.text.as_bytes();
+        let mut i = body_start;
+        let mut literal = std::string::String::new();
+        let mut parts = Vec::new();
+        let mut height = 1usize;
+
+        while i < body_end && !self.reports.stopped() {
+            let b = bytes[i];
+            if b == b'\\' && i + 1 < body_end {
+                let esc = bytes[i + 1];
+                let ch = match esc {
+                    b'n' => '\n',
+                    b'r' => '\r',
+                    b't' => '\t',
+                    b'0' => '\0',
+                    b'\\' => '\\',
+                    b'"' => '"',
+                    _ => {
+                        i += 2;
+                        continue;
+                    }
+                };
+                literal.push(ch);
+                i += 2;
+            } else if b == b'{' {
+                if i + 1 < body_end && bytes[i + 1] == b'{' {
+                    literal.push('{');
+                    i += 2;
+                    continue;
+                }
+                if !literal.is_empty() {
+                    parts.push(FPart::Literal(std::mem::take(&mut literal)));
+                }
+                let open_pos = i;
+                i += 1;
+                let expr_start = i;
+                let mut brace_depth = 1usize;
+                let mut in_str = false;
+                while i < body_end && brace_depth > 0 {
+                    let c = bytes[i];
+                    if in_str {
+                        if c == b'\\' && i + 1 < body_end {
+                            i += 2;
+                            continue;
+                        }
+                        if c == b'"' {
+                            in_str = false;
+                        }
+                        i += 1;
+                    } else if c == b'"' {
+                        in_str = true;
+                        i += 1;
+                    } else if c == b'{' {
+                        brace_depth += 1;
+                        i += 1;
+                    } else if c == b'}' {
+                        brace_depth -= 1;
+                        if brace_depth == 0 {
+                            break;
+                        }
+                        i += 1;
+                    } else {
+                        i += 1;
+                    }
+                }
+                if brace_depth != 0 {
+                    self.reports.push(Diagnostic::error(
+                        "K0101",
+                        Span {
+                            start: open_pos,
+                            end: open_pos + 1,
+                        },
+                        "unclosed '{' in interpolated string",
+                    ));
+                    break;
+                }
+                let expr_end = i;
+                i += 1; // consume '}'
+                if self.text[expr_start..expr_end].trim().is_empty() {
+                    self.reports.push(Diagnostic::error(
+                        "K0101",
+                        Span {
+                            start: open_pos,
+                            end: expr_end + 1,
+                        },
+                        "empty interpolation expression",
+                    ));
+                    continue;
+                }
+                let mut sub_tokens = Vec::new();
+                let mut sub_starts = Vec::new();
+                crate::lexer::scan(
+                    &self.text[..expr_end],
+                    expr_start,
+                    1024,
+                    &mut sub_tokens,
+                    &mut sub_starts,
+                    self.reports,
+                );
+                if self.reports.stopped() {
+                    break;
+                }
+                let mut sub = Parser {
+                    text: self.text,
+                    node_limit: self.node_limit,
+                    tokens: &mut sub_tokens,
+                    pos: 0,
+                    ast: self.ast,
+                    reports: self.reports,
+                    events: self.events,
+                    skips: self.skips,
+                };
+                if let Ok(expr_id) = sub.expr(nested, 1) {
+                    if !sub.at(Eof) {
+                        let extra = sub.token().span;
+                        sub.reports.push(Diagnostic::error(
+                            "K0101",
+                            extra,
+                            "unexpected token in interpolation expression",
+                        ));
+                    }
+                    height = height.max(sub.ast.nodes[expr_id].height.saturating_add(1));
+                    parts.push(FPart::Expr(expr_id));
+                }
+                self.events = sub.events;
+                self.skips = sub.skips;
+            } else if b == b'}' {
+                if i + 1 < body_end && bytes[i + 1] == b'}' {
+                    literal.push('}');
+                    i += 2;
+                    continue;
+                }
+                self.reports.push(Diagnostic::error(
+                    "K0101",
+                    Span {
+                        start: i,
+                        end: i + 1,
+                    },
+                    "unmatched '}' in interpolated string",
+                ));
+                i += 1;
+            } else {
+                let ch = self.text[i..body_end].chars().next().unwrap();
+                literal.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+        if !literal.is_empty() {
+            parts.push(FPart::Literal(literal));
+        }
+        self.node(span.start, Syntax::FString(parts), height)
+    }
     fn expr(&mut self, depth: usize, min: u8) -> Parsed<NodeId> {
         let t = self.token();
         let start = t.span.start;
         let mut left = match t.kind {
             Match => self.match_expr(depth)?,
+            If => self.if_expr(depth)?,
+            Fn if self
+                .tokens
+                .get(self.pos + 1)
+                .is_some_and(|t| t.kind == LParen) =>
+            {
+                self.lambda_expr(depth)?
+            }
+            Await => {
+                let nested = self.deeper(depth)?;
+                self.bump();
+                self.continuation();
+                let operand = self.expr(nested, 6)?;
+                let h = self.ast.nodes[operand].height.saturating_add(1);
+                self.node(start, Syntax::Await(operand), h)?
+            }
             Minus | Bang => {
                 let nested = self.deeper(depth)?;
                 let op = self.bump();
@@ -743,23 +1718,138 @@ impl Parser<'_> {
             }
             LParen => {
                 let nested = self.deeper(depth)?;
-                let group = self.list(Context::Paren, nested)?;
-                if group.is_empty() {
+                let open = self.bump().span;
+                if self.close() {
                     self.node(start, Syntax::Unit, 1)?
+                } else if self.boundary() {
+                    self.missing(open, "unclosed '('");
+                    self.recover(Context::Paren, self.token().span.start)?
                 } else {
-                    let inner = group[0];
-                    let h = self.ast.nodes[inner].height.saturating_add(1);
-                    self.node(start, Syntax::Group(inner), h)?
+                    self.lines();
+                    let first = match self.expr(nested, 1) {
+                        Ok(id) => id,
+                        Err(()) => {
+                            let err = self.recover(Context::Paren, self.token().span.start)?;
+                            if !self.eat(RParen) {
+                                self.missing(open, "unclosed '('");
+                            }
+                            return Ok(err);
+                        }
+                    };
+                    if self.close() {
+                        let h = self.ast.nodes[first].height.saturating_add(1);
+                        self.node(start, Syntax::Group(first), h)?
+                    } else if self.eat(Comma) {
+                        let mut elems = vec![first];
+                        let mut h = self.ast.nodes[first].height;
+                        if !self.close() {
+                            loop {
+                                if self.boundary() {
+                                    self.missing(open, "unclosed '('");
+                                    let _ =
+                                        self.recover(Context::Paren, self.token().span.start)?;
+                                    break;
+                                }
+                                self.lines();
+                                let item = self.expr(nested, 1)?;
+                                h = h.max(self.ast.nodes[item].height);
+                                elems.push(item);
+                                if self.close() {
+                                    break;
+                                }
+                                if self.eat(Comma) {
+                                    if self.close() {
+                                        break;
+                                    }
+                                    continue;
+                                }
+                                self.missing(open, "unclosed '('");
+                                break;
+                            }
+                        }
+                        self.node(start, Syntax::Tuple(elems), h.saturating_add(1))?
+                    } else {
+                        if !self.boundary() {
+                            self.reports.push(Diagnostic::error(
+                                "K0101",
+                                self.token().span,
+                                "expected ')'",
+                            ));
+                        }
+                        let _ = self.recover(Context::Paren, self.token().span.start)?;
+                        if !self.eat(RParen) {
+                            self.missing(open, "unclosed '('");
+                        }
+                        let h = self.ast.nodes[first].height.saturating_add(1);
+                        self.node(start, Syntax::Group(first), h)?
+                    }
                 }
             }
-            Ident | Integer | String | True | False => {
+            LBracket => {
+                let nested = self.deeper(depth)?;
+                let open = self.bump().span;
+                let mut elems = Vec::new();
+                let mut h = 0usize;
+                self.lines();
+                if !self.eat(RBracket) {
+                    loop {
+                        if self.boundary() {
+                            self.missing(open, "unclosed '['");
+                            break;
+                        }
+                        self.lines();
+                        let item = self.expr(nested, 1)?;
+                        h = h.max(self.ast.nodes[item].height);
+                        elems.push(item);
+                        self.lines();
+                        if self.eat(RBracket) {
+                            break;
+                        }
+                        if self.eat(Comma) {
+                            self.lines();
+                            if self.eat(RBracket) {
+                                break;
+                            }
+                            continue;
+                        }
+                        self.missing(open, "unclosed '['");
+                        break;
+                    }
+                }
+                self.node(start, Syntax::List(elems), h.saturating_add(1))?
+            }
+            Type if self.tokens[self.pos + 1].kind == LParen => {
+                self.bump();
+                self.call(t.span, Vec::new(), depth)?
+            }
+            FString => {
+                self.bump();
+                self.parse_fstring(t.span, depth)?
+            }
+            Ident | Integer | Float | String | True | False => {
                 self.bump();
                 if t.kind == Ident && self.at(LParen) {
-                    self.call(t.span, depth)?
+                    self.call(t.span, Vec::new(), depth)?
+                } else if t.kind == Ident && self.looks_like_type_args() {
+                    let nested = self.deeper(depth)?;
+                    self.bump(); // '<'
+                    let mut type_args = Vec::new();
+                    self.lines();
+                    while !self.at(Gt) && !self.at(Eof) {
+                        type_args.push(self.type_at(nested)?);
+                        self.lines();
+                        if !self.eat(Comma) {
+                            break;
+                        }
+                        self.lines();
+                    }
+                    self.need(Gt, "expected '>' after type arguments")?;
+                    self.call(t.span, type_args, depth)?
                 } else {
                     let kind = match t.kind {
                         Ident => Syntax::Name,
                         Integer => Syntax::Integer,
+                        Float => Syntax::Float,
                         String => Syntax::String,
                         _ => Syntax::Boolean(t.kind == True),
                     };
@@ -768,7 +1858,7 @@ impl Parser<'_> {
             }
             _ => return self.unexpected("expected an expression"),
         };
-        while matches!(self.token().kind, Dot | Question) {
+        while matches!(self.token().kind, Dot | Question | LBracket) {
             let height = self.ast.nodes[left].height.saturating_add(1);
             self.deeper(depth.saturating_add(self.ast.nodes[left].height))?;
             if self.at(Question) {
@@ -783,9 +1873,81 @@ impl Parser<'_> {
                 )?;
                 continue;
             }
+            if self.at(LBracket) {
+                let nested = self.deeper(depth)?;
+                self.bump();
+                self.lines();
+                let index = self.expr(nested, 1)?;
+                self.lines();
+                self.need(RBracket, "expected ']' after index")?;
+                let h = height.max(self.ast.nodes[index].height.saturating_add(1));
+                left = self.node(start, Syntax::Index { base: left, index }, h)?;
+                continue;
+            }
             self.bump();
-            let field = self.need(Ident, "expected field name after '.'")?;
-            left = self.node(start, Syntax::Project { base: left, field }, height)?;
+            if self.at(Integer) {
+                let index = self.bump().span;
+                left = self.node(start, Syntax::TupleProject { base: left, index }, height)?;
+            } else if self.at(Float) {
+                let span = self.bump().span;
+                let raw = &self.text[span.start..span.end];
+                if let Some(dot) = raw.find('.')
+                    && raw[..dot].bytes().all(|b| b.is_ascii_digit())
+                    && raw[dot + 1..].bytes().all(|b| b.is_ascii_digit())
+                {
+                    let first = Span {
+                        start: span.start,
+                        end: span.start + dot,
+                    };
+                    let second = Span {
+                        start: span.start + dot + 1,
+                        end: span.end,
+                    };
+                    left = self.node(
+                        start,
+                        Syntax::TupleProject {
+                            base: left,
+                            index: first,
+                        },
+                        height,
+                    )?;
+                    let h2 = self.ast.nodes[left].height.saturating_add(1);
+                    left = self.node(
+                        start,
+                        Syntax::TupleProject {
+                            base: left,
+                            index: second,
+                        },
+                        h2,
+                    )?;
+                } else {
+                    return self.unexpected("expected field name or tuple index after '.'");
+                }
+            } else {
+                let field = self.need(Ident, "expected field name after '.'")?;
+                if self.at(LParen) {
+                    let nested = self.deeper(depth)?;
+                    let args = self.list(Context::CallArgs, nested)?;
+                    let h = args
+                        .iter()
+                        .map(|&id| self.ast.nodes[id].height)
+                        .max()
+                        .unwrap_or(0)
+                        .max(self.ast.nodes[left].height)
+                        .saturating_add(1);
+                    left = self.node(
+                        start,
+                        Syntax::MethodCall {
+                            receiver: left,
+                            name: field,
+                            args,
+                        },
+                        h,
+                    )?;
+                } else {
+                    left = self.node(start, Syntax::Project { base: left, field }, height)?;
+                }
+            }
         }
         let mut compared = false;
         loop {

@@ -1,0 +1,13 @@
+fn factorial(n: int) -> int {
+    var result = 1
+    for i in 2..=n {
+        result *= i
+    }
+    return result
+}
+
+fn main() {
+    for n in 0..=10 {
+        print(f"{n}! = {factorial(n)}")
+    }
+}

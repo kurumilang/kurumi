@@ -1,0 +1,36 @@
+fn main() {
+    var grades: List<int> = []
+    let count = to_int(input("How many grades? "))
+
+    var i = 0
+    while i < count {
+        let g = to_int(input(f"Grade #{i + 1}: "))
+        grades.push(g)
+        i += 1
+    }
+
+    if grades.is_empty() {
+        print("No grades entered.")
+        return
+    }
+
+    var total = 0
+    var lowest = grades[0]
+    var highest = grades[0]
+    for g in grades {
+        total += g
+        if g < lowest {
+            lowest = g
+        }
+        if g > highest {
+            highest = g
+        }
+    }
+
+    let avg = float(total) / float(grades.len())
+    print(f"Count: {grades.len()}")
+    print(f"Total: {total}")
+    print(f"Average: {avg}")
+    print(f"Lowest: {lowest}")
+    print(f"Highest: {highest}")
+}

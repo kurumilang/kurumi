@@ -1,0 +1,15 @@
+import discord.models.CommandContext
+
+pub fn handle_kick(ctx: CommandContext) {
+    let target = unwrap_or(ctx.option("user"), "")
+    let reason = unwrap_or(ctx.option("reason"), "policy violation")
+    if target.is_empty() {
+        let _ = expect(ctx.reply_ephemeral("Missing required user option"), "kick err reply")
+        return
+    }
+    let _ = expect(
+        ctx.reply(f"Moderated user {target} (reason: {reason})"),
+        "kick reply failed"
+    )
+    print(f"[/kick] target={target} reason={reason}")
+}

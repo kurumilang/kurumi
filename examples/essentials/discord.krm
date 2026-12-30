@@ -1,0 +1,108 @@
+// Kurumi Discord SDK prototype backed by the versioned Rust Native Bridge (kr_bridge_v1).
+// Uses thread-safe event polling on Kurumi's main thread so GC roots are never touched off-thread.
+import std.bridge.call_int
+import std.bridge.call_str
+import std.bridge.close
+import std.bridge.open
+import std.env.get as env_get
+
+pub enum DiscordEvent {
+    Ready(str),
+    Message(str, str),
+    SlashCommand(str, str),
+    Reconnect(str),
+    Timeout,
+    Shutdown,
+}
+
+pub struct DiscordClient {
+    lib: int,
+    handle: int,
+}
+
+impl DiscordClient {
+    pub fn connect(bridge_path: str) -> Result<DiscordClient, IoError> {
+        let lib = open(bridge_path)?
+        // Read token from environment variable (never hardcode tokens in source).
+        // When DISCORD_TOKEN is unset, explicit MOCK_TRANSPORT allows offline testing.
+        let token = unwrap_or(env_get("DISCORD_TOKEN"), "MOCK_TRANSPORT")
+        let handle = call_int(lib, "discord_connect", 0, 0, token)?
+        return Ok(DiscordClient(lib: lib, handle: handle))
+    }
+
+    pub fn register_slash(self, name: str) -> Result<int, IoError> {
+        return call_int(self.lib, "discord_register_slash", self.handle, 0, name)
+    }
+
+    pub fn start_mock_gateway(self, bot_name: str) -> Result<int, IoError> {
+        return call_int(
+            self.lib,
+            "discord_start_mock_session",
+            self.handle,
+            0,
+            bot_name
+        )
+    }
+
+    pub fn poll_event(self, timeout_ms: int) -> Result<DiscordEvent, IoError> {
+        let raw = call_str(self.lib, "discord_poll_event", self.handle, timeout_ms, "")?
+        if raw == "TIMEOUT" {
+            return Ok(DiscordEvent.Timeout)
+        }
+        if raw == "SHUTDOWN" {
+            return Ok(DiscordEvent.Shutdown)
+        }
+        let parts = raw.split("|")
+        if parts.len() >= 4 && parts[0] == "READY" {
+            return Ok(DiscordEvent.Ready(f"{parts[1]}#0001"))
+        }
+        if parts.len() >= 2 && parts[0] == "READY" {
+            return Ok(DiscordEvent.Ready(parts[1]))
+        }
+        if parts.len() >= 5 && parts[0] == "MESSAGE_CREATE" {
+            return Ok(DiscordEvent.Message(parts[1], parts[4]))
+        }
+        if parts.len() >= 3 && parts[0] == "MESSAGE" {
+            return Ok(DiscordEvent.Message(parts[1], parts[2]))
+        }
+        if parts.len() >= 8 && parts[0] == "INTERACTION_CMD" {
+            return Ok(DiscordEvent.SlashCommand(parts[1], parts[3]))
+        }
+        if parts.len() >= 3 && parts[0] == "INTERACTION" {
+            return Ok(DiscordEvent.SlashCommand(parts[1], parts[2]))
+        }
+        if parts.len() >= 2 && parts[0] == "RECONNECT" {
+            return Ok(DiscordEvent.Reconnect(parts[1]))
+        }
+        return Ok(DiscordEvent.Timeout)
+    }
+
+    pub fn send_message(self, channel: str, text: str) -> Result<int, IoError> {
+        return call_int(
+            self.lib,
+            "discord_send_message",
+            self.handle,
+            0,
+            f"{channel}:{text}"
+        )
+    }
+
+    pub fn respond_interaction(self, interaction_id: str, text: str) -> Result<int, IoError> {
+        return call_int(
+            self.lib,
+            "discord_respond_interaction",
+            self.handle,
+            0,
+            f"{interaction_id}:{text}"
+        )
+    }
+
+    pub fn stats(self) -> Result<str, IoError> {
+        return call_str(self.lib, "discord_stats", self.handle, 0, "")
+    }
+
+    pub fn shutdown(self) -> Result<unit, IoError> {
+        let _ = call_int(self.lib, "discord_shutdown", self.handle, 0, "")?
+        return close(self.lib)
+    }
+}

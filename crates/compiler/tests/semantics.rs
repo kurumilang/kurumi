@@ -150,14 +150,34 @@ fn mutable_assignment_requires_canonical_type() {
 
 #[test]
 fn calls_and_prelude() {
-    valid("fn f(s:str,b:bool,n:int){print(s)}fn main(){f(\"yes\",true,1)}");
+    valid("fn f(s:str,b:bool,n:int){print(s)\nprint(b)\nprint(n)}fn main(){f(\"yes\",true,1)}");
+    valid(
+        "fn main(){let a=str(1)\nlet b=str(true)\nlet c=str(\"ok\")\nlet d:Result<int,ParseError>=int(\"42\")\nlet e=format(\"{} {}\",a,42)}",
+    );
     for (body, code, label) in [
         ("print()", "K1006", "print"),
-        ("print(1)", "K1001", "1"),
+        ("print(())", "K1001", "()"),
         ("print(\"x\",\"y\")", "K1006", "print"),
+        ("let s=str(())", "K1001", "()"),
+        ("let n=int(42)", "K1001", "42"),
+        ("let r=format()", "K1006", "format"),
+        ("let t=\"x\"\nlet r=format(t)", "K1001", "t"),
+        ("let r=format(\"{}\")", "K1006", "format"),
+        ("let r=format(\"{}\", 1, 2)", "K1006", "format"),
+        ("let r=format(\"{x}\", 1)", "K1001", "\"{x}\""),
+        ("let r=format(\"{\")", "K1001", "\"{\""),
+        ("let r=format(\"}\")", "K1001", "\"}\""),
+        ("let r=format(\"{}\", ())", "K1001", "()"),
+        ("let r=f\"val: {()}\"", "K1001", "()"),
+        ("let r=f\"bad: {unknown}\"", "K1003", "unknown"),
+        ("break", "K1011", "break"),
+        ("continue", "K1011", "continue"),
+        ("while 1 {}", "K1001", "1"),
+        ("for i in \"a\"..5 {}", "K1001", "\"a\""),
+        ("for i in 0..5 { i = 2 }", "K1005", "i"),
         ("let x=print", "K1004", "print"),
         ("let x=1\nx()", "K1004", "x"),
-        ("let x=f", "K1004", "f"),
+        // Note: `let x = f` became valid in P1 (first-class function values); `let x = print` still fails with K1004.
         ("let x=f()", "K1006", "f"),
         ("let x=f(1,false)", "K1001", "false"),
         ("f(1,\"y\")", "K1001", "f(1,\"y\")"),
@@ -270,13 +290,13 @@ fn diagnostics_are_bounded_and_ordered() {
             }
         );
     }
-    let src = "fn main(){print(1)}fn a(){}fn a(){}";
+    let src = "fn main(){print(())}fn a(){}fn a(){}";
     let a = inspect(src);
     assert_eq!(a.diagnostics[0].code, "K1001");
     assert_eq!(a.diagnostics[1].code, "K1002");
     assert_eq!(
         a.render(&a.diagnostics[0]),
-        "error[K1001]: expected str, found int\n --> test.krm:1:17\n 1 | fn main(){print(1)}fn a(){}fn a(){}\n   |                 ^\n"
+        "error[K1001]: expected str, int, f64, or bool, found unit\n --> test.krm:1:17\n 1 | fn main(){print(())}fn a(){}fn a(){}\n   |                 ^^\n"
     );
 }
 

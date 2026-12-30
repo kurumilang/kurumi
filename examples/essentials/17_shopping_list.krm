@@ -1,0 +1,47 @@
+fn main() {
+    var items: List<str> = []
+
+    loop {
+        let raw = input("Command (add/remove/list/done): ")
+        let cmd = raw.trim().to_lower()
+        if cmd == "done" {
+            break
+        } else if cmd == "add" {
+            let item = input("Item: ").trim()
+            if !item.is_empty() {
+                if items.contains(item) {
+                    print(f"Already in list: {item}")
+                } else {
+                    items.push(item)
+                    print(f"Added: {item}")
+                }
+            }
+        } else if cmd == "remove" {
+            let target = input("Remove item: ").trim()
+            var found = -1
+            var i = 0
+            while i < items.len() {
+                if items[i] == target {
+                    found = i
+                    break
+                }
+                i += 1
+            }
+            if found >= 0 {
+                let removed = items.remove(found)
+                print(f"Removed: {removed}")
+            } else {
+                print(f"Not found: {target}")
+            }
+        } else if cmd == "list" {
+            print(f"Shopping list ({items.len()}): {items.join(", ")}")
+        } else {
+            print(f"Unknown command: {cmd}")
+        }
+    }
+
+    print(f"Final list ({items.len()} items):")
+    for item in items {
+        print(f"- {item}")
+    }
+}

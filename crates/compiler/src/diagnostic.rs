@@ -140,11 +140,22 @@ fn excerpt(line: &str, start: usize, length: usize) -> (String, usize, usize) {
 
 impl Analysis<'_> {
     pub fn render(&self, d: &Diagnostic) -> String {
+        let multi = !self.ast.imports.is_empty() || self.ast.files.len() > 1;
+        self.render_with(d, |graph_path| {
+            if multi {
+                graph_path.to_owned()
+            } else {
+                self.path.to_owned()
+            }
+        })
+    }
+
+    pub fn render_with(&self, d: &Diagnostic, display: impl Fn(&str) -> String) -> String {
         let file = self.ast.files.get(self.ast.file(d.span.start));
         let multi = !self.ast.imports.is_empty() || self.ast.files.len() > 1;
-        let path = escape(match file {
-            Some(f) if multi => &f.path,
-            _ => self.path,
+        let path = escape(&match file {
+            Some(f) => display(&f.path),
+            None => self.path.to_owned(),
         });
         let mut out = format!("error[{}]: {}\n", d.code, d.message);
         let start = d.span.start;
@@ -175,6 +186,8 @@ impl Analysis<'_> {
                 " ".repeat(indent),
                 "^".repeat(len)
             ));
+        } else if let Some((row, col)) = self.location(start) {
+            out.push_str(&format!(" --> {path}:{row}:{col}\n"));
         } else {
             let start = start.saturating_sub(file.map_or(0, |f| f.base));
             out.push_str(&format!(" --> {path}:byte {start}\n"));
@@ -185,7 +198,7 @@ impl Analysis<'_> {
             let other = self.ast.files.get(self.ast.file(span.start));
             let prefix = other
                 .filter(|_| multi)
-                .map_or_else(String::new, |f| format!("{}:", escape(&f.path)));
+                .map_or_else(String::new, |f| format!("{}:", escape(&display(&f.path))));
             out.push_str(&format!("   = {label} at {prefix}{row}:{col}\n"));
         }
         if let Some(help) = d.help {

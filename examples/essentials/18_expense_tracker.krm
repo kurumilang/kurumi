@@ -1,0 +1,34 @@
+// Note: Uses IEEE 754 f64 for demonstration; not intended for exact monetary accounting.
+
+fn main() {
+    var expenses: List<(str, f64)> = []
+    let count = to_int(input("Number of expenses: "))
+
+    var i = 0
+    while i < count {
+        let label = input("Category: ").trim()
+        let amount = to_float(input("Amount: ").trim())
+        expenses.push((label, amount))
+        i += 1
+    }
+
+    if expenses.is_empty() {
+        print("No expenses recorded.")
+        return
+    }
+
+    var total = 0.0
+    var max_entry = expenses[0]
+    for entry in expenses {
+        total = total + entry.1
+        if entry.1 > max_entry.1 {
+            max_entry = entry
+        }
+        print(f"  {entry.0}: {entry.1}")
+    }
+
+    let avg = total / float(expenses.len())
+    print(f"Total spent: {total}")
+    print(f"Average expense: {avg}")
+    print(f"Largest expense: {max_entry.0} ({max_entry.1})")
+}

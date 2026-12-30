@@ -277,11 +277,11 @@ fn returning_projection_propagates_through_mandatory_operands() {
     let src = format!("fn f(x:int?)->int{{let n=({RETURNS}).a.b*missing}}fn main(){{}}");
     assert_eq!(errors(&src), [("K1104", RETURNS), ("K1003", "missing")]);
     let src = format!(
-        "fn f(x:int?)->int{{match ({RETURNS}).a {{Some(v)=>print(v),None=>print(1)}}\nreturn 2}}fn main(){{}}"
+        "fn f(x:int?)->int{{match ({RETURNS}).a {{Some(v)=>print(v),None=>print(())}}\nreturn 2}}fn main(){{}}"
     );
     assert_eq!(
         errors(&src),
-        [("K1104", RETURNS), ("K1001", "1"), ("K1010", "return 2")]
+        [("K1104", RETURNS), ("K1001", "()"), ("K1010", "return 2")]
     );
 }
 

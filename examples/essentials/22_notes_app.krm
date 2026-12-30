@@ -1,0 +1,23 @@
+import std.fs.append_text
+import std.fs.create_dir
+import std.fs.exists
+import std.fs.read_text
+import std.path.join
+import std.time.format_utc
+import std.time.now_unix
+
+fn main() {
+    let dir = "/tmp/kurumi_notes_demo"
+    if !exists(dir) {
+        expect(create_dir(dir), "cannot create notes directory")
+    }
+    let file = join(dir, "notes.txt")
+    let title = input("Note text: ").trim()
+    if !title.is_empty() {
+        let stamp = format_utc(now_unix())
+        expect(append_text(file, f"[{stamp}] {title}\n"), "cannot append note")
+    }
+    let body = expect(read_text(file), "cannot read notes")
+    print("--- Notes ---")
+    print(body.trim())
+}

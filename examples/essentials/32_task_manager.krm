@@ -1,0 +1,77 @@
+import std.fs.read_text
+import std.fs.remove_file
+import std.fs.write_text
+
+enum Priority {
+    Low,
+    Medium,
+    High,
+}
+
+impl Priority {
+    fn rank(self) -> int {
+        return match self {
+            Priority.High => 3,
+            Priority.Medium => 2,
+            Priority.Low => 1,
+        }
+    }
+
+    fn label(self) -> str {
+        return match self {
+            Priority.High => "HIGH",
+            Priority.Medium => "MED",
+            Priority.Low => "LOW",
+        }
+    }
+}
+
+struct Task {
+    title: str,
+    priority: Priority,
+    done: bool,
+}
+
+impl Task {
+    fn format_line(self) -> str {
+        var mark = " "
+        if self.done {
+            mark = "x"
+        }
+        return f"[{mark}] ({self.priority.label()}) {self.title}"
+    }
+}
+
+fn main() {
+    var tasks: List<Task> = [
+        Task(title: "Write docs", priority: Priority.Low, done: false),
+        Task(title: "Fix GC root bug", priority: Priority.High, done: true),
+        Task(title: "Benchmark native loop", priority: Priority.Medium, done: false),
+    ]
+
+    // Sort by descending priority rank (insertion sort)
+    var i = 1
+    while i < tasks.len() {
+        var j = i
+        while j > 0 && tasks[j].priority.rank() > tasks[j - 1].priority.rank() {
+            let tmp = tasks[j]
+            tasks[j] = tasks[j - 1]
+            tasks[j - 1] = tmp
+            j -= 1
+        }
+        i += 1
+    }
+
+    var lines: List<str> = []
+    for t in tasks {
+        let line = t.format_line()
+        print(line)
+        lines.push(line)
+    }
+
+    let path = "/tmp/kurumi_tasks_demo.txt"
+    expect(write_text(path, lines.join("\n") + "\n"), "save failed")
+    let saved_count = expect(read_text(path), "read failed").trim().split("\n").len()
+    print(f"Persisted tasks: {saved_count}")
+    expect(remove_file(path), "cleanup failed")
+}

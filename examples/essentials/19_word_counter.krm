@@ -1,0 +1,45 @@
+fn main() {
+    let text = input("Text: ")
+    let cleaned = text.trim()
+    let lowered = cleaned.to_lower()
+
+    print(f"Scalar length: {cleaned.len()}")
+    print(f"UTF-8 bytes: {cleaned.byte_len()}")
+
+    let normalized = lowered.replace(",", " ").replace(".", " ")
+    let raw_words = normalized.split(" ")
+    var words: List<str> = []
+    for w in raw_words {
+        if !w.is_empty() {
+            words.push(w)
+        }
+    }
+
+    var unique: List<str> = []
+    var counts: List<int> = []
+    for w in words {
+        var idx = -1
+        var i = 0
+        while i < unique.len() {
+            if unique[i] == w {
+                idx = i
+                break
+            }
+            i += 1
+        }
+        if idx >= 0 {
+            counts[idx] = counts[idx] + 1
+        } else {
+            unique.push(w)
+            counts.push(1)
+        }
+    }
+
+    print(f"Total words: {words.len()}")
+    print(f"Unique words: {unique.len()}")
+    var j = 0
+    while j < unique.len() {
+        print(f"  {unique[j]}: {counts[j]}")
+        j += 1
+    }
+}

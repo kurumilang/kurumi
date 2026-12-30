@@ -1,0 +1,184 @@
+// Kurumi Discord Bot supporting both:
+//   - Offline Mock Transport (default, zero network calls)
+//   - Live Tokio + Twilight 0.18 Transport (set DISCORD_LIVE=1, DISCORD_TOKEN, DISCORD_GUILD_ID)
+//
+// Slash commands: /ping, /help, /echo, /userinfo, /serverinfo, /avatar + button component.
+
+import discord.client.Client
+import discord.events.DiscordEvent
+import discord.events.find_option
+import discord.types.default_commands_json
+import discord.types.intent_default
+import std.env.args
+import std.env.get as env_get
+
+fn handle_command(
+    client: Client,
+    id: str,
+    token: str,
+    name: str,
+    guild_id: str,
+    user_id: str,
+    username: str,
+    options_raw: str
+) {
+    if name == "ping" {
+        let _ = expect(client.reply_interaction(id, token, "Pong!", false), "ping reply failed")
+        print(f"[/ping] -> Pong! (id={id})")
+        return
+    }
+    if name == "help" {
+        let msg = "Commands: /ping, /help, /echo, /userinfo, /serverinfo, /avatar"
+        let _ = expect(client.reply_interaction(id, token, msg, true), "help reply failed")
+        print(f"[/help] -> ephemeral help sent")
+        return
+    }
+    if name == "echo" {
+        let text = unwrap_or(find_option(options_raw, "text"), "(empty)")
+        let eph_raw = unwrap_or(find_option(options_raw, "ephemeral"), "false")
+        let eph = eph_raw == "true"
+        let _ = expect(client.reply_interaction(id, token, text, eph), "echo reply failed")
+        print(f"[/echo] -> {text} (ephemeral={eph})")
+        return
+    }
+    if name == "userinfo" {
+        let msg = f"User: {username} (ID: {user_id})"
+        let _ = expect(client.reply_interaction(id, token, msg, false), "userinfo reply failed")
+        print(f"[/userinfo] -> {username}:{user_id}")
+        return
+    }
+    if name == "serverinfo" {
+        let msg = f"Guild ID: {guild_id}"
+        let _ = expect(client.reply_interaction(id, token, msg, false), "serverinfo reply failed")
+        print(f"[/serverinfo] -> {guild_id}")
+        return
+    }
+    if name == "avatar" {
+        let deferred = expect(client.defer_interaction(id, token, false), "defer failed")
+        let msg = f"Avatar lookup for {username} ({user_id})"
+        let edited = expect(client.edit_interaction(id, token, msg), "edit interaction failed")
+        print(f"[/avatar] -> deferred+edited for {username}")
+        return
+    }
+    let _ = expect(client.reply_interaction(id, token, f"Unknown command: /{name}", true), "fallback reply failed")
+}
+
+fn run_mock_demo(bridge_path: str) {
+    let client = expect(Client.connect_mock(bridge_path, 64), "mock connect failed")
+    let synced = expect(
+        client.sync_guild_commands("111222333444555666", default_commands_json()),
+        "sync guild commands failed"
+    )
+    print(f"[sync] registered {synced} guild slash commands")
+
+    // Inject realistic Discord Gateway events (including duplicate interaction to verify dedup).
+    let r1 = expect(client.inject_mock("READY|KurumiBot|999000111222333444|888000111222333444"), "inject ready")
+    let r2 = expect(client.inject_mock("INTERACTION_CMD|700000000000000001|tok1|ping|111222333444555666|5001|Niri|"), "inject ping")
+    let r2_dup = expect(client.inject_mock("INTERACTION_CMD|700000000000000001|tok1|ping|111222333444555666|5001|Niri|"), "inject dup")
+    let r3 = expect(client.inject_mock("INTERACTION_CMD|700000000000000002|tok2|echo|111222333444555666|5001|Niri|text=Hello Kurumi;ephemeral=true"), "inject echo")
+    let r4 = expect(client.inject_mock("INTERACTION_CMD|700000000000000003|tok3|avatar|111222333444555666|5001|Niri|"), "inject avatar")
+    let r5 = expect(client.inject_mock("INTERACTION_COMP|700000000000000004|tok4|btn_pong|111222333444555666|5001|Niri"), "inject button")
+    let r6 = expect(client.inject_mock("MESSAGE_CREATE|222333444555666777|333444555666777888|5001|hi bot"), "inject msg")
+    let r7 = expect(client.inject_mock("GUILD_MEMBER_ADD|111222333444555666|5002|Melis"), "inject member")
+
+    var handled = 0
+    while handled < 7 {
+        let ev = expect(client.poll(500), "poll failed")
+        match ev {
+            DiscordEvent.Ready(name, uid, app_id) => {
+                print(f"[ready] {name} id={uid} app={app_id}")
+                handled += 1
+            },
+            DiscordEvent.SlashCommand(id, tok, name, gid, uid, uname, opts) => {
+                handle_command(client, id, tok, name, gid, uid, uname, opts)
+                handled += 1
+            },
+            DiscordEvent.ComponentClick(id, tok, cid, gid, uid, uname) => {
+                let _ = expect(client.reply_interaction(id, tok, f"Clicked {cid}!", true), "button reply failed")
+                print(f"[button] {cid} by {uname}")
+                handled += 1
+            },
+            DiscordEvent.MessageCreate(ch, mid, author, body) => {
+                let sent_id = expect(
+                    client.send_embed_with_button(ch, "Kurumi", f"Echo: {body}", 5793266, "btn_pong", "Ping"),
+                    "send embed failed"
+                )
+                let edited = expect(client.edit_message(ch, sent_id, "Updated safely"), "edit msg failed")
+                let deleted = expect(client.delete_message(ch, sent_id), "delete msg failed")
+                print(f"[msg #{ch}] {body} -> sent+edited+deleted {sent_id}")
+                handled += 1
+            },
+            DiscordEvent.GuildMemberAdd(gid, uid, uname) => {
+                print(f"[member+] {uname} ({uid}) in {gid}")
+                handled += 1
+            },
+            DiscordEvent.Timeout => {
+                break
+            },
+            _ => {
+                handled += 1
+            },
+        }
+    }
+
+    print(f"[queue] {expect(client.queue_stats(), "queue stats failed")}")
+    expect(client.shutdown(), "shutdown failed")
+    print("[shutdown] clean")
+}
+
+fn run_live_bot(bridge_path: str) {
+    let client = expect(Client.connect_live(bridge_path, intent_default()), "live connect failed")
+    let guild_id = unwrap_or(env_get("DISCORD_GUILD_ID"), "")
+    if !guild_id.is_empty() {
+        let synced = expect(
+            client.sync_guild_commands(guild_id, default_commands_json()),
+            "live guild command sync failed"
+        )
+        print(f"[live] synced {synced} slash commands to guild {guild_id}")
+    }
+    let started = expect(client.start_gateway(), "start live gateway failed")
+    print(f"[live] state={expect(client.connection_state(), "state failed")}")
+
+    loop {
+        let ev = expect(client.poll(5000), "live poll failed")
+        match ev {
+            DiscordEvent.Ready(name, uid, app_id) => {
+                print(f"[live ready] {name} (id={uid}, app={app_id})")
+            },
+            DiscordEvent.SlashCommand(id, tok, name, gid, uid, uname, opts) => {
+                handle_command(client, id, tok, name, gid, uid, uname, opts)
+            },
+            DiscordEvent.ComponentClick(id, tok, cid, gid, uid, uname) => {
+                let _ = expect(client.reply_interaction(id, tok, f"Button {cid} clicked!", true), "button reply failed")
+            },
+            DiscordEvent.Reconnect(reason) => {
+                print(f"[live reconnect] {reason}")
+            },
+            DiscordEvent.Disconnect(reason) => {
+                print(f"[live disconnect] {reason}")
+            },
+            DiscordEvent.Error(scope, msg) => {
+                print(f"[live error:{scope}] {msg}")
+            },
+            DiscordEvent.Shutdown => {
+                break
+            },
+            _ => {},
+        }
+    }
+    expect(client.shutdown(), "live shutdown failed")
+}
+
+fn main() {
+    let argv = args()
+    var bridge_path = "./target/debug/libkurumi_discord_bridge.so"
+    if argv.len() >= 2 {
+        bridge_path = argv[1]
+    }
+    let live_mode = unwrap_or(env_get("DISCORD_LIVE"), "0")
+    if live_mode == "1" {
+        run_live_bot(bridge_path)
+    } else {
+        run_mock_demo(bridge_path)
+    }
+}

@@ -2,7 +2,7 @@
 
 use std::{
     fs,
-    os::unix::{fs::symlink, process::ExitStatusExt},
+    os::unix::fs::symlink,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
@@ -192,6 +192,856 @@ fn literals_and_output() {
 }
 
 #[test]
+fn print_integers_and_booleans() {
+    let p = Project::new("print-scalars");
+    p.compare(
+        r#"fn main() {
+        print(0)
+        print(42)
+        print(-1)
+        print(9223372036854775807)
+        print(-9223372036854775808)
+        print(true)
+        print(false)
+        print(2 + 3 == 5)
+    }"#,
+        0,
+        b"0\n42\n-1\n9223372036854775807\n-9223372036854775808\ntrue\nfalse\ntrue\n",
+        "",
+    );
+    for src in ["fn main(){print(42)}", "fn main(){print(true)}"] {
+        let bin = p.build(src, false);
+        let out = Command::new(&bin)
+            .stdout(Stdio::from(
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open("/dev/full")
+                    .unwrap(),
+            ))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(70));
+        assert_eq!(out.stderr, b"runtime error at byte 10: output failed\n");
+        fs::remove_file(bin).unwrap();
+    }
+}
+
+#[test]
+fn write_and_flush_return_io_result() {
+    let p = Project::new("write-flush");
+    p.compare(
+        r#"fn emit() -> Result<unit, IoError> {
+        write("Name: ")?
+        write(42)?
+        write(" ")?
+        write(true)?
+        write(" ")?
+        write(false)?
+        flush()?
+        return Ok(())
+    }
+    fn main() {
+        match emit() {
+            Ok(_) => {},
+            Err(e) => print(e.message),
+        }
+    }"#,
+        0,
+        b"Name: 42 true false",
+        "",
+    );
+    // Flush failure against /dev/full returns Err(IoError) rather than crashing.
+    let src = r#"fn run() -> Result<unit, IoError> {
+        write("hello")?
+        flush()?
+        return Ok(())
+    }
+    fn main() {
+        match run() {
+            Ok(_) => {},
+            Err(e) => {
+                if e.code == 2 && e.message == "flush failed" {
+                    let x = 1 / 0
+                }
+            },
+        }
+    }"#;
+    let bin = p.build(src, false);
+    let out = Command::new(&bin)
+        .stdout(Stdio::from(
+            fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap(),
+        ))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(70));
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("zero divisor")
+    );
+    fs::remove_file(bin).unwrap();
+}
+
+#[test]
+fn conversions_and_string_formatting() {
+    let p = Project::new("conversions-format");
+    p.compare(
+        r#"fn show_parse(raw: str) {
+        match int(raw) {
+            Ok(n) => print(format("ok:{}", n)),
+            Err(e) => print(format("err:{}:{}:{}", e.code, e.position, e.message)),
+        }
+    }
+    fn side(label: str) -> str {
+        print(label)
+        return label
+    }
+    fn main() {
+        print(str(0))
+        print(str(-9223372036854775808))
+        print(str(9223372036854775807))
+        print(str(true))
+        print(str(false))
+        print(str("İstanbul🦀"))
+        print(format("{} = {} ({}) {{braces}} %s %d", "score", 95, true))
+        print(format("plain text"))
+        print(format("{} then {}", side("first"), side("second")))
+        show_parse("0")
+        show_parse("0042")
+        show_parse("+17")
+        show_parse("-9223372036854775808")
+        show_parse("9223372036854775807")
+        show_parse("")
+        show_parse("-")
+        show_parse(" 42")
+        show_parse("42x")
+        show_parse("9223372036854775808")
+        show_parse("-9223372036854775809")
+    }"#,
+        0,
+        concat!(
+            "0\n",
+            "-9223372036854775808\n",
+            "9223372036854775807\n",
+            "true\n",
+            "false\n",
+            "İstanbul🦀\n",
+            "score = 95 (true) {braces} %s %d\n",
+            "plain text\n",
+            "first\n",
+            "second\n",
+            "first then second\n",
+            "ok:0\n",
+            "ok:42\n",
+            "ok:17\n",
+            "ok:-9223372036854775808\n",
+            "ok:9223372036854775807\n",
+            "err:1:0:empty input\n",
+            "err:2:1:invalid integer character\n",
+            "err:2:0:invalid integer character\n",
+            "err:2:2:invalid integer character\n",
+            "err:3:18:integer overflow\n",
+            "err:3:19:integer overflow\n",
+        )
+        .as_bytes(),
+        "",
+    );
+}
+
+#[test]
+fn read_line_eof_crlf_utf8_and_errors() {
+    use std::io::Write;
+    let p = Project::new("read-line");
+    let src = r#"fn next_line() {
+        match read_line() {
+            Ok(opt) => {
+                match opt {
+                    Some(line) => print(format("line:[{}]", line)),
+                    None => print("eof"),
+                }
+            },
+            Err(e) => print(format("err:{}:{}", e.code, e.message)),
+        }
+    }
+    fn main() {
+        next_line()
+        next_line()
+        next_line()
+        next_line()
+        next_line()
+        next_line()
+    }"#;
+    for release in [false, true] {
+        let bin = p.build(src, release);
+        // Normal line, blank line, CRLF Turkish+emoji line, final line without LF, then repeated EOF.
+        let mut child = Command::new(&bin)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all("hello\n\nİstanbul🦀\r\nlast".as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            "line:[hello]\nline:[]\nline:[İstanbul🦀]\nline:[last]\neof\neof\n"
+        );
+        assert!(out.stderr.is_empty());
+
+        // Invalid UTF-8 produces Err(IoError { code: 4, message: "invalid UTF-8" }) and continues cleanly.
+        let mut child = Command::new(&bin)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"bad\xffline\nok\n")
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            "err:4:invalid UTF-8\nline:[ok]\neof\neof\neof\neof\n"
+        );
+        assert!(out.stderr.is_empty());
+
+        fs::remove_file(bin).unwrap();
+    }
+}
+
+#[test]
+fn ergonomic_input_to_int_expect_and_unwrap_or() {
+    use std::io::Write;
+    let p = Project::new("ergonomics");
+    let src = r#"fn main() {
+        let name = input("Name: ")
+        let score = to_int(input("Score: "))
+        let fallback = unwrap_or(int("bad"), -1)
+        let ok_val = expect(int("100"), "must parse")
+        let missing: int? = None
+        let opt_val = unwrap_or(missing, 7)
+        print(format("{} {} {} {} {}", name, score, fallback, ok_val, opt_val))
+    }"#;
+    for release in [false, true] {
+        let bin = p.build(src, release);
+        let mut child = Command::new(&bin)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all("Kurumi\n95\n".as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            "Name: Score: Kurumi 95 -1 100 7\n"
+        );
+        assert!(out.stderr.is_empty());
+
+        // EOF on input() exits cleanly with 70 and explicit message.
+        let mut child = Command::new(&bin)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(child.stdin.take());
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(70));
+        assert!(
+            String::from_utf8(out.stderr)
+                .unwrap()
+                .contains("unexpected end of input")
+        );
+
+        // Invalid integer in to_int() exits cleanly with 70, never silently returns 0.
+        let mut child = Command::new(&bin)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"Kurumi\nabc\n")
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(70));
+        assert!(
+            String::from_utf8(out.stderr)
+                .unwrap()
+                .contains("invalid integer character")
+        );
+
+        fs::remove_file(bin).unwrap();
+    }
+
+    // expect() on Err reports the custom message and exits 70.
+    let fail_bin = p.build(
+        r#"fn main() {
+            let n = expect(int("nope"), "score must be numeric")
+            print(n)
+        }"#,
+        false,
+    );
+    let out = Command::new(&fail_bin).output().unwrap();
+    assert_eq!(out.status.code(), Some(70));
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("score must be numeric")
+    );
+    fs::remove_file(fail_bin).unwrap();
+}
+
+#[test]
+fn fstring_interpolation_and_formatting() {
+    let p = Project::new("fstring");
+    let src = r#"fn trace(s: str) -> str {
+    print(s)
+    return s
+}
+fn main() {
+    let name = "Kurumi"
+    let version = 1
+    print(f"Hello, {name}! Version: {version}")
+    print(f"Math: {2 + 3 * 4}, ok: {version >= 1}, {{escaped}}")
+    print(f"UTF-8: İstanbul🦀 {trace("a")} then {trace("b")}")
+    print(f"")
+    print(f"plain %s")
+}"#;
+    p.compare(
+        src,
+        0,
+        concat!(
+            "Hello, Kurumi! Version: 1\n",
+            "Math: 14, ok: true, {escaped}\n",
+            "a\n",
+            "b\n",
+            "UTF-8: İstanbul🦀 a then b\n",
+            "\n",
+            "plain %s\n",
+        )
+        .as_bytes(),
+        "",
+    );
+    // Formatter preserves f-strings idempotently.
+    let path = p.0.join("interp.krm");
+    fs::write(&path, src).unwrap();
+    assert!(p.cli(&["fmt", "--check", "interp.krm"]).status.success());
+}
+
+#[test]
+fn else_if_and_compound_assignments() {
+    let p = Project::new("elif-compound");
+    let src = r#"fn grade(score: int) -> str {
+    if score >= 90 {
+        return "A"
+    } else if score >= 80 {
+        return "B"
+    } else if score >= 70 {
+        return "C"
+    } else {
+        return "F"
+    }
+}
+fn main() {
+    var x = 10
+    x -= 3
+    x *= 6
+    x /= 2
+    print(f"{x} {grade(95)} {grade(82)} {grade(70)} {grade(50)}")
+}"#;
+    p.compare(src, 0, b"21 A B C F\n", "");
+    let path = p.0.join("elif.krm");
+    fs::write(&path, src).unwrap();
+    assert!(p.cli(&["fmt", "--check", "elif.krm"]).status.success());
+}
+
+#[test]
+fn loops_ranges_break_continue_and_gc() {
+    let p = Project::new("loops");
+    let src = r#"fn find_first_even(limit: int) -> int {
+    var i = 1
+    loop {
+        if i > limit {
+            return -1
+        }
+        if i % 2 == 0 {
+            return i
+        }
+        i += 1
+    }
+}
+fn sum_checked(n: int) -> Result<int, str> {
+    var total = 0
+    for i in 1..=n {
+        if i == 4 {
+            continue
+        }
+        if i == 7 {
+            break
+        }
+        total += i
+    }
+    return Ok(total)
+}
+fn main() {
+    var w = 0
+    var acc = 0
+    while w < 5 {
+        acc += w
+        w += 1
+    }
+    print(acc)
+    print(find_first_even(5))
+    print(find_first_even(1))
+    print(expect(sum_checked(10), "sum"))
+
+    // Reversed / empty ranges execute zero iterations.
+    var empty = 0
+    for x in 5..3 {
+        empty += 1
+    }
+    for x in 5..=3 {
+        empty += 1
+    }
+    print(empty)
+
+    // Inclusive range up to i64::MAX must not overflow.
+    var high_count = 0
+    for hi in 9223372036854775806..=9223372036854775807 {
+        high_count += 1
+    }
+    print(high_count)
+
+    // Nested loops with break/continue + GC string churn inside loop.
+    var pairs = 0
+    var last = ""
+    for a in 0..4 {
+        for b in 0..4 {
+            if b == 1 {
+                continue
+            }
+            if b == 3 {
+                break
+            }
+            pairs += 1
+            last = f"{a}:{b}"
+        }
+    }
+    print(f"{pairs} {last}")
+}"#;
+    p.compare(src, 0, b"10\n2\n-1\n17\n0\n2\n8 3:2\n", "");
+    let path = p.0.join("loops.krm");
+    fs::write(&path, src).unwrap();
+    assert!(p.cli(&["fmt", "--check", "loops.krm"]).status.success());
+}
+
+#[test]
+fn cfg_gc_roots_across_nested_loops_returns_and_propagation() {
+    let p = Project::new("cfg-gc-loops");
+    let src = r#"fn step(i: int, fail_at: int) -> Result<str, str> {
+    if i == fail_at {
+        return Err(f"boom-{i}")
+    }
+    return Ok(f"ok-{i}")
+}
+fn nested_early_return(target: int) -> str {
+    var outer_live = "outer"
+    for a in 0..4 {
+        var inner_live = f"{outer_live}-{a}"
+        for b in 0..4 {
+            let temp = f"{inner_live}-{b}"
+            if a == 2 && b == target {
+                return temp
+            }
+            if b == 1 {
+                continue
+            }
+            if b == 3 {
+                break
+            }
+        }
+    }
+    return outer_live
+}
+fn loop_propagate(fail_at: int) -> Result<str, str> {
+    var last = "init"
+    var i = 0
+    while i < 5 {
+        let s = step(i, fail_at)?
+        last = s
+        i += 1
+    }
+    return Ok(last)
+}
+fn side_default() -> int {
+    print("eager-default")
+    return 99
+}
+fn main() {
+    print(nested_early_return(2))
+    print(nested_early_return(9))
+    match loop_propagate(3) {
+        Ok(s) => print(s),
+        Err(e) => print(f"err:{e}"),
+    }
+    match loop_propagate(9) {
+        Ok(s) => print(s),
+        Err(e) => print(f"err:{e}"),
+    }
+    // Verify unwrap_or eager evaluation of both arguments.
+    let v = unwrap_or(int("7"), side_default())
+    print(v)
+}"#;
+    p.compare(
+        src,
+        0,
+        b"outer-2-2\nouter\nerr:boom-3\nok-4\neager-default\n7\n",
+        "",
+    );
+}
+
+#[test]
+fn f64_arithmetic_comparisons_aggregates_and_ieee754() {
+    let p = Project::new("f64-core");
+    let src = r#"struct Vec2 {
+    x: f64,
+    y: f64,
+}
+fn add_vec(a: Vec2, b: Vec2) -> Vec2 {
+    return Vec2(x: a.x + b.x, y: a.y + b.y)
+}
+fn maybe_half(x: f64) -> Option<f64> {
+    if x < 0.0 {
+        return None
+    }
+    return Some(x / 2.0)
+}
+fn checked_div(a: f64, b: f64) -> Result<f64, str> {
+    if b == 0.0 {
+        return Err("zero")
+    }
+    return Ok(a / b)
+}
+fn main() {
+    var x: f64 = 1.25
+    let y = 2.5e-1
+    x += y
+    x -= 0.5
+    x *= 3.0
+    x /= 1.5
+    print(x == 2.0)
+    print(-x == -2.0)
+
+    let v = add_vec(Vec2(x: 1.5, y: -0.5), Vec2(x: 2.5, y: 0.5))
+    print(v.x == 4.0 && v.y == 0.0)
+    print(unwrap_or(maybe_half(5.0), -1.0) == 2.5)
+    print(unwrap_or(maybe_half(-1.0), -1.0) == -1.0)
+    print(unwrap_or(checked_div(9.0, 2.0), 0.0) == 4.5)
+
+    // IEEE 754 NaN, infinity, and -0.0 semantics.
+    let nan = 0.0 / 0.0
+    let inf = 1.0 / 0.0
+    let ninf = -1.0 / 0.0
+    let nz = -0.0
+    print(nan == nan)
+    print(nan != nan)
+    print(nan < 0.0)
+    print(inf > 1e300)
+    print(ninf < -1e300)
+    print(nz == 0.0)
+}"#;
+    p.compare(
+        src,
+        0,
+        b"true\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\ntrue\n",
+        "",
+    );
+    let path = p.0.join("f64_core.krm");
+    fs::write(&path, src).unwrap();
+    assert!(p.cli(&["fmt", "--check", "f64_core.krm"]).status.success());
+}
+
+#[test]
+fn f64_io_formatting_and_checked_conversions() {
+    let p = Project::new("f64-io-conv");
+    let src = r#"fn show_int_conv(x: f64) {
+    match int(x) {
+        Ok(n) => print(f"ok:{n}"),
+        Err(e) => print(f"err:{e.code}:{e.message}"),
+    }
+}
+fn show_float_parse(raw: str) {
+    match float(raw) {
+        Ok(x) => print(f"ok:{x}"),
+        Err(e) => print(f"err:{e.code}:{e.position}:{e.message}"),
+    }
+}
+fn main() {
+    print(0.0)
+    print(-0.0)
+    print(3.5)
+    print(0.0 / 0.0)
+    print(1.0 / 0.0)
+    print(-1.0 / 0.0)
+    print(str(float(42)))
+    print(format("x={} y={}", 1.25, -2.5))
+    print(f"interp:{to_float("2.5e-3")}")
+
+    // Checked float -> int (truncation toward zero + i64 boundary checks).
+    show_int_conv(3.9)
+    show_int_conv(-3.9)
+    show_int_conv(-9223372036854775808.0)
+    show_int_conv(9223372036854775808.0)
+    show_int_conv(0.0 / 0.0)
+    show_int_conv(1.0 / 0.0)
+
+    // Checked str -> float.
+    show_float_parse("3.5")
+    show_float_parse("-1.25e2")
+    show_float_parse("")
+    show_float_parse("3.5x")
+    show_float_parse("1e500")
+}"#;
+    p.compare(
+        src,
+        0,
+        concat!(
+            "0.0\n",
+            "-0.0\n",
+            "3.5\n",
+            "NaN\n",
+            "inf\n",
+            "-inf\n",
+            "42\n",
+            "x=1.25 y=-2.5\n",
+            "interp:0.0025\n",
+            "ok:3\n",
+            "ok:-3\n",
+            "ok:-9223372036854775808\n",
+            "err:3:float out of int range\n",
+            "err:2:cannot convert NaN to int\n",
+            "err:3:cannot convert infinity to int\n",
+            "ok:3.5\n",
+            "ok:-125\n",
+            "err:1:0:empty input\n",
+            "err:2:3:invalid float character\n",
+            "err:3:0:float overflow\n",
+        )
+        .as_bytes(),
+        "",
+    );
+}
+
+#[test]
+fn std_math_functions_and_constants() {
+    let p = Project::new("std-math");
+    let src = r#"import std.math.abs
+import std.math.min
+import std.math.max
+import std.math.sqrt
+import std.math.pow
+import std.math.floor
+import std.math.ceil
+import std.math.round
+import std.math.sin
+import std.math.cos
+import std.math.tan
+import std.math.log
+import std.math.log10
+import std.math.exp
+import std.math.PI
+import std.math.E
+
+fn main() {
+    print(abs(-7))
+    print(abs(-3.5))
+    print(min(3, 9))
+    print(max(3, 9))
+    print(min(1.5, -2.5))
+    print(max(1.5, -2.5))
+    print(sqrt(9.0))
+    print(sqrt(-1.0))
+    print(pow(2.0, 10.0))
+    print(floor(2.9))
+    print(ceil(2.1))
+    print(round(2.5))
+    print(round(3.5))
+    print(sin(0.0) == 0.0)
+    print(cos(0.0) == 1.0)
+    print(tan(0.0) == 0.0)
+    print(abs(log(E) - 1.0) < 1e-12)
+    print(abs(log10(1000.0) - 3.0) < 1e-12)
+    print(abs(exp(1.0) - E) < 1e-12)
+    print(abs(PI - 3.141592653589793) < 1e-12)
+}"#;
+    p.compare(
+        src,
+        0,
+        concat!(
+            "7\n", "3.5\n", "3\n", "9\n", "-2.5\n", "1.5\n", "3\n", "NaN\n", "1024\n", "2\n",
+            "3\n", "2\n", "4\n", "true\n", "true\n", "true\n", "true\n", "true\n", "true\n",
+            "true\n",
+        )
+        .as_bytes(),
+        "",
+    );
+    // abs(i64::MIN) triggers controlled overflow exit 70.
+    let bin = p.build(
+        "import std.math.abs\nfn main() { let x = abs(-9223372036854775808)\n print(x) }",
+        false,
+    );
+    let out = Command::new(&bin).output().unwrap();
+    assert_eq!(out.status.code(), Some(70));
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("integer overflow")
+    );
+    fs::remove_file(bin).unwrap();
+}
+
+#[test]
+fn tuples_nested_aggregates_and_gc_strings() {
+    let p = Project::new("tuples");
+    let src = r#"struct Point {
+    x: f64,
+    y: f64,
+}
+fn swap(pair: (str, int)) -> (int, str) {
+    return (pair.1, pair.0)
+}
+fn make_opt(ok: bool) -> Option<(str, f64)> {
+    if ok {
+        return Some(("pi", 3.14))
+    }
+    return None
+}
+fn main() {
+    let pair = ("Kurumi", 42)
+    let swapped = swap(pair)
+    print(f"{swapped.0} {swapped.1}")
+    let single: (int,) = (99,)
+    print(single.0)
+    let nested = ((Point(x: 1.5, y: 2.5), "origin"), true)
+    print(f"{nested.0.0.x} {nested.0.0.y} {nested.0.1} {nested.1}")
+    let res = expect(make_opt(true), "expected tuple")
+    print(f"{res.0}={res.1}")
+}"#;
+    p.compare(src, 0, b"42 Kurumi\n99\n1.5 2.5 origin true\npi=3.14\n", "");
+    let path = p.0.join("tuples.krm");
+    fs::write(&path, src).unwrap();
+    assert!(p.cli(&["fmt", "--check", "tuples.krm"]).status.success());
+}
+
+#[test]
+fn lists_methods_indexing_aggregates_and_for_in() {
+    let p = Project::new("lists");
+    let src = r#"struct Student {
+    name: str,
+    score: int,
+}
+fn build_names() -> List<str> {
+    var xs: List<str> = []
+    for i in 0..10 {
+        xs.push(f"item-{i}")
+    }
+    return xs
+}
+fn main() {
+    let names = ["Niri", "Kurumi", "Melis"]
+    for name in names {
+        print(name)
+    }
+
+    var numbers = [10, 20, 30]
+    numbers.push(40)
+    numbers[1] = 25
+    numbers.insert(1, 15)
+    let removed = numbers.remove(2)
+    print(f"{numbers[0]} {numbers[1]} {removed} {numbers.len()} {numbers.contains(40)} {numbers.contains(99)}")
+    print(unwrap_or(numbers.get(10), -1))
+    print(unwrap_or(numbers.pop(), -1))
+    numbers.clear()
+    print(f"{numbers.len()} {numbers.is_empty()}")
+
+    // Resized list of managed strings returned from function.
+    let grown = build_names()
+    print(f"{grown.len()} {grown[0]} {grown[9]} {grown.contains("item-5")}")
+
+    // Nested List<List<int>> and List<Student> with managed strings.
+    let matrix = [[1, 2], [3, 4]]
+    print(f"{matrix[0][1]} {matrix[1][0]}")
+    var roster = [Student(name: "Ayşe", score: 92)]
+    roster.push(Student(name: "Can", score: 85))
+    for s in roster {
+        print(f"{s.name}:{s.score}")
+    }
+}"#;
+    p.compare(
+        src,
+        0,
+        concat!(
+            "Niri\n",
+            "Kurumi\n",
+            "Melis\n",
+            "10 15 25 4 true false\n",
+            "-1\n",
+            "40\n",
+            "0 true\n",
+            "10 item-0 item-9 true\n",
+            "2 3\n",
+            "Ayşe:92\n",
+            "Can:85\n",
+        )
+        .as_bytes(),
+        "",
+    );
+    let path = p.0.join("lists.krm");
+    fs::write(&path, src).unwrap();
+    assert!(p.cli(&["fmt", "--check", "lists.krm"]).status.success());
+
+    // Out-of-bounds indexing exits 70 cleanly.
+    for bad in [
+        "fn main() { let xs = [1, 2]\n print(xs[2]) }",
+        "fn main() { let xs = [1, 2]\n print(xs[-1]) }",
+    ] {
+        let bin = p.build(bad, false);
+        let out = Command::new(&bin).output().unwrap();
+        assert_eq!(out.status.code(), Some(70));
+        assert!(
+            String::from_utf8(out.stderr)
+                .unwrap()
+                .contains("index out of bounds")
+        );
+        fs::remove_file(bin).unwrap();
+    }
+}
+
+#[test]
 fn recursion_and_branches() {
     let p = Project::new("flow");
     p.compare(
@@ -328,7 +1178,15 @@ fn stack_probes_and_exhaustion() {
             .arg(recurse)
             .output()
             .unwrap();
-        assert_eq!(output.status.signal(), Some(11), "{output:?}");
+        // E3.1 controlled stack exhaustion catches runaway recursion cleanly before
+        // touching the OS guard page (exit code 70, no SIGSEGV), while inline stack probes
+        // remain verified above via objdump.
+        assert_eq!(output.status.code(), Some(70), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("stack overflow: call stack limit exceeded"),
+            "{output:?}"
+        );
         assert!(output.stdout.is_empty());
     }
 }
@@ -349,7 +1207,7 @@ fn run_and_publication_are_isolated() {
     assert_eq!(p.cli(&["build", name]).status.code(), Some(2));
     assert_eq!(fs::read_to_string(&path).unwrap(), src);
     fs::remove_file(&target).unwrap();
-    fs::write(&path, "fn main(){print(1)}").unwrap();
+    fs::write(&path, "fn main(){print(())}").unwrap();
     for cmd in ["build", "run"] {
         let fail = p.cli(&[cmd, name]);
         assert_eq!(fail.status.code(), Some(1));
@@ -694,7 +1552,7 @@ fn option_formatting_preserves_angles_and_comparisons() {
 fn result_propagation_and_formatting() {
     let p = Project::new("result-propagation");
     let src = r#"struct Data{n:int}
-fn write(fail:bool)->Result<unit,str>{
+fn emit_step(fail:bool)->Result<unit,str>{
     if fail{return Err("λ\0")}
     print("write")
     return Ok(())
@@ -703,7 +1561,7 @@ fn nested()->Result<Result<Data,str>,str>{return Ok(Ok(Data(n:3)))}
 fn run(fail:bool)->Result<int,str>{
     let r:Result<unit,str>=Ok(())
     r?
-    write(fail) ? // propagate
+    emit_step(fail) ? // propagate
     let v:int=-nested() ? ? .n
     let w:int=Ok(4)?-1
     return Ok(w-v)
@@ -721,7 +1579,7 @@ fn main(){
     for text in [
         "Result<Result<Data, str>, str>",
         "Result<unit, str> = Ok(())",
-        "write(fail)? // propagate\r\n",
+        "emit_step(fail)? // propagate\r\n",
         "-nested()??.n",
         "Ok(4)? - 1",
     ] {
@@ -914,4 +1772,2770 @@ pub fn use_it(x:Result<Option<Y>,str>){match x {Ok(v)=>match v{Some(y)=>print(y.
             &format!("runtime error at {which}.krm:byte 21: zero divisor\n"),
         );
     }
+}
+
+#[test]
+fn utf8_string_methods_split_replace_and_join() {
+    let p = Project::new("utf8-strings");
+    let source = r#"fn main() {
+    let tr = "İstanbul"
+    print(tr.len())
+    print(tr.byte_len())
+    let emoji = "hi🦀"
+    print(emoji.len())
+    print(emoji.byte_len())
+    let comb = "é"
+    print(comb.len())
+    print(comb.byte_len())
+    print("".is_empty())
+    print("x".is_empty())
+    print(tr.contains("stan"))
+    print(tr.contains(""))
+    print(tr.contains("xyz"))
+    print(tr.starts_with("İst"))
+    print(tr.ends_with("bul"))
+    let padded = "  \t\n Kurumi   "
+    print(f"[{padded.trim()}]")
+    print("çğöşü".to_upper())
+    print("ÇĞÖŞÜ".to_lower())
+    print("Hello, Kurumi!".to_upper())
+    print("Hello, Kurumi!".to_lower())
+    print("aaaa".replace("aa", "b"))
+    print("a-b-c".replace("-", "::"))
+    print("ab".replace("", "-"))
+    let parts = "one,two,,three".split(",")
+    print(parts.len())
+    print(parts.join("|"))
+    let mb = "α—β—γ".split("—")
+    print(mb.join("/"))
+    let chars = "a🦀b".split("")
+    print(chars.len())
+    print(chars.join("."))
+    let empty_list: List<str> = []
+    let joined_empty = empty_list.join(",")
+    print(f"({joined_empty})")
+    let sp = "  hi  "
+    print(f"[{sp.trim_start()}]")
+    print(f"[{sp.trim_end()}]")
+    print("ab".repeat(3))
+    print("ab".repeat(0))
+    print(unwrap_or("İstanbul🦀!".find("🦀"), -1))
+    print(unwrap_or("İstanbul🦀!".find("xyz"), -1))
+    print("İstanbul🦀!".substring(0, 4))
+    print("İstanbul🦀!".substring(8, 9))
+}
+"#;
+    let expected = concat!(
+        "8\n",
+        "9\n",
+        "3\n",
+        "6\n",
+        "2\n",
+        "3\n",
+        "true\n",
+        "false\n",
+        "true\n",
+        "true\n",
+        "false\n",
+        "true\n",
+        "true\n",
+        "[Kurumi]\n",
+        "ÇĞÖŞÜ\n",
+        "çğöşü\n",
+        "HELLO, KURUMI!\n",
+        "hello, kurumi!\n",
+        "bb\n",
+        "a::b::c\n",
+        "-a-b-\n",
+        "4\n",
+        "one|two||three\n",
+        "α/β/γ\n",
+        "3\n",
+        "a.🦀.b\n",
+        "()\n",
+        "[hi  ]\n",
+        "[  hi]\n",
+        "ababab\n",
+        "\n",
+        "8\n",
+        "-1\n",
+        "İsta\n",
+        "🦀\n",
+    );
+    p.compare(source, 0, expected.as_bytes(), "");
+    fs::write(p.0.join("strings.krm"), source).unwrap();
+    assert!(p.cli(&["fmt", "strings.krm"]).status.success());
+    assert!(p.cli(&["fmt", "--check", "strings.krm"]).status.success());
+
+    // Negative test: join is only valid on List<str>
+    let bad = Project::new("utf8-strings-bad");
+    fs::write(
+        bad.0.join("main.krm"),
+        "fn main() {\n    let xs = [1, 2]\n    print(xs.join(\",\"))\n}\n",
+    )
+    .unwrap();
+    let out = bad.cli(&["check", "main.krm"]);
+    assert!(!out.status.success());
+}
+
+#[test]
+fn std_env_and_path_modules() {
+    let p = Project::new("std-env-path");
+    let source = r#"import std.env.args
+import std.env.get as env_get
+import std.env.exit
+import std.path.join
+import std.path.file_name
+import std.path.parent
+import std.path.extension
+
+fn main() {
+    let argv = args()
+    print(argv.len())
+    if argv.len() >= 3 {
+        print(f"arg1={argv[1]} arg2={argv[2]}")
+    }
+    print(unwrap_or(env_get("KURUMI_TEST_ENV"), "missing"))
+    print(unwrap_or(env_get("KURUMI_DOES_NOT_EXIST_999"), "none"))
+    print(join("dir", "file.krm"))
+    print(join("dir/", "sub/file.krm"))
+    print(join("dir", "/abs/path"))
+    print(unwrap_or(file_name("/a/b/notes.txt"), "none"))
+    print(unwrap_or(file_name("/"), "none"))
+    print(unwrap_or(parent("/a/b/notes.txt"), "none"))
+    print(unwrap_or(parent("bare.txt"), "none"))
+    print(unwrap_or(extension("/a/b/notes.txt"), "none"))
+    print(unwrap_or(extension("/a/.gitignore"), "none"))
+    if argv.len() >= 2 {
+        if argv[1] == "exit42" {
+            exit(42)
+        }
+    }
+}
+"#;
+    fs::write(p.0.join("main.krm"), source).unwrap();
+    assert!(p.cli(&["fmt", "main.krm"]).status.success());
+    assert!(p.cli(&["fmt", "--check", "main.krm"]).status.success());
+    let build = p.cli(&["build", "main.krm"]);
+    assert!(build.status.success(), "{build:?}");
+
+    let bin = p.0.join("main");
+    let out = Command::new(&bin)
+        .args(["hello", "world"])
+        .env("KURUMI_TEST_ENV", "kurumi_ok")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let expected = concat!(
+        "3\n",
+        "arg1=hello arg2=world\n",
+        "kurumi_ok\n",
+        "none\n",
+        "dir/file.krm\n",
+        "dir/sub/file.krm\n",
+        "/abs/path\n",
+        "notes.txt\n",
+        "none\n",
+        "/a/b\n",
+        "none\n",
+        "txt\n",
+        "none\n",
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+
+    let out2 = Command::new(&bin).arg("exit42").output().unwrap();
+    assert_eq!(out2.status.code(), Some(42), "{out2:?}");
+}
+
+#[test]
+fn std_fs_filesystem_operations() {
+    let p = Project::new("std-fs");
+    let dir = p.0.join("sandbox").to_string_lossy().replace('\\', "/");
+    let source = format!(
+        r#"import std.fs.create_dir
+import std.fs.write_text
+import std.fs.append_text
+import std.fs.read_text
+import std.fs.exists
+import std.fs.is_file
+import std.fs.is_dir
+import std.fs.list_dir
+import std.fs.remove_file
+import std.path.join
+
+fn main() {{
+    let base = "{dir}"
+    if !exists(base) {{
+        expect(create_dir(base), "mkdir failed")
+    }}
+    print(exists(base))
+    print(is_dir(base))
+    print(is_file(base))
+
+    let f1 = join(base, "b_note.txt")
+    let f2 = join(base, "a_note.txt")
+    expect(write_text(f1, "Merhaba\n"), "write1 failed")
+    expect(append_text(f1, "Kurumi 🦀\n"), "append failed")
+    expect(write_text(f2, "alpha"), "write2 failed")
+
+    print(is_file(f1))
+    print(expect(read_text(f1), "read failed").trim())
+
+    let entries = expect(list_dir(base), "list_dir failed")
+    print(entries.join(","))
+
+    expect(remove_file(f2), "remove failed")
+    print(exists(f2))
+
+    match read_text(join(base, "missing.txt")) {{
+        Ok(_) => print("unexpected"),
+        Err(e) => print(f"err:{{e.code}}")
+    }}
+}}
+"#
+    );
+    let expected = concat!(
+        "true\n",
+        "true\n",
+        "false\n",
+        "true\n",
+        "Merhaba\nKurumi 🦀\n",
+        "a_note.txt,b_note.txt\n",
+        "false\n",
+        "err:3\n",
+    );
+    p.compare(&source, 0, expected.as_bytes(), "");
+}
+
+#[test]
+fn std_time_rand_and_safe_process() {
+    let p = Project::new("std-time-rand-proc");
+    let source = r#"import std.time.sleep_ms
+import std.time.now_unix
+import std.time.now_ms
+import std.time.format_utc
+import std.rand.int_range
+import std.rand.float01
+import std.process.run as proc_run
+import std.process.output as proc_output
+
+fn main() {
+    print(format_utc(0))
+    let t1 = now_unix()
+    let m1 = now_ms()
+    sleep_ms(1)
+    let m2 = now_ms()
+    print(t1 > 1700000000)
+    print(m2 >= m1)
+
+    var all_in_range = true
+    for i in 0..20 {
+        let r = int_range(10, 20)
+        if r < 10 || r >= 20 {
+            all_in_range = false
+        }
+        let f = float01()
+        if f < 0.0 || f >= 1.0 {
+            all_in_range = false
+        }
+    }
+    print(all_in_range)
+
+    let empty_args: List<str> = []
+    print(expect(proc_run("/bin/true", empty_args), "true failed"))
+    print(expect(proc_run("/bin/false", empty_args), "false failed"))
+
+    let res = expect(proc_output("/bin/echo", ["hello; echo INJECTED"]), "echo failed")
+    print(res.0)
+    print(res.1.trim())
+}
+"#;
+    let expected = concat!(
+        "1970-01-01T00:00:00Z\n",
+        "true\n",
+        "true\n",
+        "true\n",
+        "0\n",
+        "1\n",
+        "0\n",
+        "hello; echo INJECTED\n",
+    );
+    p.compare(source, 0, expected.as_bytes(), "");
+}
+
+#[test]
+fn tuple_destructuring_and_mutability() {
+    let p = Project::new("tuple-destructure");
+    let source = r#"fn make_record() -> (str, int, f64) {
+    return ("Kurumi", 42, 3.5)
+}
+
+fn main() {
+    let (name, score, ratio) = make_record()
+    print(f"{name}:{score}:{ratio}")
+
+    var (count, label) = (10, "start")
+    count += 5
+    label = label + "_done"
+    print(f"{count}:{label}")
+
+    let (_, only_second) = ("ignored", 99)
+    print(only_second)
+}
+"#;
+    let expected = "Kurumi:42:3.5\n15:start_done\n99\n";
+    p.compare(source, 0, expected.as_bytes(), "");
+    fs::write(p.0.join("destr.krm"), source).unwrap();
+    assert!(p.cli(&["fmt", "destr.krm"]).status.success());
+    assert!(p.cli(&["fmt", "--check", "destr.krm"]).status.success());
+
+    let bad = Project::new("tuple-destructure-bad");
+    fs::write(
+        bad.0.join("main.krm"),
+        "fn main() {\n    let (a, b) = (1, 2, 3)\n    print(a)\n}\n",
+    )
+    .unwrap();
+    assert!(!bad.cli(&["check", "main.krm"]).status.success());
+}
+
+#[test]
+fn std_e6_extended_apis() {
+    let p = Project::new("std-e6-ext");
+    let dir = p.0.join("ext").to_string_lossy().replace('\\', "/");
+    let source = format!(
+        r#"import std.env.get as env_get
+import std.env.set as env_set
+import std.env.remove as env_remove
+import std.env.current_dir
+import std.path.join
+import std.path.is_absolute
+import std.path.normalize
+import std.path.canonicalize
+import std.fs.create_dir
+import std.fs.exists
+import std.fs.write_text
+import std.fs.read_text
+import std.fs.copy
+import std.fs.rename
+import std.time.monotonic_ms
+import std.time.monotonic_ns
+import std.time.sleep_ms
+import std.rand.seed
+import std.rand.seeded_int_range
+import std.process.output_full
+
+fn main() {{
+    expect(env_set("KURUMI_SPRINT_VAR", "ok_val"), "set failed")
+    print(unwrap_or(env_get("KURUMI_SPRINT_VAR"), "none"))
+    expect(env_remove("KURUMI_SPRINT_VAR"), "remove failed")
+    print(unwrap_or(env_get("KURUMI_SPRINT_VAR"), "removed"))
+    print(!expect(current_dir(), "cwd failed").is_empty())
+
+    print(is_absolute("/a/b"))
+    print(is_absolute("a/b"))
+    print(normalize("/a/b/../c/./d//"))
+    print(normalize("a/b/../../.."))
+
+    let base = "{dir}"
+    if !exists(base) {{
+        expect(create_dir(base), "mkdir failed")
+    }}
+    let f1 = join(base, "orig.txt")
+    let f2 = join(base, "copy.txt")
+    let f3 = join(base, "moved.txt")
+    expect(write_text(f1, "payload"), "write failed")
+    expect(copy(f1, f2), "copy failed")
+    expect(rename(f2, f3), "rename failed")
+    print(expect(read_text(f3), "read failed"))
+    print(is_absolute(expect(canonicalize(f3), "canon failed")))
+
+    let m1 = monotonic_ms()
+    let n1 = monotonic_ns()
+    sleep_ms(1)
+    print(monotonic_ms() >= m1)
+    print(monotonic_ns() >= n1)
+
+    seed(12345)
+    let a = seeded_int_range(0, 1000)
+    seed(12345)
+    let b = seeded_int_range(0, 1000)
+    print(a == b)
+
+    let (code, out, err) = expect(
+        output_full("/bin/sh", ["-c", "echo out_msg; echo err_msg >&2"]),
+        "output_full failed"
+    )
+    print(f"{{code}}|{{out.trim()}}|{{err.trim()}}")
+}}
+"#
+    );
+    let expected = concat!(
+        "ok_val\n",
+        "removed\n",
+        "true\n",
+        "true\n",
+        "false\n",
+        "/a/c/d\n",
+        "..\n",
+        "payload\n",
+        "true\n",
+        "true\n",
+        "true\n",
+        "true\n",
+        "0|out_msg|err_msg\n",
+    );
+    p.compare(&source, 0, expected.as_bytes(), "");
+}
+
+#[test]
+fn nested_collections_gc_stress_and_aliasing() {
+    let p = Project::new("gc-collections-stress");
+    let source = r#"struct Bucket {
+    label: str,
+    items: List<str>
+}
+
+fn make_matrix(rows: int, cols: int) -> List<List<int>> {
+    var mat: List<List<int>> = []
+    for r in 0..rows {
+        var row: List<int> = []
+        for c in 0..cols {
+            row.push(r * 10 + c)
+        }
+        mat.push(row)
+    }
+    return mat
+}
+
+fn search_bucket(buckets: List<Bucket>, needle: str) -> Result<str, str> {
+    for b in buckets {
+        for item in b.items {
+            if item == needle {
+                return Ok(b.label + ":" + item)
+            }
+        }
+    }
+    return Err("not found")
+}
+
+fn wrap_search(buckets: List<Bucket>, needle: str) -> Result<str, str> {
+    let found = search_bucket(buckets, needle)?
+    return Ok("[" + found + "]")
+}
+
+fn main() {
+    // 1. Heavy allocation + resize + clear churn on List<str>
+    var churn: List<str> = []
+    for round in 0..25 {
+        for i in 0..120 {
+            churn.push(f"round-{round}-item-{i}-" + "x".repeat(32))
+        }
+        if round < 24 {
+            churn.clear()
+        }
+    }
+    print(churn.len())
+    print(churn[0].starts_with("round-24-item-0-"))
+
+    // 2. Nested List<List<int>> returned from function
+    let mat = make_matrix(5, 4)
+    var sum = 0
+    for row in mat {
+        for v in row {
+            sum += v
+        }
+    }
+    print(sum)
+
+    // 3. List<Bucket> (struct containing str + List<str>) + ? propagation
+    var buckets: List<Bucket> = []
+    var b0_items: List<str> = ["alpha", "beta"]
+    var b1_items: List<str> = ["gamma", "delta"]
+    buckets.push(Bucket(label: "first", items: b0_items))
+    buckets.push(Bucket(label: "second", items: b1_items))
+    print(expect(wrap_search(buckets, "delta"), "search failed"))
+
+    // 4. List<(str, Option<str>)> (tuples with managed Option<str>)
+    var pairs: List<(str, str?)> = []
+    for i in 0..50 {
+        if i % 2 == 0 {
+            pairs.push((f"k{i}", Some(f"v{i}")))
+        } else {
+            pairs.push((f"k{i}", None))
+        }
+    }
+    let (k40, v40) = pairs[40]
+    print(f"{k40}={unwrap_or(v40, "none")}")
+
+    // 5. Reference aliasing semantics on List<int>
+    var xs = [1, 2, 3]
+    let alias = xs
+    xs.push(4)
+    print(alias.len())
+    print(alias[3])
+}
+"#;
+    let expected = concat!(
+        "120\n",
+        "true\n",
+        "430\n",
+        "[second:delta]\n",
+        "k40=v40\n",
+        "4\n",
+        "4\n",
+    );
+    p.compare(source, 0, expected.as_bytes(), "");
+}
+
+#[test]
+fn user_defined_enums_payloads_gc_and_exhaustive_match() {
+    let p = Project::new("user-enums");
+    let source = r#"enum Shape {
+    Point,
+    Circle(f64),
+    Rectangle(f64, f64),
+}
+
+enum Event {
+    Quit,
+    Message(str, List<str>),
+    Move(Shape),
+}
+
+fn area(s: Shape) -> f64 {
+    return match s {
+        Shape.Point => 0.0,
+        Shape.Circle(r) => 3.0 * r * r,
+        Shape.Rectangle(w, h) => w * h,
+    }
+}
+
+fn describe(ev: Event) -> str {
+    return match ev {
+        Event.Quit => "quit",
+        Event.Message(title, tags) => f"{title}:[{tags.join(",")}]",
+        Event.Move(sh) => f"area={area(sh)}",
+    }
+}
+
+fn is_quit(ev: Event) -> bool {
+    return match ev {
+        Event.Quit => true,
+        _ => false,
+    }
+}
+
+fn main() {
+    let p = Shape.Point
+    let c = Shape.Circle(2.0)
+    let r = Shape.Rectangle(3.0, 4.0)
+    print(area(p))
+    print(area(c))
+    print(area(r))
+
+    let e1 = Event.Quit
+    let e2 = Event.Message("alert", ["sec", "gc"])
+    let e3 = Event.Move(r)
+    print(describe(e1))
+    print(describe(e2))
+    print(describe(e3))
+    print(is_quit(e1))
+    print(is_quit(e2))
+}
+"#;
+    let expected = concat!(
+        "0.0\n",
+        "12\n",
+        "12\n",
+        "quit\n",
+        "alert:[sec,gc]\n",
+        "area=12\n",
+        "true\n",
+        "false\n",
+    );
+    p.compare(source, 0, expected.as_bytes(), "");
+    fs::write(p.0.join("enums.krm"), source).unwrap();
+    assert!(p.cli(&["fmt", "enums.krm"]).status.success());
+    assert!(p.cli(&["fmt", "--check", "enums.krm"]).status.success());
+
+    // Negative test: non-exhaustive match
+    let bad = Project::new("user-enums-bad");
+    fs::write(
+        bad.0.join("main.krm"),
+        "enum Color { Red, Green, Blue }\nfn main() {\n    let c = Color.Red\n    let x = match c { Color.Red => 1, Color.Green => 2 }\n    print(x)\n}\n",
+    )
+    .unwrap();
+    assert!(!bad.cli(&["check", "main.krm"]).status.success());
+}
+
+#[test]
+fn impl_methods_associated_functions_and_encapsulation() {
+    let p = Project::new("impl-methods");
+    let source = r#"pub struct User {
+    name: str,
+    age: int,
+}
+
+impl User {
+    pub fn new(name: str, age: int) -> User {
+        return User(name: name, age: age)
+    }
+
+    pub fn greet(self) -> str {
+        return f"Hello, {self.name} ({self.age})"
+    }
+
+    pub fn birthday(self) -> User {
+        return User(name: self.name, age: self.age + 1)
+    }
+}
+
+enum Status {
+    Active(int),
+    Closed,
+}
+
+impl Status {
+    fn label(self) -> str {
+        return match self {
+            Status.Active(n) => f"active:{n}",
+            Status.Closed => "closed",
+        }
+    }
+}
+
+fn main() {
+    let u = User.new("Niri", 20)
+    print(u.greet())
+    let u2 = u.birthday()
+    print(u2.greet())
+    print(Status.Active(7).label())
+    print(Status.Closed.label())
+}
+"#;
+    let expected = concat!(
+        "Hello, Niri (20)\n",
+        "Hello, Niri (21)\n",
+        "active:7\n",
+        "closed\n",
+    );
+    p.compare(source, 0, expected.as_bytes(), "");
+    fs::write(p.0.join("methods.krm"), source).unwrap();
+    assert!(p.cli(&["fmt", "methods.krm"]).status.success());
+    assert!(p.cli(&["fmt", "--check", "methods.krm"]).status.success());
+
+    // Encapsulation check: private method rejected across modules
+    let enc = Project::new("impl-encapsulation");
+    fs::write(
+        enc.0.join("m.krm"),
+        "pub struct S { pub x: int }\nimpl S {\n    fn secret(self) -> int { return self.x }\n    pub fn open(self) -> int { return self.secret() }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        enc.0.join("main.krm"),
+        "import m.S\nfn main() {\n    let s = S(x: 1)\n    print(s.secret())\n}\n",
+    )
+    .unwrap();
+    assert!(!enc.cli(&["check", "main.krm"]).status.success());
+}
+
+#[test]
+fn monomorphized_generic_functions_inference_and_limits() {
+    let p = Project::new("generics-fn");
+    let source = r#"fn identity<T>(value: T) -> T {
+    return value
+}
+
+fn swap<A, B>(a: A, b: B) -> (B, A) {
+    return (b, a)
+}
+
+fn wrap_identity<T>(x: T) -> T {
+    return identity(x)
+}
+
+fn first_or<T>(xs: List<T>, fallback: T) -> T {
+    return unwrap_or(xs.get(0), fallback)
+}
+
+fn main() {
+    print(identity(42))
+    print(identity("Kurumi"))
+    print(identity<f64>(3.5))
+    let (s, n) = swap(10, "ten")
+    print(f"{s}:{n}")
+    print(wrap_identity("nested"))
+    print(first_or([100, 200], 0))
+    let empty: List<str> = []
+    print(first_or(empty, "default"))
+}
+"#;
+    let expected = concat!(
+        "42\n",
+        "Kurumi\n",
+        "3.5\n",
+        "ten:10\n",
+        "nested\n",
+        "100\n",
+        "default\n",
+    );
+    p.compare(source, 0, expected.as_bytes(), "");
+    fs::write(p.0.join("generics.krm"), source).unwrap();
+    assert!(p.cli(&["fmt", "generics.krm"]).status.success());
+    assert!(p.cli(&["fmt", "--check", "generics.krm"]).status.success());
+
+    // Negative test: infinite recursive generic instantiation is bounded and rejected cleanly
+    let bad = Project::new("generics-rec-limit");
+    fs::write(
+        bad.0.join("main.krm"),
+        "fn blow<T>(x: T) -> int {\n    return blow((x, x))\n}\nfn main() {\n    print(blow(1))\n}\n",
+    )
+    .unwrap();
+    assert!(!bad.cli(&["check", "main.krm"]).status.success());
+}
+
+#[test]
+fn map_and_set_collections_gc_and_rehash() {
+    let p = Project::new("map-set");
+    let source = r#"fn main() {
+    var scores = Map<str, int>()
+    scores.insert("niri", 95)
+    scores.insert("kurumi", 99)
+    scores.insert("niri", 100)
+    print(scores.len())
+    print(scores.contains("kurumi"))
+    print(scores.contains("missing"))
+    print(unwrap_or(scores.get("niri"), -1))
+    print(unwrap_or(scores.remove("kurumi"), -1))
+    print(scores.len())
+
+    // Trigger multiple rehashes with GC-managed string keys and values
+    var big = Map<str, str>()
+    for i in 0..80 {
+        big.insert(f"key-{i}", f"val-{i}")
+    }
+    print(big.len())
+    print(unwrap_or(big.get("key-42"), "none"))
+    let ks = big.keys()
+    print(ks.len())
+    big.clear()
+    print(big.is_empty())
+
+    var seen = Set<str>()
+    print(seen.insert("alpha"))
+    print(seen.insert("beta"))
+    print(seen.insert("alpha"))
+    print(seen.len())
+    print(seen.contains("beta"))
+    print(seen.remove("alpha"))
+    print(seen.remove("alpha"))
+    print(seen.to_list().len())
+}
+"#;
+    let expected = concat!(
+        "2\n", "true\n", "false\n", "100\n", "99\n", "1\n", "80\n", "val-42\n", "80\n", "true\n",
+        "true\n", "true\n", "false\n", "2\n", "true\n", "true\n", "false\n", "1\n",
+    );
+    p.compare(source, 0, expected.as_bytes(), "");
+    fs::write(p.0.join("mapset.krm"), source).unwrap();
+    assert!(p.cli(&["fmt", "mapset.krm"]).status.success());
+    assert!(p.cli(&["fmt", "--check", "mapset.krm"]).status.success());
+}
+
+#[test]
+fn std_crypto_random_getrandom_csprng() {
+    let p = Project::new("std-crypto-random");
+    let source = r#"import std.crypto.random.bytes_hex
+import std.crypto.random.int_range
+
+fn main() {
+    let tok1 = expect(bytes_hex(16), "getrandom failed")
+    let tok2 = expect(bytes_hex(16), "getrandom failed")
+    print(tok1.len())
+    print(tok1 != tok2)
+
+    var ok = true
+    for _i in 0..20 {
+        let v = expect(int_range(100, 200), "range failed")
+        if v < 100 || v >= 200 {
+            ok = false
+        }
+    }
+    print(ok)
+
+    match int_range(10, 10) {
+        Ok(_) => print("unexpected"),
+        Err(e) => print(f"err:{e.code}")
+    }
+}
+"#;
+    let expected = "32\ntrue\ntrue\nerr:6\n";
+    p.compare(source, 0, expected.as_bytes(), "");
+}
+
+#[test]
+fn if_let_option_result_and_enum() {
+    let p = Project::new("if-let");
+    let source = r#"enum Msg {
+    Ping,
+    Text(str),
+}
+
+fn main() {
+    var m = Map<str, int>()
+    m.insert("a", 42)
+    if let Some(v) = m.get("a") {
+        print(f"got:{v}")
+    } else {
+        print("missing")
+    }
+    if let Some(v) = m.get("b") {
+        print(f"unexpected:{v}")
+    } else {
+        print("b-missing")
+    }
+    if let Ok(n) = int("123") {
+        print(n + 1)
+    }
+    if let Err(e) = int("bad") {
+        print(f"err:{e.code}")
+    }
+    let msg = Msg.Text("hello")
+    if let Msg.Text(body) = msg {
+        print(body)
+    }
+}
+"#;
+    let expected = "got:42\nb-missing\n124\nerr:2\nhello\n";
+    p.compare(source, 0, expected.as_bytes(), "");
+}
+
+#[test]
+fn generic_structs_and_enums_monomorphization() {
+    let p = Project::new("generic-types");
+    let source = r#"struct Box<T> {
+    value: T,
+}
+
+struct Pair<A, B> {
+    first: A,
+    second: B,
+}
+
+enum Either<L, R> {
+    Left(L),
+    Right(R),
+}
+
+fn describe_either(e: Either<int, str>) -> str {
+    return match e {
+        Either.Left(n) => f"L:{n}",
+        Either.Right(s) => f"R:{s}",
+    }
+}
+
+fn main() {
+    let b1 = Box<int>(value: 42)
+    let b2 = Box(value: "Kurumi")
+    let nested = Box(value: Pair(first: b1.value, second: b2.value))
+    print(f"{nested.value.first}:{nested.value.second}")
+
+    let e1: Either<int, str> = Either.Left(7)
+    let e2: Either<int, str> = Either.Right("ok")
+    print(describe_either(e1))
+    print(describe_either(e2))
+}
+"#;
+    let expected = "42:Kurumi\nL:7\nR:ok\n";
+    p.compare(source, 0, expected.as_bytes(), "");
+    fs::write(p.0.join("gen_types.krm"), source).unwrap();
+    assert!(p.cli(&["fmt", "gen_types.krm"]).status.success());
+    assert!(p.cli(&["fmt", "--check", "gen_types.krm"]).status.success());
+}
+
+#[test]
+fn rust_native_bridge_v1_types_handles_panic_and_abi_mismatch() {
+    // Build our independent Rust cdylib bridge crate.
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ws_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let status = Command::new("cargo")
+        .current_dir(ws_root)
+        .args(["build", "-p", "kurumi-discord-bridge"])
+        .status()
+        .unwrap();
+    assert!(status.success(), "failed to build kurumi-discord-bridge");
+
+    let lib_path = ws_root
+        .join("target/debug/libkurumi_discord_bridge.so")
+        .to_string_lossy()
+        .replace('\\', "/");
+
+    let p = Project::new("rust-bridge-v1");
+    // Build a tiny C shared library that returns ABI version 99 to test mismatch rejection.
+    let bad_c = p.0.join("bad_abi.c");
+    let bad_so = p.0.join("libbad_abi.so");
+    fs::write(
+        &bad_c,
+        r#"
+#include <stdint.h>
+uint32_t kr_bridge_abi_version(void) { return 99u; }
+int32_t kr_bridge_call(const unsigned char *a, uint64_t b, int64_t c, int64_t d, uint64_t e,
+                       const unsigned char *f, uint64_t g, int64_t *h, uint64_t *i,
+                       unsigned char **j, uint64_t *k, unsigned char **l, uint64_t *m) {
+    (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g;(void)h;(void)i;(void)j;(void)k;(void)l;(void)m;
+    return 0;
+}
+void kr_bridge_free_buf(unsigned char *p, uint64_t l) { (void)p;(void)l; }
+"#,
+    )
+    .unwrap();
+    let cc = Command::new("/usr/bin/cc")
+        .args([
+            "-shared",
+            "-fPIC",
+            bad_c.to_str().unwrap(),
+            "-o",
+            bad_so.to_str().unwrap(),
+        ])
+        .status()
+        .unwrap();
+    assert!(cc.success(), "failed to compile bad_abi.so");
+    let bad_so_str = bad_so.to_string_lossy().replace('\\', "/");
+
+    let source = format!(
+        r#"import std.bridge.open
+import std.bridge.close
+import std.bridge.call_int
+import std.bridge.call_float
+import std.bridge.call_bool
+import std.bridge.call_str
+import std.bridge.call_bytes_hex
+
+fn main() {{
+    // 1. ABI version mismatch rejected cleanly
+    if let Err(e) = open("{bad_so_str}") {{
+        print(f"abi:{{e.code}}:{{e.message}}")
+    }}
+
+    // 2. Load real Rust cdylib and call typed functions
+    let lib = expect(open("{lib_path}"), "open rust bridge failed")
+    print(expect(call_int(lib, "add_i64", 0, 40, "2"), "add failed"))
+    print(expect(call_float(lib, "mul_f64", 0, 2.5, "4.0"), "mul failed"))
+    print(expect(call_bool(lib, "is_even", 0, 42, ""), "even failed"))
+    print(expect(call_bool(lib, "is_even", 0, 7, ""), "odd failed"))
+    print(expect(call_str(lib, "greet_utf8", 0, 7, "Kurumi"), "greet failed"))
+    print(expect(call_bytes_hex(lib, "raw_bytes_demo", 0, 171, ""), "bytes failed"))
+
+    // 3. Rust panic isolation (caught at FFI boundary, returned as Err)
+    if let Err(e) = call_int(lib, "trigger_panic", 0, 0, "") {{
+        print(f"panic:{{e.code}}:{{e.message}}")
+    }}
+
+    // 4. Opaque handle lifecycle + active-handle unload protection + double-close protection
+    let h = expect(call_int(lib, "handle_create", 0, 10, ""), "create failed")
+    print(expect(call_int(lib, "handle_add", h, 5, ""), "add failed"))
+    // Unloading the bridge while a native handle is still live must be rejected safely.
+    if let Err(e) = close(lib) {{
+        print(f"active_unload:{{e.code}}:{{e.message}}")
+    }}
+    let _ = expect(call_int(lib, "handle_close", h, 0, ""), "close handle failed")
+    if let Err(e) = call_int(lib, "handle_close", h, 0, "") {{
+        print(f"double_close:{{e.message}}")
+    }}
+
+    // 5. Close bridge library and verify closed handle rejection + double-close rejection
+    expect(close(lib), "close lib failed")
+    if let Err(e) = close(lib) {{
+        print(f"double_close_lib:{{e.code}}")
+    }}
+    if let Err(e) = call_int(lib, "is_even", 0, 2, "") {{
+        print(f"closed_lib:{{e.code}}")
+    }}
+}}
+"#
+    );
+    let expected = concat!(
+        "abi:7:bridge ABI version mismatch\n",
+        "42\n",
+        "10\n",
+        "true\n",
+        "false\n",
+        "Rust says hi to Kurumi (#7) 🦀\n",
+        "deadbeefab\n",
+        "panic:8:rust panic caught at bridge boundary\n",
+        "15\n",
+        "active_unload:5:cannot unload bridge while native handles or workers are active\n",
+        "double_close:handle already closed or invalid\n",
+        "double_close_lib:6\n",
+        "closed_lib:6\n",
+    );
+    p.compare(&source, 0, expected.as_bytes(), "");
+}
+
+#[test]
+fn discord_krm_mock_gateway_sdk_end_to_end() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ws_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let status = Command::new("cargo")
+        .current_dir(ws_root)
+        .args(["build", "-p", "kurumi-discord-bridge"])
+        .status()
+        .unwrap();
+    assert!(status.success(), "failed to build kurumi-discord-bridge");
+
+    let lib_path = ws_root
+        .join("target/debug/libkurumi_discord_bridge.so")
+        .to_string_lossy()
+        .replace('\\', "/");
+
+    let p = Project::new("discord-krm-e2e");
+    fs::copy(
+        ws_root.join("examples/essentials/discord.krm"),
+        p.0.join("discord.krm"),
+    )
+    .unwrap();
+    fs::copy(
+        ws_root.join("examples/essentials/35_discord_bot.krm"),
+        p.0.join("bot.krm"),
+    )
+    .unwrap();
+
+    let build = p.cli(&["build", "bot.krm"]);
+    assert!(build.status.success(), "{build:?}");
+    let out = Command::new(p.0.join("bot"))
+        .arg(&lib_path)
+        .env_remove("DISCORD_TOKEN")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let expected = concat!(
+        "[ready] KurumiBot#0001\n",
+        "[msg #general] Hello Kurumi!\n",
+        "[slash /ping] id=int-1001\n",
+        "[reconnect] resumed-session-1\n",
+        "[stats] slash=1 msgs=1 replies=1\n",
+        "[shutdown] clean\n",
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}
+
+#[test]
+fn discord_modular_sdk_slash_components_and_dedup() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ws_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let status = Command::new("cargo")
+        .current_dir(ws_root)
+        .args(["build", "-p", "kurumi-discord-bridge"])
+        .status()
+        .unwrap();
+    assert!(status.success(), "failed to build kurumi-discord-bridge");
+
+    let lib_path = ws_root
+        .join("target/debug/libkurumi_discord_bridge.so")
+        .to_string_lossy()
+        .replace('\\', "/");
+
+    let p = Project::new("discord-modular-sdk");
+    fs::create_dir_all(p.0.join("discord")).unwrap();
+    for f in ["types.krm", "events.krm", "client.krm"] {
+        fs::copy(
+            ws_root.join("examples/essentials/discord").join(f),
+            p.0.join("discord").join(f),
+        )
+        .unwrap();
+    }
+    fs::copy(
+        ws_root.join("examples/essentials/36_discord_live_bot.krm"),
+        p.0.join("live_bot.krm"),
+    )
+    .unwrap();
+
+    let build = p.cli(&["build", "live_bot.krm"]);
+    assert!(build.status.success(), "{build:?}");
+    let out = Command::new(p.0.join("live_bot"))
+        .arg(&lib_path)
+        .env_remove("DISCORD_LIVE")
+        .env_remove("DISCORD_TOKEN")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let expected = concat!(
+        "[sync] registered 6 guild slash commands\n",
+        "[ready] KurumiBot id=999000111222333444 app=888000111222333444\n",
+        "[/ping] -> Pong! (id=700000000000000001)\n",
+        "[/echo] -> Hello Kurumi (ephemeral=true)\n",
+        "[/avatar] -> deferred+edited for Niri\n",
+        "[button] btn_pong by Niri\n",
+        "[msg #222333444555666777] hi bot -> sent+edited+deleted mock-msg-1\n",
+        "[member+] Melis (5002) in 111222333444555666\n",
+        "[queue] mode=mock state=MOCK_CONNECTED queued=0 dropped_normal=0 dropped_high=0 dup_interactions=1\n",
+        "[shutdown] clean\n",
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}
+
+#[test]
+fn std_json_validation_escape_minify_and_typed_lookup() {
+    let p = Project::new("std-json");
+    let source = r#"import std.json.is_valid
+import std.json.escape
+import std.json.minify
+import std.json.get_str
+import std.json.get_int
+import std.json.get_bool
+
+fn main() {
+    print(is_valid("{\"a\":1,\"b\":[true,false,null,\"hi\"]}"))
+    print(is_valid("{\"bad\":}"))
+    print(is_valid("123 trailing"))
+    // Unpaired surrogate must be rejected
+    print(is_valid("\"\\uD800\""))
+
+    // Excessive nesting depth (>64) must be rejected cleanly
+    var deep = "0"
+    var i = 0
+    while i < 70 {
+        deep = f"[{deep}]"
+        i += 1
+    }
+    print(is_valid(deep))
+
+    print(escape("hi \"Kurumi\"\nçğıöşü"))
+    let mini = expect(minify(" { \"k\" : [ 1 , 2 , true ] } "), "minify failed")
+    print(mini)
+
+    let doc = "{\"name\":\"caf\\u00e9 \\uD83E\\uDD80\",\"count\":-42,\"ok\":true,\"pi\":3.14}"
+    print(expect(get_str(doc, "name"), "get_str failed"))
+    print(expect(get_int(doc, "count"), "get_int failed"))
+    print(expect(get_bool(doc, "ok"), "get_bool failed"))
+
+    if let Err(e) = get_int(doc, "pi") {
+        print(f"float_as_int:{e.code}")
+    }
+    if let Err(e) = get_str(doc, "missing") {
+        print(f"missing:{e.code}")
+    }
+}
+"#;
+    let expected = concat!(
+        "true\n",
+        "false\n",
+        "false\n",
+        "false\n",
+        "false\n",
+        "\"hi \\\"Kurumi\\\"\\nçğıöşü\"\n",
+        "{\"k\":[1,2,true]}\n",
+        "café 🦀\n",
+        "-42\n",
+        "true\n",
+        "float_as_int:4\n",
+        "missing:2\n",
+    );
+    p.compare(source, 0, expected.as_bytes(), "");
+}
+
+#[test]
+fn function_values_indirect_calls_structs_maps_and_generics() {
+    let p = Project::new("fn-values");
+    let source = r#"fn double(x: int) -> int {
+    return x * 2
+}
+
+fn add(a: int, b: int) -> int {
+    return a + b
+}
+
+fn mul(a: int, b: int) -> int {
+    return a * b
+}
+
+fn apply(f: fn(int) -> int, x: int) -> int {
+    return f(x)
+}
+
+fn pick(use_add: bool) -> fn(int, int) -> int {
+    if use_add {
+        return add
+    }
+    return mul
+}
+
+fn handle_ping(arg: str) -> str {
+    return f"Pong! ({arg})"
+}
+
+fn handle_echo(arg: str) -> str {
+    return f"Echo: {arg}"
+}
+
+struct Handler {
+    name: str,
+    run: fn(str) -> str,
+}
+
+fn transform<T, U>(f: fn(T) -> U, value: T) -> U {
+    return f(value)
+}
+
+fn main() {
+    let f: fn(int) -> int = double
+    print(f(21))
+    print(apply(double, 15))
+
+    let op1 = pick(true)
+    let op2 = pick(false)
+    print(op1(6, 7))
+    print(op2(6, 7))
+
+    // Function values inside structs
+    let h = Handler(name: "ping", run: handle_ping)
+    let run_fn = h.run
+    print(run_fn("v1"))
+
+    // Function values inside Map<str, fn(str) -> str> (Discord command router pattern)
+    var router: Map<str, fn(str) -> str> = Map()
+    router.insert("ping", handle_ping)
+    router.insert("echo", handle_echo)
+    if let Some(cmd) = router.get("ping") {
+        print(cmd("router"))
+    }
+    if let Some(cmd2) = router.get("echo") {
+        print(cmd2("Kurumi"))
+    }
+
+    // Generic higher-order function with type inference
+    print(transform(double, 50))
+    print(transform(handle_echo, "generic"))
+}
+"#;
+    let expected = concat!(
+        "42\n",
+        "30\n",
+        "13\n",
+        "42\n",
+        "Pong! (v1)\n",
+        "Pong! (router)\n",
+        "Echo: Kurumi\n",
+        "100\n",
+        "Echo: generic\n",
+    );
+    p.compare(source, 0, expected.as_bytes(), "");
+
+    // Negative test: mismatched function signature must be rejected at compile time.
+    let bad = r#"fn takes_str(s: str) -> int { return s.len() }
+fn apply(f: fn(int) -> int, x: int) -> int { return f(x) }
+fn main() { print(apply(takes_str, 5)) }
+"#;
+    fs::write(p.0.join("bad_fn.krm"), bad).unwrap();
+    let check = p.cli(&["check", "bad_fn.krm"]);
+    assert!(!check.status.success(), "expected type mismatch error");
+    assert!(
+        String::from_utf8_lossy(&check.stderr).contains("K1001"),
+        "{check:?}"
+    );
+}
+
+#[test]
+fn anonymous_functions_explicit_and_contextual_inference() {
+    let p = Project::new("anon-fn");
+    let source = r#"fn run_cb(cb: fn(str) -> str, text: str) -> str {
+    return cb(text)
+}
+
+fn on_event(handler: fn(int)) {
+    handler(7)
+    handler(42)
+}
+
+fn main() {
+    // Explicit anonymous function stored in a variable
+    let square = fn(x: int) -> int {
+        return x * x
+    }
+    print(square(9))
+
+    // Contextual parameter & return type inference (Discord SDK callback ergonomics!)
+    let msg = run_cb(fn(name) {
+        return f"Hello, {name}!"
+    }, "Kurumi")
+    print(msg)
+
+    // Unit-returning callback with inferred parameter type
+    on_event(fn(n) {
+        print(f"event:{n}")
+    })
+}
+"#;
+    let expected = "81\nHello, Kurumi!\nevent:7\nevent:42\n";
+    p.compare(source, 0, expected.as_bytes(), "");
+}
+
+#[test]
+fn discord_sdk_package_callbacks_builders_and_stateful_components() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ws_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let status = Command::new("cargo")
+        .current_dir(ws_root)
+        .args(["build", "-p", "kurumi-discord-bridge"])
+        .status()
+        .unwrap();
+    assert!(status.success(), "failed to build kurumi-discord-bridge");
+
+    let lib_path = ws_root
+        .join("target/debug/libkurumi_discord_bridge.so")
+        .to_string_lossy()
+        .replace('\\', "/");
+
+    let p = Project::new("discord-pkg-bot");
+    fs::create_dir_all(p.0.join("discord")).unwrap();
+    fs::create_dir_all(p.0.join("commands")).unwrap();
+    fs::create_dir_all(p.0.join("events")).unwrap();
+
+    for f in ["models.krm", "builders.krm", "client.krm"] {
+        fs::copy(
+            ws_root.join("packages/discord/src/discord").join(f),
+            p.0.join("discord").join(f),
+        )
+        .unwrap();
+    }
+    let ex = ws_root.join("packages/discord/examples/multi_file_bot");
+    fs::copy(ex.join("index.krm"), p.0.join("index.krm")).unwrap();
+    fs::copy(ex.join("commands/help.krm"), p.0.join("commands/help.krm")).unwrap();
+    fs::copy(
+        ex.join("commands/moderation.krm"),
+        p.0.join("commands/moderation.krm"),
+    )
+    .unwrap();
+    fs::copy(ex.join("events/ready.krm"), p.0.join("events/ready.krm")).unwrap();
+
+    let build = p.cli(&["build", "index.krm"]);
+    assert!(build.status.success(), "{build:?}");
+    let out = Command::new(p.0.join("index"))
+        .arg(&lib_path)
+        .env_remove("DISCORD_LIVE")
+        .env_remove("DISCORD_TOKEN")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let expected = concat!(
+        "[sync] 3 commands\n",
+        "[panel] mock-msg-1\n",
+        "[mod] kick=1\n",
+        "[state:deny] unauthorized_user\n",
+        "[ready] ExampleBot online (id=999000111222333444, app=888000111222333444)\n",
+        "[/ping] -> Kurumi: Pong! by Niri\n",
+        "[/help] served Niri\n",
+        "[/kick] target=5009 reason=spam\n",
+        "[component] ticket_open by Niri (tier=vip)\n",
+        "[msg #222333444555666777] hello sdk -> mock-msg-3\n",
+        "[dispatched] 6\n",
+        "[state:swept] 1\n",
+        "[shutdown] clean\n",
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}
+
+#[test]
+fn capturing_closures_escaping_nested_gc_and_mutable_rejection() {
+    let p = Project::new("capturing-closures");
+    let source = r#"fn plain_handler(arg: str) -> str {
+    return f"plain:{arg}"
+}
+
+fn make_greeter(prefix: str, version: int) -> fn(str) -> str {
+    let banner = f"[{prefix} v{version}]"
+    return fn(who) {
+        return f"{banner} Hello, {who}!"
+    }
+}
+
+fn make_curried(a: int) -> fn(int) -> fn(int) -> int {
+    return fn(b) {
+        return fn(c) {
+            return a * 100 + b * 10 + c
+        }
+    }
+}
+
+struct Route {
+    name: str,
+    run: fn(str) -> str,
+}
+
+fn main() {
+    // 1. Escaping closure capturing GC-managed string + int
+    let greet = make_greeter("Kurumi", 2)
+    // Allocate many temporary strings to exercise GC while closure holds `banner`.
+    var i = 0
+    while i < 400 {
+        let tmp = f"churn-{i}-payload"
+        i += 1
+    }
+    print(greet("Niri"))
+
+    // 2. Nested escaping closures (grandparent + parent captures)
+    let f1 = make_curried(4)
+    let f2 = f1(2)
+    print(f2(7))
+
+    // 3. Interop: plain function + capturing closure in same Map and Struct
+    let tag = "BOT"
+    var routes: Map<str, fn(str) -> str> = Map()
+    routes.insert("plain", plain_handler)
+    routes.insert("closure", fn(x) {
+        return f"{tag}:{x}"
+    })
+    if let Some(r1) = routes.get("plain") {
+        print(r1("ok"))
+    }
+    if let Some(r2) = routes.get("closure") {
+        print(r2("Pong!"))
+    }
+    let route = Route(name: "greet", run: greet)
+    let run_it = route.run
+    print(run_it("Melis"))
+}
+"#;
+    let expected = concat!(
+        "[Kurumi v2] Hello, Niri!\n",
+        "427\n",
+        "plain:ok\n",
+        "BOT:Pong!\n",
+        "[Kurumi v2] Hello, Melis!\n",
+    );
+    p.compare(source, 0, expected.as_bytes(), "");
+
+    // Negative test: capturing mutable `var` variable must be rejected with K1005.
+    let bad = r#"fn main() {
+    var count = 0
+    let f = fn() -> int {
+        return count
+    }
+    print(f())
+}
+"#;
+    fs::write(p.0.join("bad_mut_cap.krm"), bad).unwrap();
+    let check = p.cli(&["check", "bad_mut_cap.krm"]);
+    assert!(!check.status.success(), "expected mutable capture error");
+    assert!(
+        String::from_utf8_lossy(&check.stderr).contains("K1005"),
+        "{check:?}"
+    );
+}
+
+#[test]
+fn cooperative_task_scheduler_timers_and_cancellation() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ws_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let p = Project::new("coop-scheduler");
+    fs::copy(
+        ws_root.join("packages/async/src/task.krm"),
+        p.0.join("task.krm"),
+    )
+    .unwrap();
+    let main_src = r#"import task.Scheduler
+
+fn main() {
+    let sched = Scheduler.new(16)
+    let slow_label = "task-slow-40ms"
+    let fast_label = "task-fast-10ms"
+    let cancel_label = "task-cancelled"
+
+    let t1 = expect(sched.spawn_after(40, fn() {
+        print(f"done:{slow_label}")
+    }), "spawn t1")
+    let t2 = expect(sched.spawn_after(10, fn() {
+        print(f"done:{fast_label}")
+    }), "spawn t2")
+    let t3 = expect(sched.spawn_after(20, fn() {
+        print(f"done:{cancel_label}")
+    }), "spawn t3")
+
+    print(f"cancelled:{sched.cancel(t3)}")
+    let completed = sched.run_all()
+    print(f"completed:{completed}")
+}
+"#;
+    fs::write(p.0.join("main.krm"), main_src).unwrap();
+    let build = p.cli(&["build", "main.krm"]);
+    assert!(build.status.success(), "{build:?}");
+    let out = Command::new(p.0.join("main")).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let expected = concat!(
+        "cancelled:true\n",
+        "done:task-fast-10ms\n",
+        "done:task-slow-40ms\n",
+        "completed:2\n",
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}
+
+#[test]
+fn native_bytes_encoding_crypto_binary_fs_and_bridge_transfer() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ws_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let status = Command::new("cargo")
+        .current_dir(ws_root)
+        .args(["build", "-p", "kurumi-discord-bridge"])
+        .status()
+        .unwrap();
+    assert!(status.success(), "failed to build kurumi-discord-bridge");
+
+    let lib_path = ws_root
+        .join("target/debug/libkurumi_discord_bridge.so")
+        .to_string_lossy()
+        .replace('\\', "/");
+
+    let p = Project::new("native-bytes");
+    let bin_file = p.0.join("sample.bin").to_string_lossy().replace('\\', "/");
+    let source = format!(
+        r#"import std.bytes.empty
+import std.bytes.from_list
+import std.encoding.base64_encode
+import std.encoding.base64_decode
+import std.encoding.hex_encode
+import std.encoding.hex_decode
+import std.encoding.url_encode
+import std.encoding.url_decode
+import std.crypto.random.bytes as rand_bytes
+import std.fs.read_bytes
+import std.fs.write_bytes
+import std.bridge.open
+import std.bridge.close
+import std.bridge.call_bytes
+
+fn main() {{
+    let e = empty()
+    print(e.is_empty())
+    print(e.len())
+
+    let raw = expect(from_list([0, 255, 222, 173, 190, 239]), "from_list failed")
+    print(raw.len())
+    print(raw[0])
+    print(raw[1])
+    if let Some(v) = raw.get(2) {{
+        print(v)
+    }}
+    if let None = raw.get(99) {{
+        print("oob_none")
+    }}
+
+    let sliced = raw.slice(2, 6)
+    print(hex_encode(sliced))
+    let decoded_hex = expect(hex_decode("deadbeef"), "hex_decode failed")
+    print(sliced == decoded_hex)
+
+    // Invalid UTF-8 bytes must be rejected cleanly
+    if let Err(err) = raw.to_utf8() {{
+        print(f"bad_utf8:{{err.code}}")
+    }}
+
+    // Valid UTF-8 round-trip + concatenation
+    let b1 = "Kurumi ".to_bytes()
+    let b2 = "🦀".to_bytes()
+    let joined = b1 + b2
+    print(expect(joined.to_utf8(), "to_utf8 failed"))
+
+    // Base64 encode/decode + strict rejection of bad padding/trailing bits
+    let b64 = base64_encode(joined)
+    print(b64)
+    let back = expect(base64_decode(b64), "base64_decode failed")
+    print(back == joined)
+    if let Err(err) = base64_decode("AB==") {{
+        print(f"bad_b64_bits:{{err.code}}")
+    }}
+
+    // URL encode/decode
+    let enc = url_encode("hello world & ğü")
+    print(enc)
+    print(expect(url_decode(enc), "url_decode failed"))
+
+    // OS getrandom -> native Bytes
+    let rnd = expect(rand_bytes(16), "rand_bytes failed")
+    print(rnd.len())
+
+    // Binary file write & read round-trip (non-UTF-8 safe)
+    expect(write_bytes("{bin_file}", raw), "write_bytes failed")
+    let loaded = expect(read_bytes("{bin_file}"), "read_bytes failed")
+    print(loaded == raw)
+
+    // Direct Native Bridge -> Bytes transfer (zero hex overhead)
+    let lib = expect(open("{lib_path}"), "open bridge failed")
+    let from_rust = expect(call_bytes(lib, "raw_bytes_demo", 0, 171, ""), "call_bytes failed")
+    print(hex_encode(from_rust))
+    expect(close(lib), "close bridge failed")
+}}
+"#
+    );
+    let expected = concat!(
+        "true\n",
+        "0\n",
+        "6\n",
+        "0\n",
+        "255\n",
+        "222\n",
+        "oob_none\n",
+        "deadbeef\n",
+        "true\n",
+        "bad_utf8:4\n",
+        "Kurumi 🦀\n",
+        "S3VydW1pIPCfpoA=\n",
+        "true\n",
+        "bad_b64_bits:4\n",
+        "hello%20world%20%26%20%C4%9F%C3%BC\n",
+        "hello world & ğü\n",
+        "16\n",
+        "true\n",
+        "deadbeefab\n",
+    );
+    p.compare(&source, 0, expected.as_bytes(), "");
+}
+
+#[test]
+fn generic_closure_collection_utilities() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ws_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let p = Project::new("iter-utils");
+    fs::copy(
+        ws_root.join("packages/collections/src/iter.krm"),
+        p.0.join("iter.krm"),
+    )
+    .unwrap();
+    let main_src = r#"import iter.map
+import iter.filter
+import iter.fold
+import iter.find
+import iter.any
+import iter.all
+import iter.count
+import iter.take
+import iter.skip
+import iter.reverse
+
+fn main() {
+    let nums = [1, 2, 3, 4, 5, 6]
+    let scale = 10
+    let scaled = map(nums, fn(x: int) -> int { return x * scale })
+    let evens = filter(nums, fn(x: int) -> bool { return x % 2 == 0 })
+    let sum = fold(scaled, 0, fn(acc: int, x: int) -> int { return acc + x })
+    print(sum)
+    print(evens.len())
+    print(count(nums, fn(x: int) -> bool { return x > 3 }))
+    print(any(nums, fn(x: int) -> bool { return x == 5 }))
+    print(all(evens, fn(x: int) -> bool { return x % 2 == 0 }))
+    if let Some(found) = find(nums, fn(x: int) -> bool { return x * x == 16 }) {
+        print(found)
+    }
+
+    let tag = "item"
+    let labels = map(take(skip(reverse(nums), 1), 3), fn(n: int) -> str {
+        return f"{tag}:{n}"
+    })
+    print(labels.join(","))
+}
+"#;
+    fs::write(p.0.join("main.krm"), main_src).unwrap();
+    let build = p.cli(&["build", "main.krm"]);
+    assert!(build.status.success(), "{build:?}");
+    let out = Command::new(p.0.join("main")).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let expected = concat!(
+        "210\n",
+        "3\n",
+        "3\n",
+        "true\n",
+        "true\n",
+        "4\n",
+        "item:5,item:4,item:3\n",
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}
+
+#[test]
+fn packages_http_sdk_localhost_get_post_and_binary_bytes() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ws_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let status = Command::new("cargo")
+        .current_dir(ws_root)
+        .args(["build", "-p", "kurumi-http-bridge"])
+        .status()
+        .unwrap();
+    assert!(status.success(), "failed to build kurumi-http-bridge");
+
+    let lib_path = ws_root
+        .join("target/debug/libkurumi_http_bridge.so")
+        .to_string_lossy()
+        .replace('\\', "/");
+
+    // Ephemeral localhost HTTP server (zero internet dependency).
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        for _ in 0..3 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let first_line = req.lines().next().unwrap_or("");
+            if first_line.starts_with("GET /hello ") {
+                let body = r#"{"msg":"hello from localhost"}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            } else if first_line.starts_with("POST /echo ") {
+                let body = req.split("\r\n\r\n").nth(1).unwrap_or("");
+                let resp = format!(
+                    "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            } else if first_line.starts_with("GET /bin ") {
+                let raw: [u8; 4] = [0xDE, 0xAD, 0xBE, 0xEF];
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    raw.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&raw);
+            }
+        }
+    });
+
+    let p = Project::new("http-sdk");
+    fs::create_dir_all(p.0.join("http")).unwrap();
+    fs::copy(
+        ws_root.join("packages/http/src/http/client.krm"),
+        p.0.join("http/client.krm"),
+    )
+    .unwrap();
+    let main_src = format!(
+        r#"import http.client.HttpClient
+import std.encoding.hex_encode
+import std.json.get_str
+
+fn main() {{
+    let client = expect(HttpClient.open("{lib_path}", 5000), "open http bridge")
+    let r1 = expect(client.get("http://{addr}/hello"), "GET /hello failed")
+    print(f"get:{{r1.status}}:{{expect(get_str(r1.body, "msg"), "json msg")}}")
+
+    let r2 = expect(client.post_json("http://{addr}/echo", "{{\"ok\":\"kurumi\"}}"), "POST /echo failed")
+    print(f"post:{{r2.status}}:{{expect(get_str(r2.body, "ok"), "json ok")}}")
+
+    let bin = expect(client.get_bytes("http://{addr}/bin"), "GET /bin failed")
+    print(f"bin:{{bin.len()}}:{{hex_encode(bin)}}")
+
+    expect(client.close(), "close http bridge")
+}}
+"#
+    );
+    fs::write(p.0.join("main.krm"), main_src).unwrap();
+    let build = p.cli(&["build", "main.krm"]);
+    assert!(build.status.success(), "{build:?}");
+    let out = Command::new(p.0.join("main")).output().unwrap();
+    let _ = server.join();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let expected = concat!(
+        "get:200:hello from localhost\n",
+        "post:201:kurumi\n",
+        "bin:4:deadbeef\n",
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}
+
+#[test]
+fn manifest_package_manager_init_add_lock_discord_and_http() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ws_root = manifest_dir.parent().unwrap().parent().unwrap();
+    for pkg in ["kurumi-discord-bridge", "kurumi-http-bridge"] {
+        let st = Command::new("cargo")
+            .current_dir(ws_root)
+            .args(["build", "-p", pkg])
+            .status()
+            .unwrap();
+        assert!(st.success(), "failed to build {pkg}");
+    }
+    let discord_so = ws_root
+        .join("target/debug/libkurumi_discord_bridge.so")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let http_so = ws_root
+        .join("target/debug/libkurumi_http_bridge.so")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let discord_pkg = ws_root.join("packages/discord");
+    let http_pkg = ws_root.join("packages/http");
+
+    let p = Project::new("manifest-pkg-app");
+    let app_dir = p.0.join("my-bot");
+
+    // 1. kurumi init my-bot
+    let init = p.cli(&["init", app_dir.to_str().unwrap()]);
+    assert!(init.status.success(), "{init:?}");
+    assert!(app_dir.join("kurumi.toml").is_file());
+    assert!(app_dir.join("src/main.krm").is_file());
+
+    // 2. kurumi add discord --path ... && kurumi add http --path ...
+    for (name, path) in [("discord", &discord_pkg), ("http", &http_pkg)] {
+        let add = Command::new(env!("CARGO_BIN_EXE_kurumi"))
+            .current_dir(&app_dir)
+            .args(["add", name, "--path", path.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(add.status.success(), "{add:?}");
+    }
+    let lock = fs::read_to_string(app_dir.join("kurumi.lock")).unwrap();
+    assert!(lock.contains("name = \"discord\""), "{lock}");
+    assert!(lock.contains("name = \"http\""), "{lock}");
+    assert!(lock.contains("sha256 = \""), "{lock}");
+    assert!(lock.contains("native_abi = 1"), "{lock}");
+
+    // 3. Localhost HTTP server for the manifest-based app
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            let body = r#"{"status":"healthy"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    // 4. Write src/main.krm importing BOTH discord and http purely via kurumi.toml!
+    let main_src = format!(
+        r#"import discord.client.Client
+import http.client.HttpClient
+import std.json.get_str
+
+fn main() {{
+    let http_client = expect(HttpClient.open("{http_so}", 5000), "http open")
+    let resp = expect(http_client.get("http://{addr}/health"), "http get")
+    let health = expect(get_str(resp.body, "status"), "json status")
+    print(f"[http] {{resp.status}} {{health}}")
+    expect(http_client.close(), "http close")
+
+    let bot = expect(Client.connect_mock("{discord_so}"), "discord connect")
+    bot.command("ping", "Ping via manifest", fn(ctx) {{
+        let _ = expect(ctx.reply(f"Pong! ({{health}})"), "reply")
+        print(f"[discord] /ping -> Pong! ({{health}})")
+    }})
+    let _ = expect(bot.inject_mock("INTERACTION_CMD|901|tok|ping|111|5001|Niri|"), "inject")
+    let n = expect(bot.start_for(1), "dispatch")
+    print(f"[discord] dispatched={{n}}")
+    expect(bot.shutdown(), "shutdown")
+}}
+"#
+    );
+    fs::write(app_dir.join("src/main.krm"), main_src).unwrap();
+
+    // 5. kurumi build (with NO file argument — reads entry from kurumi.toml!)
+    let build = Command::new(env!("CARGO_BIN_EXE_kurumi"))
+        .current_dir(&app_dir)
+        .args(["build"])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+
+    let out = Command::new(app_dir.join("src/main")).output().unwrap();
+    let _ = server.join();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let expected = concat!(
+        "[http] 200 healthy\n",
+        "[discord] /ping -> Pong! (healthy)\n",
+        "[discord] dispatched=1\n",
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}
+
+#[test]
+fn const_expressions_cross_module_and_let_else_ergonomics() {
+    let p = Project::new("const-let-else");
+    fs::write(
+        p.0.join("cfg.krm"),
+        "pub const MAX_RETRIES: int = 3 + 2\npub const APP_NAME: str = \"Kurumi\" + \"/\" + \"Core\"\n",
+    )
+    .unwrap();
+    let main_src = r#"import cfg.MAX_RETRIES
+import cfg.APP_NAME
+
+const FACTOR: int = MAX_RETRIES * 10
+const RATIO: f64 = 1.5 * 2.0
+const ENABLED: bool = !false && true
+
+fn describe(opt: Option<str>, res: Result<int, str>) -> str {
+    let Some(name) = opt else {
+        return "missing-name"
+    }
+    let Ok(score) = res else {
+        return f"{name}:err"
+    }
+    return f"{name}:{score}"
+}
+
+fn main() {
+    print(f"{APP_NAME} retries={MAX_RETRIES} factor={FACTOR} ratio={RATIO} on={ENABLED}")
+    print(describe(Some("Niri"), Ok(99)))
+    print(describe(None, Ok(50)))
+    print(describe(Some("Melis"), Err("timeout")))
+
+    let items = [Some(10), Some(20), None, Some(30)]
+    var sum = 0
+    for item in items {
+        let Some(v) = item else {
+            break
+        }
+        sum += v
+    }
+    print(sum)
+}
+"#;
+    fs::write(p.0.join("main.krm"), main_src).unwrap();
+    let build = p.cli(&["build", "main.krm"]);
+    assert!(build.status.success(), "{build:?}");
+    let out = Command::new(p.0.join("main")).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let expected = concat!(
+        "Kurumi/Core retries=5 factor=50 ratio=3 on=true\n",
+        "Niri:99\n",
+        "missing-name\n",
+        "Melis:err\n",
+        "30\n",
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+
+    // Negative: non-diverging let-else must fail with K1009.
+    fs::write(
+        p.0.join("bad_let_else.krm"),
+        "fn main() {\n    let Some(x) = Some(1) else {\n        print(\"nope\")\n    }\n    print(x)\n}\n",
+    )
+    .unwrap();
+    let bad1 = p.cli(&["check", "bad_let_else.krm"]);
+    assert!(!bad1.status.success());
+    assert!(String::from_utf8_lossy(&bad1.stderr).contains("K1009"));
+
+    // Negative: runtime call in const must fail with K1001.
+    fs::write(
+        p.0.join("bad_const.krm"),
+        "fn f() -> int { return 1 }\nconst X: int = f()\nfn main() { print(X) }\n",
+    )
+    .unwrap();
+    let bad2 = p.cli(&["check", "bad_const.krm"]);
+    assert!(!bad2.status.success());
+    assert!(String::from_utf8_lossy(&bad2.stderr).contains("K1001"));
+}
+
+#[test]
+fn recursive_json_value_stringify_mutation_and_gc_stress() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ws_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let json_pkg = ws_root.join("packages/json");
+
+    let p = Project::new("recursive-json");
+    let app_dir = p.0.join("cfg-app");
+    let init = p.cli(&["init", app_dir.to_str().unwrap()]);
+    assert!(init.status.success(), "{init:?}");
+    let add = Command::new(env!("CARGO_BIN_EXE_kurumi"))
+        .current_dir(&app_dir)
+        .args(["add", "json", "--path", json_pkg.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(add.status.success(), "{add:?}");
+
+    let main_src = r#"import json.value.JsonValue
+import json.value.array_empty
+import json.value.arr_push
+import json.value.as_int
+import json.value.as_str
+import json.value.obj_get
+import json.value.obj_set
+import json.value.object_empty
+import json.value.stringify
+import std.json.is_valid
+
+fn main() {
+    let root = object_empty()
+    let _a = obj_set(root, "app", JsonValue.Str("Kurumi"))
+    let _b = obj_set(root, "port", JsonValue.Int(8080))
+    let _c = obj_set(root, "debug", JsonValue.Bool(false))
+
+    let tags = array_empty()
+    let _t1 = arr_push(tags, JsonValue.Str("native"))
+    let _t2 = arr_push(tags, JsonValue.Str("gc"))
+    let _t3 = arr_push(tags, JsonValue.Null)
+    let _d = obj_set(root, "tags", tags)
+
+    let nested = object_empty()
+    let _n1 = obj_set(nested, "ratio", JsonValue.Float(1.5))
+    let _e = obj_set(root, "meta", nested)
+
+    let serialized = stringify(root)
+    print(is_valid(serialized))
+
+    let Some(app_v) = obj_get(root, "app") else { return }
+    let Some(app_s) = as_str(app_v) else { return }
+    let Some(port_v) = obj_get(root, "port") else { return }
+    let Some(port_i) = as_int(port_v) else { return }
+    print(f"cfg:{app_s}:{port_i}")
+}
+"#;
+    fs::write(app_dir.join("src/main.krm"), main_src).unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_kurumi"))
+        .current_dir(&app_dir)
+        .args(["build"])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let out = Command::new(app_dir.join("src/main")).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "true\ncfg:Kurumi:8080\n"
+    );
+}
+
+#[test]
+fn native_compiler_async_await_concurrency_gc_and_cancellation() {
+    let p = Project::new("async-await");
+    let src = r#"import std.task.sleep
+import std.task.yield_now
+
+struct JobResult {
+    label: str,
+    value: int,
+}
+
+async fn delayed_job(ms: int, label: str, n: int) -> JobResult {
+    let prefix = f"job-{label}"
+    await sleep(ms)
+    print(f"done:{prefix}")
+    return JobResult(label: prefix, value: n * 2)
+}
+
+async fn gc_stress_worker(rounds: int, tag: str) -> str {
+    var acc = tag
+    var i = 0
+    while i < rounds {
+        var j = 0
+        while j < 40 {
+            let _tmp = f"garbage-{tag}-{i}-{j}-0123456789abcdef"
+            j += 1
+        }
+        await yield_now()
+        acc = f"{acc}."
+        i += 1
+    }
+    return acc
+}
+
+async fn fallible_step(ok: bool) -> Result<int, str> {
+    await yield_now()
+    if !ok {
+        return Err("async-err")
+    }
+    return Ok(40)
+}
+
+async fn fallible_caller(ok: bool) -> Result<int, str> {
+    let v = (await fallible_step(ok))?
+    return Ok(v + 2)
+}
+
+async fn main() {
+    // 1. Real non-blocking concurrency: slow (90ms) launched & awaited first,
+    // fast (15ms) must still complete and print first.
+    let slow = delayed_job(90, "slow", 10)
+    let fast = delayed_job(15, "fast", 5)
+    let r_slow = await slow
+    let r_fast = await fast
+    print(f"res:{r_slow.label}={r_slow.value},{r_fast.label}={r_fast.value}")
+
+    // 2. Concurrent GC stress across multiple yield_now() suspensions.
+    let g1 = gc_stress_worker(4, "A")
+    let g2 = gc_stress_worker(4, "B")
+    let s1 = await g1
+    let s2 = await g2
+    print(f"gc:{s1}|{s2}")
+
+    // 3. Result '?' propagation inside async fn.
+    if let Ok(v) = await fallible_caller(true) {
+        print(f"ok:{v}")
+    }
+    if let Err(e) = await fallible_caller(false) {
+        print(f"err:{e}")
+    }
+
+    // 4. Cancellation.
+    let victim = delayed_job(500, "victim", 1)
+    print(f"cancel:{victim.cancel()}:{victim.is_done()}")
+}
+"#;
+    fs::write(p.0.join("main.krm"), src).unwrap();
+    let build = p.cli(&["build", "main.krm"]);
+    assert!(build.status.success(), "{build:?}");
+    let out = Command::new(p.0.join("main")).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let expected = concat!(
+        "done:job-fast\n",
+        "done:job-slow\n",
+        "res:job-slow=20,job-fast=10\n",
+        "gc:A....|B....\n",
+        "ok:42\n",
+        "err:async-err\n",
+        "cancel:true:true\n",
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+
+    // 5. Awaiting a cancelled task fails cleanly at runtime without crashing.
+    let cancel_src = r#"import std.task.sleep
+
+async fn slow() -> int {
+    await sleep(500)
+    return 1
+}
+
+async fn main() {
+    let t = slow()
+    let _c = t.cancel()
+    let _v = await t
+}
+"#;
+    fs::write(p.0.join("cancel.krm"), cancel_src).unwrap();
+    let build2 = p.cli(&["build", "cancel.krm"]);
+    assert!(build2.status.success(), "{build2:?}");
+    let out2 = Command::new(p.0.join("cancel")).output().unwrap();
+    assert_ne!(out2.status.code(), Some(0), "{out2:?}");
+    assert!(
+        String::from_utf8_lossy(&out2.stderr).contains("awaited task was cancelled"),
+        "stderr: {}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
+
+    // 6. Negative compile-time test: await outside async fn is rejected with K1001.
+    let bad_src = r#"import std.task.sleep
+fn main() {
+    await sleep(1)
+}
+"#;
+    fs::write(p.0.join("bad.krm"), bad_src).unwrap();
+    let check_bad = p.cli(&["check", "bad.krm"]);
+    assert!(!check_bad.status.success());
+    assert!(
+        String::from_utf8_lossy(&check_bad.stderr).contains("K1001"),
+        "{check_bad:?}"
+    );
+}
+
+#[test]
+fn native_controlled_stack_exhaustion() {
+    let p = Project::new("stack-exhaustion");
+    // 1. Deep direct recursion
+    let direct_src = r#"fn dive(n: int) -> int {
+    return dive(n + 1)
+}
+fn main() {
+    print(dive(0))
+}
+"#;
+    // 2. Mutual recursion with aggregate return + large frame locals
+    let mutual_src = r#"struct BigFrame {
+    a: int, b: int, c: int, d: int,
+    e: int, f: int, g: int, h: int,
+    label: str,
+}
+fn ping(n: int) -> BigFrame {
+    let local = BigFrame(a: n, b: n + 1, c: n + 2, d: n + 3, e: n + 4, f: n + 5, g: n + 6, h: n + 7, label: "p")
+    return pong(local.a + 1)
+}
+fn pong(n: int) -> BigFrame {
+    let local = BigFrame(a: n, b: n + 1, c: n + 2, d: n + 3, e: n + 4, f: n + 5, g: n + 6, h: n + 7, label: "q")
+    return ping(local.b)
+}
+fn main() {
+    let r = ping(0)
+    print(r.label)
+}
+"#;
+    // 3. Generic + closure recursion
+    let generic_src = r#"fn gen_dive<T>(v: T, n: int, cb: fn(int) -> int) -> T {
+    if n < 0 {
+        return v
+    }
+    return gen_dive<T>(v, cb(n), cb)
+}
+fn main() {
+    let step = 1
+    let inc = fn(x: int) -> int {
+        return x + step
+    }
+    print(gen_dive<str>("ok", 0, inc))
+}
+"#;
+    for (name, src) in [
+        ("direct", direct_src),
+        ("mutual", mutual_src),
+        ("generic", generic_src),
+    ] {
+        let file = format!("{name}.krm");
+        fs::write(p.0.join(&file), src).unwrap();
+        let build = p.cli(&["build", &file]);
+        assert!(build.status.success(), "{name}: {build:?}");
+        let out = Command::new(p.0.join(name)).output().unwrap();
+        // Must exit cleanly via controlled runtime error (NO SIGSEGV / signal termination!).
+        assert!(
+            out.status.code().is_some(),
+            "{name} terminated by signal instead of controlled stack overflow: {out:?}"
+        );
+        assert_ne!(out.status.code(), Some(0), "{name}: {out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("stack overflow: call stack limit exceeded"),
+            "{name} stderr: {stderr}"
+        );
+    }
+
+    // 4. Low stack limit (512 KiB via ulimit -s) must still fail cleanly with zero SIGSEGV.
+    let bin = p.0.join("direct");
+    let low_stk = Command::new("sh")
+        .args(["-c", &format!("ulimit -s 512 && '{}'", bin.display())])
+        .output()
+        .unwrap();
+    assert!(
+        low_stk.status.code().is_some(),
+        "low-stack terminated by signal: {low_stk:?}"
+    );
+    assert_ne!(low_stk.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&low_stk.stderr)
+            .contains("stack overflow: call stack limit exceeded"),
+        "low-stack stderr: {}",
+        String::from_utf8_lossy(&low_stk.stderr)
+    );
+}
+
+#[test]
+fn native_linked_gc_heap_asan_ubsan_clean() {
+    let p = Project::new("asan-gc-heap");
+    let src = r#"import std.task.yield_now
+import std.bytes.from_str
+import std.encoding.base64_encode
+
+async fn worker(prefix: str, count: int) -> str {
+    var m: Map<str, int> = Map()
+    var i = 0
+    while i < count {
+        m.insert(f"{prefix}-{i}", i)
+        i += 1
+    }
+    await yield_now()
+    let b = from_str(f"{prefix}:{m.len()}")
+    return base64_encode(b)
+}
+
+async fn main() {
+    let tag = "asan"
+    let make_cb = fn(suffix: str) -> fn() -> str {
+        return fn() -> str {
+            return f"{tag}-{suffix}"
+        }
+    }
+    let cb = make_cb("ok")
+    let t1 = worker("alpha", 64)
+    let t2 = worker("beta", 64)
+    let r1 = await t1
+    let r2 = await t2
+    print(f"{cb()}:{r1}:{r2}")
+}
+"#;
+    fs::write(p.0.join("main.krm"), src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_kurumi"))
+        .current_dir(&p.0)
+        .env("KURUMI_SANITIZE", "1")
+        .args(["run", "main.krm"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "asan-ok:YWxwaGE6NjQ=:YmV0YTo2NA==\n"
+    );
+}
+
+#[test]
+fn native_recursive_json_parse_pretty_unicode_and_cycle_guard() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ws_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let json_pkg = ws_root.join("packages/json");
+    let p = Project::new("json-full-parser");
+    let app_dir = p.0.join("app");
+
+    let init = Command::new(env!("CARGO_BIN_EXE_kurumi"))
+        .args(["init", app_dir.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "{init:?}");
+    let add = Command::new(env!("CARGO_BIN_EXE_kurumi"))
+        .current_dir(&app_dir)
+        .args(["add", "json", "--path", json_pkg.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(add.status.success(), "{add:?}");
+
+    let main_src = r#"import json.value.JsonValue
+import json.value.array_empty
+import json.value.arr_push
+import json.value.as_bool
+import json.value.as_float
+import json.value.as_int
+import json.value.as_str
+import json.value.get_path
+import json.value.parse
+import json.value.pretty
+import json.value.stringify_checked
+
+fn main() {
+    let raw = "{\"name\":\"Kurumi \\uD83E\\uDD80\",\"id\":9007199254740993,\"nested\":{\"ok\":true,\"ratio\":2.5,\"dup\":1,\"dup\":2},\"arr\":[10,null,\"hi\\n\"]}"
+    let parsed = expect(parse(raw), "valid JSON failed")
+    let Some(name_v) = get_path(parsed, ["name"]) else { return }
+    let Some(name_s) = as_str(name_v) else { return }
+    let Some(id_v) = get_path(parsed, ["id"]) else { return }
+    let Some(id_n) = as_int(id_v) else { return }
+    let Some(ok_v) = get_path(parsed, ["nested", "ok"]) else { return }
+    let Some(ok_b) = as_bool(ok_v) else { return }
+    let Some(ratio_v) = get_path(parsed, ["nested", "ratio"]) else { return }
+    let Some(ratio_f) = as_float(ratio_v) else { return }
+    let Some(dup_v) = get_path(parsed, ["nested", "dup"]) else { return }
+    let Some(dup_n) = as_int(dup_v) else { return }
+    print(f"parsed:{name_s}:{id_n}:{ok_b}:{ratio_f}:{dup_n}")
+
+    // Round-trip via pretty() -> parse()
+    let pretty_s = expect(pretty(parsed, 2), "pretty failed")
+    let reparsed = expect(parse(pretty_s), "reparse pretty failed")
+    let Some(re_id) = get_path(reparsed, ["id"]) else { return }
+    if let Some(n2) = as_int(re_id) {
+        print(f"roundtrip:{n2}")
+    }
+
+    // Invalid JSON with line/col error
+    if let Err(err) = parse("{\n  \"a\": 01\n}") {
+        print(f"bad_num:L{err.line}:C{err.col}")
+    }
+    if let Err(err) = parse("\"\\uD800\"") {
+        print(f"bad_surrogate:{err.line}")
+    }
+
+    // Cyclic JsonValue must be stopped cleanly by stringify_checked depth guard
+    let cyc = array_empty()
+    let _p = arr_push(cyc, cyc)
+    if let Err(err) = stringify_checked(cyc) {
+        let has64 = err.message.contains("64")
+        print(f"cycle_guard:{has64}")
+    }
+}
+"#;
+    fs::write(app_dir.join("src/main.krm"), main_src).unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_kurumi"))
+        .current_dir(&app_dir)
+        .args(["build"])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let out = Command::new(app_dir.join("src/main")).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let expected = concat!(
+        "parsed:Kurumi 🦀:9007199254740993:true:2.5:2\n",
+        "roundtrip:9007199254740993\n",
+        "bad_num:L2:C9\n",
+        "bad_surrogate:1\n",
+        "cycle_guard:true\n",
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}
+
+#[test]
+fn cli_package_manager_tree_remove_clean_test_and_json_diagnostics() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ws_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let json_pkg = ws_root.join("packages/json");
+    let p = Project::new("pkg-cli-full");
+    let app_dir = p.0.join("app");
+    let kurumi = env!("CARGO_BIN_EXE_kurumi");
+
+    assert!(
+        Command::new(kurumi)
+            .args(["init", app_dir.to_str().unwrap()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(kurumi)
+            .current_dir(&app_dir)
+            .args(["add", "json", "--path", json_pkg.to_str().unwrap()])
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    // kurumi tree
+    let tree = Command::new(kurumi)
+        .current_dir(&app_dir)
+        .args(["tree"])
+        .output()
+        .unwrap();
+    assert!(tree.status.success(), "{tree:?}");
+    let tree_out = String::from_utf8_lossy(&tree.stdout);
+    assert!(tree_out.contains("json v0.1.0"), "{tree_out}");
+
+    // kurumi build + kurumi clean
+    assert!(
+        Command::new(kurumi)
+            .current_dir(&app_dir)
+            .args(["build"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(app_dir.join("src/main").is_file());
+    let clean = Command::new(kurumi)
+        .current_dir(&app_dir)
+        .args(["clean"])
+        .output()
+        .unwrap();
+    assert!(clean.status.success(), "{clean:?}");
+    assert!(!app_dir.join("src/main").exists());
+
+    // kurumi test discovery
+    fs::create_dir_all(app_dir.join("tests")).unwrap();
+    fs::write(
+        app_dir.join("tests/math_test.krm"),
+        "fn main() {\n    if 2 + 2 != 4 {\n        let _ = expect(int(\"bad\"), \"math\")\n    }\n}\n",
+    )
+    .unwrap();
+    let test_run = Command::new(kurumi)
+        .current_dir(&app_dir)
+        .args(["test"])
+        .output()
+        .unwrap();
+    assert!(test_run.status.success(), "{test_run:?}");
+    assert!(
+        String::from_utf8_lossy(&test_run.stdout).contains("1 passed; 0 failed"),
+        "{test_run:?}"
+    );
+
+    // kurumi remove
+    let rem = Command::new(kurumi)
+        .current_dir(&app_dir)
+        .args(["remove", "json"])
+        .output()
+        .unwrap();
+    assert!(rem.status.success(), "{rem:?}");
+    let lock = fs::read_to_string(app_dir.join("kurumi.lock")).unwrap();
+    assert!(!lock.contains("name = \"json\""), "{lock}");
+
+    // kurumi check --format=json
+    let bad = app_dir.join("bad.krm");
+    fs::write(&bad, "fn main() {\n    let x: int = \"oops\"\n}\n").unwrap();
+    let diag = Command::new(kurumi)
+        .current_dir(&app_dir)
+        .args(["check", "--format=json", "bad.krm"])
+        .output()
+        .unwrap();
+    assert_eq!(diag.status.code(), Some(1));
+    let diag_json = String::from_utf8_lossy(&diag.stdout);
+    assert!(
+        diag_json.contains("\"code\":\"K1001\"") && diag_json.contains("\"line\":2"),
+        "{diag_json}"
+    );
+}
+
+#[test]
+fn native_kurumi_http_rest_server_end_to_end() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpStream;
+    use std::process::Stdio;
+
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ws_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let status = Command::new("cargo")
+        .current_dir(ws_root)
+        .args(["build", "-p", "kurumi-http-bridge"])
+        .status()
+        .unwrap();
+    assert!(status.success(), "failed to build kurumi-http-bridge");
+
+    let lib_path = ws_root
+        .join("target/debug/libkurumi_http_bridge.so")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let http_pkg = ws_root.join("packages/http");
+    let p = Project::new("kurumi-http-server");
+    let app_dir = p.0.join("api");
+    let kurumi = env!("CARGO_BIN_EXE_kurumi");
+
+    assert!(
+        Command::new(kurumi)
+            .args(["init", app_dir.to_str().unwrap()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(kurumi)
+            .current_dir(&app_dir)
+            .args(["add", "http", "--path", http_pkg.to_str().unwrap()])
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let main_src = format!(
+        r#"import http.server.HttpRequest
+import http.server.HttpResponse
+import http.server.HttpServer
+
+fn main() {{
+    let prefix = "kurumi-api"
+    let srv = expect(HttpServer.bind("{lib_path}", 0), "bind failed")
+
+    srv.get("/users/:id", fn(req: HttpRequest) -> HttpResponse {{
+        let uid = unwrap_or(req.params.get("id"), "unknown")
+        return HttpResponse.json(200, f"{{{{\"service\":\"{{prefix}}\",\"user\":\"{{uid}}\",\"q\":\"{{req.query}}\"}}}}")
+    }})
+
+    srv.post("/echo", fn(req: HttpRequest) -> HttpResponse {{
+        return HttpResponse.text(201, f"echo:{{req.body}}")
+    }})
+
+    print(f"PORT:{{srv.port}}")
+    expect(flush(), "flush failed")
+
+    var served = 0
+    while served < 3 {{
+        let got = expect(srv.serve_once(5000), "serve_once failed")
+        if got {{
+            served += 1
+        }}
+    }}
+    expect(srv.close(), "close failed")
+    print("SHUTDOWN:ok")
+}}
+"#
+    );
+    fs::write(app_dir.join("src/main.krm"), main_src).unwrap();
+    let build = Command::new(kurumi)
+        .current_dir(&app_dir)
+        .args(["build"])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+
+    let mut child = Command::new(app_dir.join("src/main"))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut port_line = String::new();
+    reader.read_line(&mut port_line).unwrap();
+    let port: u16 = port_line
+        .trim()
+        .strip_prefix("PORT:")
+        .expect("missing PORT line")
+        .parse()
+        .unwrap();
+
+    let send_raw = |req: &str| -> String {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.write_all(req.as_bytes()).unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        out
+    };
+
+    // 1. GET /users/42?role=admin -> Kurumi closure route with path param + query + captured prefix
+    let r1 = send_raw("GET /users/42?role=admin HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(r1.contains("200 OK"), "{r1}");
+    assert!(
+        r1.contains("{\"service\":\"kurumi-api\",\"user\":\"42\",\"q\":\"role=admin\"}"),
+        "{r1}"
+    );
+
+    // 2. POST /echo
+    let r2 = send_raw("POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\nhello");
+    assert!(r2.contains("201 Created"), "{r2}");
+    assert!(r2.contains("echo:hello"), "{r2}");
+
+    // 3. Unknown route -> 404 Not Found
+    let r3 = send_raw("GET /missing HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(r3.contains("404 Not Found"), "{r3}");
+
+    let mut shutdown_line = String::new();
+    reader.read_line(&mut shutdown_line).unwrap();
+    assert_eq!(shutdown_line.trim(), "SHUTDOWN:ok");
+    let exit = child.wait().unwrap();
+    assert_eq!(exit.code(), Some(0));
+}
+
+#[test]
+fn native_sqlite_parameterized_student_records_app() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ws_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let status = Command::new("cargo")
+        .current_dir(ws_root)
+        .args(["build", "-p", "kurumi-sqlite-bridge"])
+        .status()
+        .unwrap();
+    assert!(status.success(), "failed to build kurumi-sqlite-bridge");
+
+    let lib_path = ws_root
+        .join("target/debug/libkurumi_sqlite_bridge.so")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let sqlite_pkg = ws_root.join("packages/sqlite");
+    let json_pkg = ws_root.join("packages/json");
+    let p = Project::new("sqlite-students");
+    let app_dir = p.0.join("students");
+    let db_path = p.0.join("records.db").to_string_lossy().replace('\\', "/");
+    let kurumi = env!("CARGO_BIN_EXE_kurumi");
+
+    assert!(
+        Command::new(kurumi)
+            .args(["init", app_dir.to_str().unwrap()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(kurumi)
+            .current_dir(&app_dir)
+            .args(["add", "sqlite", "--path", sqlite_pkg.to_str().unwrap()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(kurumi)
+            .current_dir(&app_dir)
+            .args(["add", "json", "--path", json_pkg.to_str().unwrap()])
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let main_src = format!(
+        r#"import sqlite.db.Database
+import json.value.as_array
+import json.value.as_int
+import json.value.as_str
+import json.value.obj_get
+import json.value.parse
+
+fn main() {{
+    let db = expect(Database.open("{lib_path}", "{db_path}"), "open db")
+    let _c = expect(db.exec("CREATE TABLE students (id INTEGER PRIMARY KEY, name TEXT NOT NULL, score INTEGER NOT NULL)", "[]"), "create table")
+
+    let _i1 = expect(db.exec("INSERT INTO students (name, score) VALUES (?, ?)", "[\"Niri\", 95]"), "insert 1")
+    // Parameterized binding neutralizes SQL injection payload completely:
+    let _i2 = expect(db.exec("INSERT INTO students (name, score) VALUES (?, ?)", "[\"Bobby'); DROP TABLE students;--\", 88]"), "insert 2")
+
+    // Transaction rollback test
+    let _b = expect(db.begin(), "begin")
+    let _i3 = expect(db.exec("INSERT INTO students (name, score) VALUES (?, ?)", "[\"Ghost\", 10]"), "insert 3")
+    let _rb = expect(db.rollback(), "rollback")
+
+    let rows_json = expect(db.query_json("SELECT name, score FROM students WHERE score >= ? ORDER BY score DESC", "[80]"), "select")
+    let parsed = expect(parse(rows_json), "parse rows")
+    let Some(rows) = as_array(parsed) else {{ return }}
+    print(f"count:{{rows.len()}}")
+    for row in rows {{
+        let Some(nv) = obj_get(row, "name") else {{ continue }}
+        let Some(sv) = obj_get(row, "score") else {{ continue }}
+        let Some(name) = as_str(nv) else {{ continue }}
+        let Some(score) = as_int(sv) else {{ continue }}
+        print(f"row:{{name}}={{score}}")
+    }}
+    expect(db.close(), "close db")
+}}
+"#
+    );
+    fs::write(app_dir.join("src/main.krm"), main_src).unwrap();
+    let build = Command::new(kurumi)
+        .current_dir(&app_dir)
+        .args(["build"])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let out = Command::new(app_dir.join("src/main")).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let expected = concat!(
+        "count:2\n",
+        "row:Niri=95\n",
+        "row:Bobby'); DROP TABLE students;--=88\n",
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}
+
+#[test]
+fn native_expression_based_if_else() {
+    let p = Project::new("if-expr");
+    let src = r#"fn grade(score: int) -> str {
+    return if score >= 90 { "A" } else if score >= 80 { "B" } else { "C" }
+}
+
+fn main() {
+    let a = if 10 > 3 { 100 } else { 200 }
+    let b = if false { 1 } else { 2 }
+    print(f"{a}:{b}:{grade(95)}:{grade(85)}:{grade(50)}")
+}
+"#;
+    fs::write(p.0.join("main.krm"), src).unwrap();
+    let out = p.cli(&["run", "main.krm"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "100:2:A:B:C\n");
+}
+
+#[test]
+fn native_async_awaited_task_yields_to_its_sibling_before_resuming() {
+    let p = Project::new("async-turn");
+    p.compare(
+        r#"import std.task.yield_now
+
+async fn first() {
+    print("first")
+    await yield_now()
+    print("resumed")
+}
+
+async fn sibling() {
+    print("sibling")
+}
+
+async fn main() {
+    let a = first()
+    let b = sibling()
+    await a
+    await b
+}
+"#,
+        0,
+        b"first\nsibling\nresumed\n",
+        "",
+    );
 }

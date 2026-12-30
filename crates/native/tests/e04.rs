@@ -46,6 +46,7 @@ fn internal_abi_and_abort_boundary() {
                 "panic.o",
                 "libkurumi.a",
                 "-static-libgcc",
+                "-lm",
                 "-o",
                 "app",
             ])

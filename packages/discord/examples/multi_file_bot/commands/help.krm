@@ -1,0 +1,9 @@
+import discord.models.CommandContext
+
+pub fn handle_help(ctx: CommandContext) {
+    let _ = expect(
+        ctx.reply_ephemeral("Commands: /ping, /help, /echo, /kick (mod)"),
+        "help reply failed"
+    )
+    print(f"[/help] served {ctx.user.username}")
+}

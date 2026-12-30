@@ -1,0 +1,6 @@
+[package]
+name = "json"
+version = "0.1.0-alpha.1"
+edition = "2026"
+license = "MIT OR Apache-2.0"
+description = "Recursive type-safe JsonValue data model for Kurumi"

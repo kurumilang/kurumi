@@ -1,8 +1,8 @@
 //! Typed, non-SSA control flow. Calls and checked operations have an implicit
 //! failure exit: propagate the status without committing the destination.
 use crate::{
-    Analysis, Ast, CompileError, Kind, Layout, LayoutKind, NodeId, Semantics, Span, Symbol, Syntax,
-    Type,
+    Analysis, Ast, CompileError, Kind, Layout, LayoutKind, MathConst, MathFn, NodeId, Semantics,
+    Span, StdFn, Symbol, Syntax, Type,
 };
 
 const MAX_BRANCH_CLEARS: usize = 65_536;
@@ -18,11 +18,16 @@ pub struct Program {
     pub layouts: Vec<Layout>,
     pub functions: Vec<Function>,
     pub entry: usize,
+    pub async_entry: bool,
 }
 
 #[derive(Debug)]
 pub struct Function {
     // Parameters occupy the first arity locals.
+    // For closures (`is_closure == true`), local 0 is the GC-managed environment pointer.
+    // For async poll state machines (`is_async_poll == true`), local 0 is the GC-managed Task<R> pointer.
+    pub is_closure: bool,
+    pub is_async_poll: bool,
     pub arity: usize,
     pub result: Type,
     pub locals: Vec<Type>,
@@ -40,6 +45,7 @@ pub enum Exit {
     Jump(BlockId),
     Branch(Local, BlockId, BlockId),
     Return(Option<Local>),
+    Fail(Local, Span),
 }
 
 #[derive(Debug)]
@@ -54,9 +60,24 @@ pub enum Op {
     Unit,
     Construct(Vec<Local>),
     Option(Option<Local>),
-    Result { error: bool, payload: Local },
+    Result {
+        error: bool,
+        payload: Local,
+    },
     Tag(Local),
-    ResultPayload { source: Local, error: bool },
+    ResultPayload {
+        source: Local,
+        error: bool,
+    },
+    Enum {
+        tag: usize,
+        payload: Option<Local>,
+    },
+    EnumTag(Local),
+    EnumPayload {
+        source: Local,
+        tag: usize,
+    },
     Propagate(Local),
     Payload(Local),
     // Last use of an earlier operand on an arm that returns from the function.
@@ -65,13 +86,125 @@ pub enum Op {
     // Keep the old aggregate live until this non-collecting commit.
     Replace(Local),
     Int(i64),
+    Float(u64),
     Bool(bool),
     Str(String),
     Copy(Local),
     Unary(Kind, Local),
     Binary(Kind, Local, Local),
+    FnRef(usize),
+    Closure(usize, Vec<Local>),
+    ClosureLoad {
+        env: Local,
+        scalar_off: usize,
+        managed_off: usize,
+    },
     Call(usize, Vec<Local>),
+    CallIndirect(Local, Vec<Local>),
     Print(Local),
+    Write(Local),
+    Flush,
+    ReadLine,
+    Input(Option<Local>),
+    ToStr(Local),
+    ParseInt(Local),
+    ToInt(Local),
+    IntToFloat(Local),
+    ParseFloat(Local),
+    ToFloat(Local),
+    FloatToInt(Local),
+    MathUnary(MathFn, Local),
+    MathBinary(MathFn, Local, Local),
+    ListNew,
+    ListLen(Local),
+    ListGet(Local, Local),
+    ListGetOpt(Local, Local),
+    ListSet(Local, Local, Local),
+    ListPush(Local, Local),
+    ListPop(Local),
+    ListInsert(Local, Local, Local),
+    ListRemove(Local, Local),
+    ListClear(Local),
+    ListContains(Local, Local),
+    ListJoin(Local, Local),
+    MapNew,
+    MapLen(Local),
+    MapClear(Local),
+    MapContains(Local, Local),
+    MapInsert(Local, Local, Option<Local>),
+    MapGet(Local, Local),
+    MapRemove(Local, Local),
+    MapKeys(Local),
+    StrLen(Local),
+    StrByteLen(Local),
+    StrContains(Local, Local),
+    StrStartsWith(Local, Local),
+    StrEndsWith(Local, Local),
+    StrTrim(Local),
+    StrTrimStart(Local),
+    StrTrimEnd(Local),
+    StrToUpper(Local),
+    StrToLower(Local),
+    StrSplit(Local, Local),
+    StrReplace(Local, Local, Local),
+    StrRepeat(Local, Local),
+    StrFind(Local, Local),
+    StrSubstring(Local, Local, Local),
+    StdCall(StdFn, Vec<Local>),
+    TaskNew {
+        poll_fn: usize,
+        frame_s: usize,
+        frame_m: usize,
+        res_s: usize,
+        res_m: usize,
+        args: Vec<Local>,
+    },
+    TaskState(Local),
+    TaskSave {
+        task: Local,
+        state: usize,
+        child: Local,
+        locals: Vec<(Local, usize, usize)>,
+    },
+    TaskLoadLocal {
+        task: Local,
+        scalar_off: usize,
+        managed_off: usize,
+    },
+    TaskChild(Local),
+    TaskPollChild(Local),
+    TaskTakeResult(Local),
+    TaskComplete {
+        task: Local,
+        value: Option<Local>,
+    },
+    TaskCancel(Local),
+    TaskIsDone(Local),
+}
+
+pub(crate) fn unescape_literal(raw: &str) -> String {
+    let inner = raw
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(raw);
+    let mut chars = inner.chars();
+    let mut s = String::new();
+    while let Some(c) = chars.next() {
+        s.push(if c == '\\' {
+            match chars.next() {
+                Some('n') => '\n',
+                Some('r') => '\r',
+                Some('t') => '\t',
+                Some('0') => '\0',
+                Some(c @ ('\\' | '"')) => c,
+                Some(other) => other,
+                None => '\\',
+            }
+        } else {
+            c
+        });
+    }
+    s
 }
 
 pub fn lower(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
@@ -92,36 +225,295 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
     let text = analysis.text.ok_or_else(|| invalid("missing source"))?;
     let ast = &analysis.ast;
     let mut indices = vec![None; ast.nodes.len()];
-    let declarations = ast
-        .roots
-        .iter()
-        .copied()
-        .filter(|&id| matches!(ast.nodes[id].syntax, Syntax::Function { .. }));
-    for (i, id) in declarations.clone().enumerate() {
+    let mut declarations: Vec<(NodeId, bool)> = Vec::new();
+    for &id in &ast.roots {
+        match &ast.nodes[id].syntax {
+            Syntax::Function { type_params, .. } if type_params.is_empty() => {
+                declarations.push((id, true))
+            }
+            Syntax::Impl { methods, .. } => {
+                for &mid in methods {
+                    declarations.push((mid, false));
+                }
+            }
+            _ => {}
+        }
+    }
+    let mono_base = declarations.len();
+    let lambda_base = mono_base + facts.mono_instances.len();
+    let poll_base = lambda_base + facts.lambdas.len();
+    for (i, &(id, _)) in declarations.iter().enumerate() {
         indices[id] = Some(i);
     }
+    for (i, &lid) in facts.lambdas.iter().enumerate() {
+        indices[lid] = Some(lambda_base + i);
+    }
     let mut entry = None;
-    let mut functions = Vec::with_capacity(ast.roots.len());
-    for (index, id) in declarations.enumerate() {
+    let mut async_entry = false;
+    let mut extra_poll_fns: Vec<Function> = Vec::new();
+    let mut functions =
+        Vec::with_capacity(declarations.len() + facts.mono_instances.len() + facts.lambdas.len());
+    for (index, (id, top_level)) in declarations.into_iter().enumerate() {
         let Syntax::Function {
-            name, params, body, ..
+            is_async,
+            name,
+            params,
+            body,
+            ..
         } = &ast.nodes[id].syntax
         else {
             return Err(invalid("expected function"));
         };
-        if &text[name.start..name.end] == "main" {
+        if top_level && &text[name.start..name.end] == "main" {
             entry = Some(index);
+            async_entry = *is_async;
         }
         let result = facts.types[id].ok_or_else(|| invalid("missing function type"))?;
+        if *is_async {
+            let Type::Task(task_layout_idx) = result else {
+                return Err(invalid("async function must have Task<R> return type"));
+            };
+            let inner_result = facts.layouts[task_layout_idx].fields[0].ty;
+            let [res_s, res_m] = inner_result.width(&facts.layouts);
+            let poll_fn_idx = poll_base + extra_poll_fns.len();
+
+            // Build the stackless poll state-machine function (`f$poll(task: Task<R>) -> int`).
+            let mut pb = Builder {
+                text,
+                ast,
+                facts,
+                indices: &mut indices,
+                pending: Vec::new(),
+                loops: Vec::new(),
+                cleanup_words: 0,
+                current: 0,
+                mono_base,
+                mono_spec: None,
+                async_result: Some(inner_result),
+                async_propagate_slot: None,
+                async_resumes: Vec::new(),
+                function: Function {
+                    is_closure: false,
+                    is_async_poll: true,
+                    arity: 1,
+                    result: Type::Int,
+                    locals: Vec::new(),
+                    blocks: vec![Block::default()],
+                },
+            };
+            let task_local = pb.local(result); // local 0: Task<R>
+            let mut param_tys = Vec::with_capacity(params.len());
+            let mut param_locals = Vec::with_capacity(params.len());
+            for &param in params {
+                let pty = pb.ty(param).map_err(invalid)?;
+                param_tys.push(pty);
+                let slot = pb.local(pty);
+                pb.indices[param] = Some(slot);
+                param_locals.push((slot, pty));
+            }
+            if matches!(inner_result, Type::Result(_)) {
+                pb.async_propagate_slot = Some(pb.local(inner_result));
+            }
+            // Reserve block 0 for the state dispatcher; start user body at block 1.
+            let bb_start = pb.new_block();
+            pb.current = bb_start;
+            let mut p_s_off = 0usize;
+            let mut p_m_off = 0usize;
+            for &(slot, pty) in &param_locals {
+                let w = pty.width(&facts.layouts);
+                if w[0] > 0 || w[1] > 0 {
+                    pb.emit(
+                        slot,
+                        Op::TaskLoadLocal {
+                            task: task_local,
+                            scalar_off: p_s_off,
+                            managed_off: p_m_off,
+                        },
+                        *name,
+                    );
+                }
+                p_s_off += w[0];
+                p_m_off += w[1];
+            }
+            let fallthrough = pb.statements(*body);
+            if pb.cleanup_words > MAX_BRANCH_CLEARS {
+                return Err(CLEAR_LIMIT);
+            }
+            if fallthrough.map_err(invalid)? {
+                pb.finish_return(None, *name).map_err(invalid)?;
+            }
+
+            // Compute suspension frame layout for all locals in `1..saved_local_count`.
+            let saved_local_count = pb.function.locals.len();
+            let mut saved_locals: Vec<(Local, usize, usize)> = Vec::new();
+            let mut frame_s = 0usize;
+            let mut frame_m = 0usize;
+            for (l, ty) in pb
+                .function
+                .locals
+                .iter()
+                .enumerate()
+                .take(saved_local_count)
+                .skip(1)
+            {
+                let w = ty.width(&facts.layouts);
+                if w[0] > 0 || w[1] > 0 {
+                    saved_locals.push((l, frame_s, frame_m));
+                    frame_s += w[0];
+                    frame_m += w[1];
+                }
+            }
+
+            // Patch every Op::TaskSave with the complete saved_locals map.
+            for block in &mut pb.function.blocks {
+                for inst in &mut block.instructions {
+                    if let Op::TaskSave { locals, .. } = &mut inst.op {
+                        *locals = saved_locals.clone();
+                    }
+                }
+            }
+
+            // Populate each resume block: restore all saved locals, re-poll child, take result or stay pending.
+            let resumes = std::mem::take(&mut pb.async_resumes);
+            for &(state_id, bb_resume, dest, child_task_ty, bb_after, rspan) in &resumes {
+                let _ = state_id;
+                pb.current = bb_resume;
+                for &(l, s_off, m_off) in &saved_locals {
+                    pb.emit(
+                        l,
+                        Op::TaskLoadLocal {
+                            task: task_local,
+                            scalar_off: s_off,
+                            managed_off: m_off,
+                        },
+                        rspan,
+                    );
+                }
+                let child = pb.local(child_task_ty);
+                pb.emit(child, Op::TaskChild(task_local), rspan);
+                let st = pb.local(Type::Int);
+                pb.emit(st, Op::TaskPollChild(child), rspan);
+                let one = pb.local(Type::Int);
+                pb.emit(one, Op::Int(1), rspan);
+                let is_ready = pb.local(Type::Bool);
+                pb.emit(is_ready, Op::Binary(Kind::Eq, st, one), rspan);
+                let bb_ready = pb.new_block();
+                let bb_not_ready = pb.new_block();
+                pb.end(Exit::Branch(is_ready, bb_ready, bb_not_ready));
+
+                pb.current = bb_ready;
+                pb.emit(dest, Op::TaskTakeResult(child), rspan);
+                pb.end(Exit::Jump(bb_after));
+
+                pb.current = bb_not_ready;
+                let two = pb.local(Type::Int);
+                pb.emit(two, Op::Int(2), rspan);
+                let is_cancel = pb.local(Type::Bool);
+                pb.emit(is_cancel, Op::Binary(Kind::Eq, st, two), rspan);
+                let bb_cancel = pb.new_block();
+                let bb_pending = pb.new_block();
+                pb.end(Exit::Branch(is_cancel, bb_cancel, bb_pending));
+
+                pb.current = bb_cancel;
+                let cmsg = pb.local(Type::Str);
+                pb.emit(
+                    cmsg,
+                    Op::Str("awaited task was cancelled".to_string()),
+                    rspan,
+                );
+                pb.end(Exit::Fail(cmsg, rspan));
+
+                pb.current = bb_pending;
+                let zero = pb.local(Type::Int);
+                pb.emit(zero, Op::Int(0), rspan);
+                pb.end(Exit::Return(Some(zero)));
+            }
+
+            // Populate block 0: state-machine dispatcher.
+            pb.current = 0;
+            let cur_state = pb.local(Type::Int);
+            pb.emit(cur_state, Op::TaskState(task_local), *name);
+            let zero_s = pb.local(Type::Int);
+            pb.emit(zero_s, Op::Int(0), *name);
+            let is_init = pb.local(Type::Bool);
+            pb.emit(is_init, Op::Binary(Kind::Eq, cur_state, zero_s), *name);
+            let mut next_check = pb.new_block();
+            pb.end(Exit::Branch(is_init, bb_start, next_check));
+            for &(state_id, bb_resume, ..) in &resumes {
+                pb.current = next_check;
+                let k = pb.local(Type::Int);
+                pb.emit(k, Op::Int(state_id as i64), *name);
+                let eq = pb.local(Type::Bool);
+                pb.emit(eq, Op::Binary(Kind::Eq, cur_state, k), *name);
+                let fall = pb.new_block();
+                pb.end(Exit::Branch(eq, bb_resume, fall));
+                next_check = fall;
+            }
+            pb.current = next_check;
+            let done_code = pb.local(Type::Int);
+            let neg_two = pb.local(Type::Int);
+            pb.emit(neg_two, Op::Int(-2), *name);
+            let is_done = pb.local(Type::Bool);
+            pb.emit(is_done, Op::Binary(Kind::Eq, cur_state, neg_two), *name);
+            let bb_ret_ready = pb.new_block();
+            let bb_ret_cancel = pb.new_block();
+            pb.end(Exit::Branch(is_done, bb_ret_ready, bb_ret_cancel));
+            pb.current = bb_ret_ready;
+            pb.emit(done_code, Op::Int(1), *name);
+            pb.end(Exit::Return(Some(done_code)));
+            pb.current = bb_ret_cancel;
+            let cancel_code = pb.local(Type::Int);
+            pb.emit(cancel_code, Op::Int(2), *name);
+            pb.end(Exit::Return(Some(cancel_code)));
+
+            extra_poll_fns.push(pb.function);
+
+            // Build the constructor function `f(params...) -> Task<R>`.
+            let mut ctor_locals = param_tys;
+            let ctor_args: Vec<Local> = (0..params.len()).collect();
+            let ctor_dest = ctor_locals.len();
+            ctor_locals.push(result);
+            let mut ctor_block = Block::default();
+            ctor_block.instructions.push(Instruction {
+                dest: ctor_dest,
+                op: Op::TaskNew {
+                    poll_fn: poll_fn_idx,
+                    frame_s,
+                    frame_m,
+                    res_s,
+                    res_m,
+                    args: ctor_args,
+                },
+                span: *name,
+            });
+            ctor_block.exit = Some(Exit::Return(Some(ctor_dest)));
+            functions.push(Function {
+                is_closure: false,
+                is_async_poll: false,
+                arity: params.len(),
+                result,
+                locals: ctor_locals,
+                blocks: vec![ctor_block],
+            });
+            continue;
+        }
         let mut b = Builder {
             text,
             ast,
             facts,
             indices: &mut indices,
             pending: Vec::new(),
+            loops: Vec::new(),
             cleanup_words: 0,
             current: 0,
+            mono_base,
+            mono_spec: None,
+            async_result: None,
+            async_propagate_slot: None,
+            async_resumes: Vec::new(),
             function: Function {
+                is_closure: false,
+                is_async_poll: false,
                 arity: params.len(),
                 result,
                 locals: Vec::new(),
@@ -146,6 +538,129 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
         }
         functions.push(b.function);
     }
+    for (spec_idx, spec) in facts.mono_instances.iter().enumerate() {
+        let Syntax::Function { params, body, .. } = &ast.nodes[spec.fn_id].syntax else {
+            return Err(invalid("expected generic function"));
+        };
+        let result = spec.result_type;
+        let mut b = Builder {
+            text,
+            ast,
+            facts,
+            indices: &mut indices,
+            pending: Vec::new(),
+            loops: Vec::new(),
+            cleanup_words: 0,
+            current: 0,
+            mono_base,
+            mono_spec: Some(spec_idx),
+            async_result: None,
+            async_propagate_slot: None,
+            async_resumes: Vec::new(),
+            function: Function {
+                is_closure: false,
+                is_async_poll: false,
+                arity: params.len(),
+                result,
+                locals: Vec::new(),
+                blocks: vec![Block::default()],
+            },
+        };
+        for (&param, &pty) in params.iter().zip(&spec.param_types) {
+            let slot = b.local(pty);
+            b.indices[param] = Some(slot);
+        }
+        if matches!(result, Type::Result(_)) {
+            b.local(result);
+        }
+        let fallthrough = b.statements(*body);
+        if b.cleanup_words > MAX_BRANCH_CLEARS {
+            return Err(CLEAR_LIMIT);
+        }
+        if fallthrough.map_err(invalid)? {
+            b.end(Exit::Return(None));
+        }
+        functions.push(b.function);
+    }
+    for &lid in &facts.lambdas {
+        let Syntax::Lambda { params, body, .. } = &ast.nodes[lid].syntax else {
+            return Err(invalid("expected lambda"));
+        };
+        let Some(Type::Fn(sig_idx)) = facts.types[lid] else {
+            return Err(invalid("missing lambda function type"));
+        };
+        let result = facts.layouts[sig_idx].fields[0].ty;
+        let captures = facts
+            .lambda_captures
+            .get(&lid)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let saved_cap_indices: Vec<(NodeId, Option<usize>)> =
+            captures.iter().map(|&c| (c, indices[c])).collect();
+        let mut b = Builder {
+            text,
+            ast,
+            facts,
+            indices: &mut indices,
+            pending: Vec::new(),
+            loops: Vec::new(),
+            cleanup_words: 0,
+            current: 0,
+            mono_base,
+            mono_spec: None,
+            async_result: None,
+            async_propagate_slot: None,
+            async_resumes: Vec::new(),
+            function: Function {
+                is_closure: true,
+                is_async_poll: false,
+                arity: params.len() + 1,
+                result,
+                locals: Vec::new(),
+                blocks: vec![Block::default()],
+            },
+        };
+        // Local 0 is the GC-managed closure environment pointer (null for non-capturing lambdas).
+        let env_local = b.local(Type::Str);
+        for &param in params {
+            let slot = b.local(b.ty(param).map_err(invalid)?);
+            b.indices[param] = Some(slot);
+        }
+        if matches!(result, Type::Result(_)) {
+            b.local(result);
+        }
+        let mut scalar_off = 0usize;
+        let mut managed_off = 0usize;
+        for &cap_decl in captures {
+            let cap_ty = b.ty(cap_decl).map_err(invalid)?;
+            let cap_slot = b.local(cap_ty);
+            b.indices[cap_decl] = Some(cap_slot);
+            b.emit(
+                cap_slot,
+                Op::ClosureLoad {
+                    env: env_local,
+                    scalar_off,
+                    managed_off,
+                },
+                ast.nodes[lid].span,
+            );
+            let w = cap_ty.width(&facts.layouts);
+            scalar_off += w[0];
+            managed_off += w[1];
+        }
+        let fallthrough = b.statements(*body);
+        for (c, old) in saved_cap_indices {
+            b.indices[c] = old;
+        }
+        if b.cleanup_words > MAX_BRANCH_CLEARS {
+            return Err(CLEAR_LIMIT);
+        }
+        if fallthrough.map_err(invalid)? {
+            b.end(Exit::Return(None));
+        }
+        functions.push(b.function);
+    }
+    functions.extend(extra_poll_fns);
     Ok(Program {
         sources: ast
             .files
@@ -155,7 +670,14 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
         layouts: facts.layouts.clone(),
         functions,
         entry: entry.ok_or_else(|| invalid("missing main"))?,
+        async_entry,
     })
+}
+
+struct LoopTarget {
+    continue_block: Option<BlockId>,
+    break_block: Option<BlockId>,
+    pending_mark: usize,
 }
 
 struct Builder<'a> {
@@ -165,14 +687,49 @@ struct Builder<'a> {
     // Declarations have unique IDs throughout a checked file.
     indices: &'a mut [Option<usize>],
     pending: Vec<Local>,
+    loops: Vec<LoopTarget>,
     cleanup_words: usize,
     current: BlockId,
+    mono_base: usize,
+    mono_spec: Option<usize>,
+    async_result: Option<Type>,
+    async_propagate_slot: Option<Local>,
+    async_resumes: Vec<(usize, BlockId, Local, Type, BlockId, Span)>,
     function: Function,
 }
 
 impl Builder<'_> {
     fn ty(&self, id: NodeId) -> Result<Type, &'static str> {
+        if let Some(spec) = self.mono_spec
+            && let Some(&Some(t)) = self.facts.mono_instances[spec].body_types.get(id)
+        {
+            return Ok(t);
+        }
         self.facts.types[id].ok_or("missing expression type")
+    }
+    fn enum_tag(&self, id: NodeId) -> Option<usize> {
+        if let Some(spec) = self.mono_spec
+            && let Some(&t) = self.facts.mono_instances[spec].mono_enum_tags.get(&id)
+        {
+            return Some(t);
+        }
+        self.facts.enum_tags.get(&id).copied()
+    }
+    fn projection(&self, id: NodeId) -> Option<usize> {
+        if let Some(spec) = self.mono_spec
+            && let Some(&p) = self.facts.mono_instances[spec].mono_projections.get(&id)
+        {
+            return Some(p);
+        }
+        self.facts.projections.get(&id).copied()
+    }
+    fn method_call(&self, id: NodeId) -> Option<NodeId> {
+        if let Some(spec) = self.mono_spec
+            && let Some(&m) = self.facts.mono_instances[spec].mono_method_calls.get(&id)
+        {
+            return Some(m);
+        }
+        self.facts.method_calls.get(&id).copied()
     }
     fn resolve(&self, id: NodeId) -> Result<usize, &'static str> {
         let Some(Symbol::Declaration(decl)) = self.facts.resolutions[id] else {
@@ -208,6 +765,48 @@ impl Builder<'_> {
         for &s in stmts {
             let node = &ast.nodes[s];
             match &node.syntax {
+                Syntax::LetElse {
+                    variant,
+                    value,
+                    else_block,
+                    ..
+                } => {
+                    let Some(src) = self.expr(*value)? else {
+                        return Ok(false);
+                    };
+                    let tag = self.local(Type::Bool);
+                    self.emit(tag, Op::Tag(src), node.span);
+                    let ok_blk = self.new_block();
+                    let else_blk = self.new_block();
+                    let vname = &self.text[variant.start..variant.end];
+                    // Option: tag==1 is Some, tag==0 is None.
+                    // Result: tag==0 is Ok, tag==1 is Err.
+                    let (t_blk, f_blk) = if vname == "Ok" {
+                        (else_blk, ok_blk)
+                    } else {
+                        (ok_blk, else_blk)
+                    };
+                    self.end(Exit::Branch(tag, t_blk, f_blk));
+
+                    self.current = else_blk;
+                    let _ = self.statements(*else_block)?;
+
+                    self.current = ok_blk;
+                    let bound = self.local(self.ty(s)?);
+                    let op = match vname {
+                        "Some" => Op::Payload(src),
+                        "Ok" => Op::ResultPayload {
+                            source: src,
+                            error: false,
+                        },
+                        _ => Op::ResultPayload {
+                            source: src,
+                            error: true,
+                        },
+                    };
+                    self.emit(bound, op, node.span);
+                    self.indices[s] = Some(bound);
+                }
                 Syntax::Binding { value, .. } => {
                     let Some(src) = self.expr(*value)? else {
                         return Ok(false);
@@ -216,9 +815,21 @@ impl Builder<'_> {
                     self.emit(slot, Op::Copy(src), node.span);
                     self.indices[s] = Some(slot);
                 }
+                Syntax::TupleDestructure {
+                    bindings, value, ..
+                } => {
+                    let Some(src) = self.expr(*value)? else {
+                        return Ok(false);
+                    };
+                    for (idx, &bid) in bindings.iter().enumerate() {
+                        let slot = self.local(self.ty(bid)?);
+                        self.emit(slot, Op::Project(src, idx), ast.nodes[bid].span);
+                        self.indices[bid] = Some(slot);
+                    }
+                }
                 Syntax::Assignment { op, value, .. } => {
                     let dest = self.resolve(s)?;
-                    let lhs = if op.kind == Kind::AddAssign {
+                    let lhs = if op.kind != Kind::Assign {
                         self.snapshot(s, dest)
                     } else {
                         dest
@@ -237,10 +848,15 @@ impl Builder<'_> {
                             continue;
                         }
                         Op::Replace(rhs)
-                    } else if op.kind == Kind::Assign {
-                        Op::Copy(rhs)
                     } else {
-                        Op::Binary(Kind::Plus, lhs, rhs)
+                        match op.kind {
+                            Kind::Assign => Op::Copy(rhs),
+                            Kind::AddAssign => Op::Binary(Kind::Plus, lhs, rhs),
+                            Kind::SubAssign => Op::Binary(Kind::Minus, lhs, rhs),
+                            Kind::MulAssign => Op::Binary(Kind::Star, lhs, rhs),
+                            Kind::DivAssign => Op::Binary(Kind::Slash, lhs, rhs),
+                            _ => return Err("invalid assignment operator"),
+                        }
                     };
                     self.emit(dest, operation, op.span);
                 }
@@ -300,14 +916,221 @@ impl Builder<'_> {
                         self.current = join;
                     }
                 }
+                Syntax::While { condition, body } => {
+                    let header = self.new_block();
+                    let body_block = self.new_block();
+                    let exit = self.new_block();
+                    self.end(Exit::Jump(header));
+                    self.current = header;
+                    let Some(test) = self.expr(*condition)? else {
+                        return Ok(false);
+                    };
+                    self.end(Exit::Branch(test, body_block, exit));
+                    self.current = body_block;
+                    self.loops.push(LoopTarget {
+                        continue_block: Some(header),
+                        break_block: Some(exit),
+                        pending_mark: self.pending.len(),
+                    });
+                    let falls = self.statements(*body)?;
+                    self.loops.pop();
+                    if falls {
+                        self.end(Exit::Jump(header));
+                    }
+                    self.current = exit;
+                }
+                Syntax::Loop { body } => {
+                    let header = self.new_block();
+                    self.end(Exit::Jump(header));
+                    self.current = header;
+                    self.loops.push(LoopTarget {
+                        continue_block: Some(header),
+                        break_block: None,
+                        pending_mark: self.pending.len(),
+                    });
+                    let falls = self.statements(*body)?;
+                    let target = self.loops.pop().ok_or("missing loop target")?;
+                    if falls {
+                        self.end(Exit::Jump(header));
+                    }
+                    if let Some(exit) = target.break_block {
+                        self.current = exit;
+                    } else {
+                        return Ok(false);
+                    }
+                }
+                Syntax::For {
+                    start,
+                    end,
+                    inclusive,
+                    body,
+                    ..
+                } => {
+                    let span = node.span;
+                    let Some(start_val) = self.expr(*start)? else {
+                        return Ok(false);
+                    };
+                    let Some(end_val) = self.expr(*end)? else {
+                        return Ok(false);
+                    };
+                    let cur = self.local(Type::Int);
+                    self.emit(cur, Op::Copy(start_val), span);
+                    let limit = self.local(Type::Int);
+                    self.emit(limit, Op::Copy(end_val), span);
+                    let one = self.local(Type::Int);
+                    self.emit(one, Op::Int(1), span);
+                    let iter_var = self.local(Type::Int);
+                    self.indices[s] = Some(iter_var);
+
+                    let header = self.new_block();
+                    let body_block = self.new_block();
+                    let exit = self.new_block();
+                    self.end(Exit::Jump(header));
+
+                    self.current = header;
+                    let cond = self.local(Type::Bool);
+                    let cmp = if *inclusive { Kind::Le } else { Kind::Lt };
+                    self.emit(cond, Op::Binary(cmp, cur, limit), span);
+                    self.end(Exit::Branch(cond, body_block, exit));
+
+                    self.current = body_block;
+                    self.emit(iter_var, Op::Copy(cur), span);
+                    self.loops.push(LoopTarget {
+                        continue_block: None,
+                        break_block: Some(exit),
+                        pending_mark: self.pending.len(),
+                    });
+                    let falls = self.statements(*body)?;
+                    let mut target = self.loops.pop().ok_or("missing loop target")?;
+                    if falls {
+                        let latch = *target
+                            .continue_block
+                            .get_or_insert_with(|| self.new_block());
+                        self.end(Exit::Jump(latch));
+                    }
+
+                    if let Some(latch) = target.continue_block {
+                        self.current = latch;
+                        if *inclusive {
+                            let at_end = self.local(Type::Bool);
+                            self.emit(at_end, Op::Binary(Kind::Eq, cur, limit), span);
+                            let inc_block = self.new_block();
+                            self.end(Exit::Branch(at_end, exit, inc_block));
+                            self.current = inc_block;
+                        }
+                        self.emit(cur, Op::Binary(Kind::Plus, cur, one), span);
+                        self.end(Exit::Jump(header));
+                    }
+
+                    self.current = exit;
+                }
+                Syntax::ForIn { iterable, body, .. } => {
+                    let span = node.span;
+                    let Some(list_val) = self.expr(*iterable)? else {
+                        return Ok(false);
+                    };
+                    let elem_ty = self.ty(s)?;
+                    let cur = self.local(Type::Int);
+                    self.emit(cur, Op::Int(0), span);
+                    let one = self.local(Type::Int);
+                    self.emit(one, Op::Int(1), span);
+                    let limit = self.local(Type::Int);
+                    self.emit(limit, Op::ListLen(list_val), span);
+                    let iter_var = self.local(elem_ty);
+                    self.indices[s] = Some(iter_var);
+
+                    let header = self.new_block();
+                    let body_block = self.new_block();
+                    let exit = self.new_block();
+                    self.end(Exit::Jump(header));
+
+                    self.current = header;
+                    let cond = self.local(Type::Bool);
+                    self.emit(cond, Op::Binary(Kind::Lt, cur, limit), span);
+                    self.end(Exit::Branch(cond, body_block, exit));
+
+                    self.current = body_block;
+                    self.emit(iter_var, Op::ListGet(list_val, cur), span);
+                    self.loops.push(LoopTarget {
+                        continue_block: None,
+                        break_block: Some(exit),
+                        pending_mark: self.pending.len(),
+                    });
+                    let falls = self.statements(*body)?;
+                    let mut target = self.loops.pop().ok_or("missing loop target")?;
+                    if falls {
+                        let latch = *target
+                            .continue_block
+                            .get_or_insert_with(|| self.new_block());
+                        self.end(Exit::Jump(latch));
+                    }
+                    if let Some(latch) = target.continue_block {
+                        self.current = latch;
+                        self.emit(cur, Op::Binary(Kind::Plus, cur, one), span);
+                        self.end(Exit::Jump(header));
+                    }
+                    self.current = exit;
+                }
+                Syntax::IndexAssign { index, value, .. } => {
+                    let list_local = self.resolve(s)?;
+                    let mark = self.pending.len();
+                    self.retain(list_local);
+                    let Some(idx_val) = self.expr(*index)? else {
+                        self.pending.truncate(mark);
+                        return Ok(false);
+                    };
+                    let Some(rhs) = self.expr(*value)? else {
+                        self.pending.truncate(mark);
+                        return Ok(false);
+                    };
+                    self.pending.truncate(mark);
+                    let unit_dest = self.local(Type::Unit);
+                    self.emit(unit_dest, Op::ListSet(list_local, idx_val, rhs), node.span);
+                }
+                Syntax::Break => {
+                    let idx = self
+                        .loops
+                        .len()
+                        .checked_sub(1)
+                        .ok_or("break outside loop")?;
+                    let mark = self.loops[idx].pending_mark;
+                    let target = if let Some(b) = self.loops[idx].break_block {
+                        b
+                    } else {
+                        let b = self.new_block();
+                        self.loops[idx].break_block = Some(b);
+                        b
+                    };
+                    self.release_pending_since(mark, node.span)?;
+                    self.end(Exit::Jump(target));
+                    return Ok(false);
+                }
+                Syntax::Continue => {
+                    let idx = self
+                        .loops
+                        .len()
+                        .checked_sub(1)
+                        .ok_or("continue outside loop")?;
+                    let mark = self.loops[idx].pending_mark;
+                    let target = if let Some(b) = self.loops[idx].continue_block {
+                        b
+                    } else {
+                        let b = self.new_block();
+                        self.loops[idx].continue_block = Some(b);
+                        b
+                    };
+                    self.release_pending_since(mark, node.span)?;
+                    self.end(Exit::Jump(target));
+                    return Ok(false);
+                }
                 _ => return Err("invalid statement"),
             }
         }
         Ok(true)
     }
 
-    fn finish_return(&mut self, result: Option<Local>, span: Span) -> Result<(), &'static str> {
-        for i in (0..self.pending.len()).rev() {
+    fn release_pending_since(&mut self, mark: usize, span: Span) -> Result<(), &'static str> {
+        for i in (mark..self.pending.len()).rev() {
             let x = self.pending[i];
             self.cleanup_words += self.function.locals[x].width(&self.facts.layouts)[1];
             if self.cleanup_words > MAX_BRANCH_CLEARS {
@@ -315,7 +1138,27 @@ impl Builder<'_> {
             }
             self.emit(x, Op::EndBorrow, span);
         }
-        self.end(Exit::Return(result));
+        Ok(())
+    }
+
+    fn finish_return(&mut self, result: Option<Local>, span: Span) -> Result<(), &'static str> {
+        self.release_pending_since(0, span)?;
+        if self.async_result.is_some() {
+            let u = self.local(Type::Unit);
+            self.emit(
+                u,
+                Op::TaskComplete {
+                    task: 0,
+                    value: result,
+                },
+                span,
+            );
+            let ready = self.local(Type::Int);
+            self.emit(ready, Op::Int(1), span);
+            self.end(Exit::Return(Some(ready)));
+        } else {
+            self.end(Exit::Return(result));
+        }
         Ok(())
     }
 
@@ -350,16 +1193,26 @@ impl Builder<'_> {
         let Some(src) = self.expr(input)? else {
             return Ok(None);
         };
+        if let Type::Enum(enum_idx) = self.function.locals[src] {
+            return self.match_enum_expr(id, src, enum_idx, arms);
+        }
         let span = self.ast.nodes[id].span;
         let (yes, no) = self.split_tag(src, span);
         let is_result = matches!(self.function.locals[src], Type::Result(_));
         let mut result = None;
         let mut tails = [None; 2];
         for (&arm, tail) in arms.iter().zip(&mut tails) {
-            let Syntax::Arm { pattern, body, .. } = self.ast.nodes[arm].syntax else {
+            let Syntax::Arm {
+                pattern,
+                synthetic,
+                body,
+                ..
+            } = self.ast.nodes[arm].syntax
+            else {
                 return Err("invalid arm");
             };
-            let one = matches!(&self.text[pattern.start..pattern.end], "Some" | "Err");
+            let pat = synthetic.unwrap_or(&self.text[pattern.start..pattern.end]);
+            let one = matches!(pat, "Some" | "Err");
             self.current = if one { yes } else { no };
             if let Some(ty) = self.facts.types[arm] {
                 let value = self.local(ty);
@@ -400,6 +1253,149 @@ impl Builder<'_> {
         Ok(result)
     }
 
+    fn match_enum_expr(
+        &mut self,
+        id: NodeId,
+        src: Local,
+        enum_idx: usize,
+        arms: &[NodeId],
+    ) -> Result<Option<Local>, &'static str> {
+        let ast = self.ast;
+        let span = ast.nodes[id].span;
+        let mark = self.pending.len();
+        self.retain(src);
+        let tag_val = self.local(Type::Int);
+        self.emit(tag_val, Op::EnumTag(src), span);
+
+        let result_ty = self.ty(id)?;
+        let mut out: Option<Local> = None;
+        let mut tails: Vec<BlockId> = Vec::new();
+
+        let mut wildcard_arm: Option<NodeId> = None;
+        let mut variant_arms: Vec<(usize, NodeId)> = Vec::new();
+        for &arm in arms {
+            if let Some(&vtag) = self.facts.enum_tags.get(&arm) {
+                variant_arms.push((vtag, arm));
+            } else {
+                wildcard_arm = Some(arm);
+            }
+        }
+
+        let total_checks = variant_arms.len();
+        for (i, &(vtag, arm)) in variant_arms.iter().enumerate() {
+            let is_last_exhaustive = wildcard_arm.is_none() && i + 1 == total_checks;
+            let arm_block = if is_last_exhaustive {
+                self.current
+            } else {
+                let const_tag = self.local(Type::Int);
+                self.emit(const_tag, Op::Int(vtag as i64), ast.nodes[arm].span);
+                let cmp = self.local(Type::Bool);
+                self.emit(
+                    cmp,
+                    Op::Binary(Kind::Eq, tag_val, const_tag),
+                    ast.nodes[arm].span,
+                );
+                let yes = self.new_block();
+                let no = self.new_block();
+                self.end(Exit::Branch(cmp, yes, no));
+                self.current = no;
+                yes
+            };
+            let next_block = self.current;
+            self.current = arm_block;
+
+            let Syntax::Arm { bindings, body, .. } = &ast.nodes[arm].syntax else {
+                return Err("expected arm");
+            };
+            let arity = self.facts.enum_arities[&enum_idx][vtag];
+            if arity == 1 {
+                let bid = bindings[0];
+                let slot = self.local(self.ty(bid)?);
+                self.emit(
+                    slot,
+                    Op::EnumPayload {
+                        source: src,
+                        tag: vtag,
+                    },
+                    ast.nodes[bid].span,
+                );
+                self.indices[bid] = Some(slot);
+            } else if arity >= 2 {
+                let tup_ty = self.facts.layouts[enum_idx].fields[vtag].ty;
+                let tup = self.local(tup_ty);
+                self.emit(
+                    tup,
+                    Op::EnumPayload {
+                        source: src,
+                        tag: vtag,
+                    },
+                    ast.nodes[arm].span,
+                );
+                for (bi, &bid) in bindings.iter().enumerate() {
+                    let slot = self.local(self.ty(bid)?);
+                    self.emit(slot, Op::Project(tup, bi), ast.nodes[bid].span);
+                    self.indices[bid] = Some(slot);
+                }
+            }
+
+            let continued = if matches!(ast.nodes[*body].syntax, Syntax::Block(_)) {
+                let c = self.statements(*body)?;
+                if c {
+                    let dst = *out.get_or_insert_with(|| self.local(result_ty));
+                    self.emit(dst, Op::Unit, ast.nodes[*body].span);
+                }
+                c
+            } else if let Some(val) = self.expr(*body)? {
+                let dst = *out.get_or_insert_with(|| self.local(result_ty));
+                self.emit(dst, Op::Copy(val), ast.nodes[*body].span);
+                true
+            } else {
+                false
+            };
+            if continued {
+                tails.push(self.current);
+            }
+            if !is_last_exhaustive {
+                self.current = next_block;
+            }
+        }
+
+        if let Some(arm) = wildcard_arm {
+            let Syntax::Arm { body, .. } = &ast.nodes[arm].syntax else {
+                return Err("expected arm");
+            };
+            let continued = if matches!(ast.nodes[*body].syntax, Syntax::Block(_)) {
+                let c = self.statements(*body)?;
+                if c {
+                    let dst = *out.get_or_insert_with(|| self.local(result_ty));
+                    self.emit(dst, Op::Unit, ast.nodes[*body].span);
+                }
+                c
+            } else if let Some(val) = self.expr(*body)? {
+                let dst = *out.get_or_insert_with(|| self.local(result_ty));
+                self.emit(dst, Op::Copy(val), ast.nodes[*body].span);
+                true
+            } else {
+                false
+            };
+            if continued {
+                tails.push(self.current);
+            }
+        }
+
+        self.pending.truncate(mark);
+        if !tails.is_empty() {
+            let join = self.new_block();
+            for t in tails {
+                self.function.blocks[t].exit = Some(Exit::Jump(join));
+            }
+            self.current = join;
+            Ok(out)
+        } else {
+            Ok(None)
+        }
+    }
+
     fn retain(&mut self, x: Local) {
         if self.function.locals[x].width(&self.facts.layouts)[1] != 0 {
             self.pending.push(x);
@@ -427,7 +1423,7 @@ impl Builder<'_> {
                 let src = operand!(*input);
                 let (err, ok) = self.split_tag(src, *question);
                 self.current = err;
-                let out = self.function.arity;
+                let out = self.async_propagate_slot.unwrap_or(self.function.arity);
                 self.emit(out, Op::Propagate(src), *question);
                 self.finish_return(Some(out), *question)?;
                 self.current = ok;
@@ -436,6 +1432,108 @@ impl Builder<'_> {
                     source: src,
                     error: false,
                 }
+            }
+            Syntax::IfExpr {
+                condition,
+                then_expr,
+                else_expr,
+            } => {
+                let cond = operand!(*condition);
+                let res_ty = self.ty(id)?;
+                let dest = self.local(res_ty);
+                let bb_then = self.new_block();
+                let bb_else = self.new_block();
+                let bb_join = self.new_block();
+                self.end(Exit::Branch(cond, bb_then, bb_else));
+
+                self.current = bb_then;
+                let left_open = if let Some(v) = self.expr(*then_expr)? {
+                    self.emit(dest, Op::Copy(v), span);
+                    self.end(Exit::Jump(bb_join));
+                    true
+                } else {
+                    false
+                };
+
+                self.current = bb_else;
+                let right_open = if let Some(v) = self.expr(*else_expr)? {
+                    self.emit(dest, Op::Copy(v), span);
+                    self.end(Exit::Jump(bb_join));
+                    true
+                } else {
+                    false
+                };
+
+                self.pending.truncate(mark);
+                if !left_open && !right_open {
+                    return Ok(None);
+                }
+                self.current = bb_join;
+                return Ok(Some(dest));
+            }
+            Syntax::Await(operand) => {
+                let child = operand!(*operand);
+                let child_ty = self.function.locals[child];
+                let inner_ty = self.ty(id)?;
+                let dest = self.local(inner_ty);
+                let state_id = self.async_resumes.len() + 1;
+
+                // Fast path: poll child once inline.
+                let st = self.local(Type::Int);
+                self.emit(st, Op::TaskPollChild(child), span);
+                let one = self.local(Type::Int);
+                self.emit(one, Op::Int(1), span);
+                let is_ready = self.local(Type::Bool);
+                self.emit(is_ready, Op::Binary(Kind::Eq, st, one), span);
+                let bb_ready = self.new_block();
+                let bb_not_ready = self.new_block();
+                let bb_after = self.new_block();
+                self.end(Exit::Branch(is_ready, bb_ready, bb_not_ready));
+
+                self.current = bb_ready;
+                self.emit(dest, Op::TaskTakeResult(child), span);
+                self.end(Exit::Jump(bb_after));
+
+                self.current = bb_not_ready;
+                let two = self.local(Type::Int);
+                self.emit(two, Op::Int(2), span);
+                let is_cancel = self.local(Type::Bool);
+                self.emit(is_cancel, Op::Binary(Kind::Eq, st, two), span);
+                let bb_cancel = self.new_block();
+                let bb_suspend = self.new_block();
+                self.end(Exit::Branch(is_cancel, bb_cancel, bb_suspend));
+
+                self.current = bb_cancel;
+                let cmsg = self.local(Type::Str);
+                self.emit(
+                    cmsg,
+                    Op::Str("awaited task was cancelled".to_string()),
+                    span,
+                );
+                self.end(Exit::Fail(cmsg, span));
+
+                self.current = bb_suspend;
+                let u = self.local(Type::Unit);
+                self.emit(
+                    u,
+                    Op::TaskSave {
+                        task: 0,
+                        state: state_id,
+                        child,
+                        locals: Vec::new(),
+                    },
+                    span,
+                );
+                let zero = self.local(Type::Int);
+                self.emit(zero, Op::Int(0), span);
+                self.end(Exit::Return(Some(zero)));
+
+                let bb_resume = self.new_block();
+                self.async_resumes
+                    .push((state_id, bb_resume, dest, child_ty, bb_after, span));
+                self.current = bb_after;
+                self.pending.truncate(mark);
+                return Ok(Some(dest));
             }
             Syntax::Call { args, .. }
                 if matches!(
@@ -452,16 +1550,288 @@ impl Builder<'_> {
             Syntax::Name if self.facts.resolutions[id] == Some(Symbol::NoneConstructor) => {
                 Op::Option(None)
             }
+            Syntax::Name
+                if self.facts.resolutions[id] == Some(Symbol::MathConst(MathConst::Pi)) =>
+            {
+                Op::Float(std::f64::consts::PI.to_bits())
+            }
+            Syntax::Name if self.facts.resolutions[id] == Some(Symbol::MathConst(MathConst::E)) => {
+                Op::Float(std::f64::consts::E.to_bits())
+            }
             Syntax::Call { args, .. }
                 if self.facts.resolutions[id] == Some(Symbol::SomeConstructor) =>
             {
                 Op::Option(Some(operand!(args[0])))
             }
-            Syntax::Name => return Ok(Some(self.snapshot(id, self.resolve(id)?))),
+            Syntax::Name => {
+                if let Some(Symbol::Declaration(target)) = self.facts.resolutions[id]
+                    && matches!(self.ast.nodes[target].syntax, Syntax::Function { .. })
+                {
+                    let fn_idx = self.resolve(id)?;
+                    Op::FnRef(fn_idx)
+                } else if let Some(Symbol::Declaration(target)) = self.facts.resolutions[id]
+                    && let Some(cv) = self.facts.const_values.get(&target)
+                {
+                    match cv {
+                        crate::semantic::ConstValue::Int(v) => Op::Int(*v),
+                        crate::semantic::ConstValue::Float(bits) => Op::Float(*bits),
+                        crate::semantic::ConstValue::Bool(b) => Op::Bool(*b),
+                        crate::semantic::ConstValue::Str(s) => Op::Str(s.clone()),
+                    }
+                } else {
+                    return Ok(Some(self.snapshot(id, self.resolve(id)?)));
+                }
+            }
             Syntax::Group(inner) => return self.expr(*inner),
+            Syntax::Lambda { .. } => {
+                let fn_idx = self.indices[id].ok_or("missing lambda function index")?;
+                let captures = self
+                    .facts
+                    .lambda_captures
+                    .get(&id)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                if captures.is_empty() {
+                    Op::FnRef(fn_idx)
+                } else {
+                    let mut cap_locals = Vec::with_capacity(captures.len());
+                    for &cap_decl in captures {
+                        let raw = self.indices[cap_decl].ok_or("missing captured local")?;
+                        let v = self.snapshot(id, raw);
+                        self.retain(v);
+                        cap_locals.push(v);
+                    }
+                    Op::Closure(fn_idx, cap_locals)
+                }
+            }
             Syntax::Unit => Op::Unit,
-            Syntax::Project { base, .. } => {
-                Op::Project(operand!(*base), self.facts.projections[&id])
+            Syntax::Project { base, .. } | Syntax::TupleProject { base, .. } => {
+                if let Some(vtag) = self.enum_tag(id) {
+                    Op::Enum {
+                        tag: vtag,
+                        payload: None,
+                    }
+                } else {
+                    Op::Project(
+                        operand!(*base),
+                        self.projection(id).ok_or("missing projection")?,
+                    )
+                }
+            }
+            Syntax::Tuple(elems) => {
+                let mut values = Vec::with_capacity(elems.len());
+                for &elem in elems {
+                    let v = operand!(elem);
+                    self.retain(v);
+                    values.push(v);
+                }
+                Op::Construct(values)
+            }
+            Syntax::List(elems) => {
+                let list_ty = self.ty(id)?;
+                let mut values = Vec::with_capacity(elems.len());
+                for &elem in elems {
+                    let v = operand!(elem);
+                    self.retain(v);
+                    values.push(v);
+                }
+                self.pending.truncate(mark);
+                let list_local = self.local(list_ty);
+                self.emit(list_local, Op::ListNew, span);
+                for v in values {
+                    let u = self.local(Type::Unit);
+                    self.emit(u, Op::ListPush(list_local, v), span);
+                }
+                return Ok(Some(list_local));
+            }
+            Syntax::Index { base, index } => {
+                let base_val = operand!(*base);
+                self.retain(base_val);
+                let idx_val = operand!(*index);
+                if self.function.locals[base_val] == Type::Bytes {
+                    Op::StdCall(StdFn::BytesAt, vec![base_val, idx_val])
+                } else {
+                    Op::ListGet(base_val, idx_val)
+                }
+            }
+            Syntax::MethodCall {
+                receiver,
+                name,
+                args,
+            } => {
+                if let Some(mid) = self.method_call(id) {
+                    let has_self = self
+                        .facts
+                        .method_has_self
+                        .get(&mid)
+                        .copied()
+                        .unwrap_or(false);
+                    let mut values = Vec::with_capacity(args.len() + usize::from(has_self));
+                    if has_self {
+                        let recv = operand!(*receiver);
+                        self.retain(recv);
+                        values.push(recv);
+                    }
+                    for &arg in args {
+                        let v = operand!(arg);
+                        self.retain(v);
+                        values.push(v);
+                    }
+                    let fn_idx = self.indices[mid].ok_or("unresolved method")?;
+                    Op::Call(fn_idx, values)
+                } else if let Some(vtag) = self.enum_tag(id) {
+                    let mut values = Vec::with_capacity(args.len());
+                    for &arg in args {
+                        let v = operand!(arg);
+                        self.retain(v);
+                        values.push(v);
+                    }
+                    let payload = if values.len() == 1 {
+                        Some(values[0])
+                    } else {
+                        let Type::Enum(enum_idx) = self.ty(id)? else {
+                            return Err("invalid enum constructor");
+                        };
+                        let tup_ty = self.facts.layouts[enum_idx].fields[vtag].ty;
+                        let tup = self.local(tup_ty);
+                        self.emit(tup, Op::Construct(values), span);
+                        Some(tup)
+                    };
+                    Op::Enum { tag: vtag, payload }
+                } else {
+                    let recv = operand!(*receiver);
+                    self.retain(recv);
+                    let mut values = Vec::with_capacity(args.len());
+                    for &arg in args {
+                        let v = operand!(arg);
+                        self.retain(v);
+                        values.push(v);
+                    }
+                    let method = &self.text[name.start..name.end];
+                    match self.function.locals[recv] {
+                        Type::Task(_) => match method {
+                            "cancel" => Op::TaskCancel(recv),
+                            "is_done" => Op::TaskIsDone(recv),
+                            _ => return Err("unknown Task method"),
+                        },
+                        Type::List(_) => match method {
+                            "push" => Op::ListPush(recv, values[0]),
+                            "pop" => Op::ListPop(recv),
+                            "insert" => Op::ListInsert(recv, values[0], values[1]),
+                            "remove" => Op::ListRemove(recv, values[0]),
+                            "clear" => Op::ListClear(recv),
+                            "len" => Op::ListLen(recv),
+                            "is_empty" => {
+                                self.pending.truncate(mark);
+                                let len_local = self.local(Type::Int);
+                                self.emit(len_local, Op::ListLen(recv), span);
+                                let zero = self.local(Type::Int);
+                                self.emit(zero, Op::Int(0), span);
+                                let res = self.local(Type::Bool);
+                                self.emit(res, Op::Binary(Kind::Eq, len_local, zero), span);
+                                return Ok(Some(res));
+                            }
+                            "get" => Op::ListGetOpt(recv, values[0]),
+                            "contains" => Op::ListContains(recv, values[0]),
+                            "join" => Op::ListJoin(recv, values[0]),
+                            _ => return Err("unknown List method"),
+                        },
+                        Type::Bytes => match method {
+                            "len" => Op::StdCall(StdFn::BytesLen, vec![recv]),
+                            "is_empty" => {
+                                self.pending.truncate(mark);
+                                let len_local = self.local(Type::Int);
+                                self.emit(
+                                    len_local,
+                                    Op::StdCall(StdFn::BytesLen, vec![recv]),
+                                    span,
+                                );
+                                let zero = self.local(Type::Int);
+                                self.emit(zero, Op::Int(0), span);
+                                let res = self.local(Type::Bool);
+                                self.emit(res, Op::Binary(Kind::Eq, len_local, zero), span);
+                                return Ok(Some(res));
+                            }
+                            "get" => Op::StdCall(StdFn::BytesGetOpt, vec![recv, values[0]]),
+                            "slice" => {
+                                Op::StdCall(StdFn::BytesSlice, vec![recv, values[0], values[1]])
+                            }
+                            "concat" => Op::Binary(Kind::Plus, recv, values[0]),
+                            "to_utf8" => Op::StdCall(StdFn::BytesToUtf8, vec![recv]),
+                            "to_list" => Op::StdCall(StdFn::BytesToList, vec![recv]),
+                            _ => return Err("unknown Bytes method"),
+                        },
+                        Type::Str => match method {
+                            "len" => Op::StrLen(recv),
+                            "byte_len" => Op::StrByteLen(recv),
+                            "to_bytes" => Op::StdCall(StdFn::BytesFromStr, vec![recv]),
+                            "is_empty" => {
+                                self.pending.truncate(mark);
+                                let len_local = self.local(Type::Int);
+                                self.emit(len_local, Op::StrByteLen(recv), span);
+                                let zero = self.local(Type::Int);
+                                self.emit(zero, Op::Int(0), span);
+                                let res = self.local(Type::Bool);
+                                self.emit(res, Op::Binary(Kind::Eq, len_local, zero), span);
+                                return Ok(Some(res));
+                            }
+                            "contains" => Op::StrContains(recv, values[0]),
+                            "starts_with" => Op::StrStartsWith(recv, values[0]),
+                            "ends_with" => Op::StrEndsWith(recv, values[0]),
+                            "trim" => Op::StrTrim(recv),
+                            "trim_start" => Op::StrTrimStart(recv),
+                            "trim_end" => Op::StrTrimEnd(recv),
+                            "to_upper" => Op::StrToUpper(recv),
+                            "to_lower" => Op::StrToLower(recv),
+                            "split" => Op::StrSplit(recv, values[0]),
+                            "replace" => Op::StrReplace(recv, values[0], values[1]),
+                            "repeat" => Op::StrRepeat(recv, values[0]),
+                            "find" => Op::StrFind(recv, values[0]),
+                            "substring" => Op::StrSubstring(recv, values[0], values[1]),
+                            _ => return Err("unknown str method"),
+                        },
+                        Type::Map(_) => match method {
+                            "insert" => Op::MapInsert(recv, values[0], Some(values[1])),
+                            "get" => Op::MapGet(recv, values[0]),
+                            "remove" => Op::MapRemove(recv, values[0]),
+                            "contains" => Op::MapContains(recv, values[0]),
+                            "len" => Op::MapLen(recv),
+                            "is_empty" => {
+                                self.pending.truncate(mark);
+                                let len_local = self.local(Type::Int);
+                                self.emit(len_local, Op::MapLen(recv), span);
+                                let zero = self.local(Type::Int);
+                                self.emit(zero, Op::Int(0), span);
+                                let res = self.local(Type::Bool);
+                                self.emit(res, Op::Binary(Kind::Eq, len_local, zero), span);
+                                return Ok(Some(res));
+                            }
+                            "clear" => Op::MapClear(recv),
+                            "keys" => Op::MapKeys(recv),
+                            _ => return Err("unknown Map method"),
+                        },
+                        Type::Set(_) => match method {
+                            "insert" => Op::MapInsert(recv, values[0], None),
+                            "remove" => Op::MapRemove(recv, values[0]),
+                            "contains" => Op::MapContains(recv, values[0]),
+                            "len" => Op::MapLen(recv),
+                            "is_empty" => {
+                                self.pending.truncate(mark);
+                                let len_local = self.local(Type::Int);
+                                self.emit(len_local, Op::MapLen(recv), span);
+                                let zero = self.local(Type::Int);
+                                self.emit(zero, Op::Int(0), span);
+                                let res = self.local(Type::Bool);
+                                self.emit(res, Op::Binary(Kind::Eq, len_local, zero), span);
+                                return Ok(Some(res));
+                            }
+                            "clear" => Op::MapClear(recv),
+                            "to_list" => Op::MapKeys(recv),
+                            _ => return Err("unknown Set method"),
+                        },
+                        _ => return Err("unsupported method receiver"),
+                    }
+                }
             }
             Syntax::Construct { fields, .. } => {
                 let mut values = vec![0; fields.len()];
@@ -478,6 +1848,12 @@ impl Builder<'_> {
                 self.text[span.start..span.end]
                     .parse()
                     .map_err(|_| "unrepresentable integer")?,
+            ),
+            Syntax::Float => Op::Float(
+                self.text[span.start..span.end]
+                    .parse::<f64>()
+                    .map_err(|_| "unrepresentable float")?
+                    .to_bits(),
             ),
             Syntax::Boolean(v) => Op::Bool(*v),
             Syntax::String => {
@@ -499,6 +1875,154 @@ impl Builder<'_> {
                 }
                 Op::Str(s)
             }
+            Syntax::FString(parts) => {
+                let mut expr_values = Vec::new();
+                for part in parts {
+                    if let crate::parser::FPart::Expr(expr_id) = part {
+                        let value = operand!(*expr_id);
+                        self.retain(value);
+                        expr_values.push(value);
+                    }
+                }
+                self.pending.truncate(mark);
+                let mut acc: Option<Local> = None;
+                let mut val_iter = expr_values.into_iter();
+                for part in parts {
+                    let piece = match part {
+                        crate::parser::FPart::Literal(s) => {
+                            let local = self.local(Type::Str);
+                            self.emit(local, Op::Str(s.clone()), span);
+                            local
+                        }
+                        crate::parser::FPart::Expr(_) => {
+                            let val = val_iter.next().ok_or("missing f-string expression")?;
+                            if self.function.locals[val] == Type::Str {
+                                val
+                            } else {
+                                let local = self.local(Type::Str);
+                                self.emit(local, Op::ToStr(val), span);
+                                local
+                            }
+                        }
+                    };
+                    acc = Some(match acc {
+                        None => piece,
+                        Some(prev) => {
+                            let next = self.local(Type::Str);
+                            self.emit(next, Op::Binary(Kind::Plus, prev, piece), span);
+                            next
+                        }
+                    });
+                }
+                let result = match acc {
+                    Some(local) => local,
+                    None => {
+                        let empty = self.local(Type::Str);
+                        self.emit(empty, Op::Str(String::new()), span);
+                        empty
+                    }
+                };
+                return Ok(Some(result));
+            }
+            Syntax::Call { args, .. } if self.facts.resolutions[id] == Some(Symbol::Format) => {
+                let template_span = self.ast.nodes[args[0]].span;
+                let parts = crate::semantic::parse_format_template(
+                    &self.text[template_span.start..template_span.end],
+                )?;
+                let mut values = Vec::with_capacity(args.len().saturating_sub(1));
+                for &arg in &args[1..] {
+                    let value = operand!(arg);
+                    self.retain(value);
+                    values.push(value);
+                }
+                self.pending.truncate(mark);
+                let mut acc: Option<Local> = None;
+                let mut val_iter = values.into_iter();
+                for part in parts {
+                    let piece = match part {
+                        crate::semantic::FormatPart::Literal(s) => {
+                            let local = self.local(Type::Str);
+                            self.emit(local, Op::Str(s), span);
+                            local
+                        }
+                        crate::semantic::FormatPart::Placeholder => {
+                            let val = val_iter.next().ok_or("missing format argument")?;
+                            if self.function.locals[val] == Type::Str {
+                                val
+                            } else {
+                                let local = self.local(Type::Str);
+                                self.emit(local, Op::ToStr(val), span);
+                                local
+                            }
+                        }
+                    };
+                    acc = Some(match acc {
+                        None => piece,
+                        Some(prev) => {
+                            let next = self.local(Type::Str);
+                            self.emit(next, Op::Binary(Kind::Plus, prev, piece), span);
+                            next
+                        }
+                    });
+                }
+                let result = match acc {
+                    Some(local) => local,
+                    None => {
+                        let empty = self.local(Type::Str);
+                        self.emit(empty, Op::Str(String::new()), span);
+                        empty
+                    }
+                };
+                return Ok(Some(result));
+            }
+            Syntax::Call { args, .. }
+                if matches!(
+                    self.facts.resolutions[id],
+                    Some(Symbol::Expect | Symbol::UnwrapOr)
+                ) =>
+            {
+                let is_expect = self.facts.resolutions[id] == Some(Symbol::Expect);
+                let src = operand!(args[0]);
+                self.retain(src);
+                let second = operand!(args[1]);
+                self.pending.truncate(mark);
+                let is_result = matches!(self.function.locals[src], Type::Result(_));
+                let (one, zero) = self.split_tag(src, span);
+                let (ok_block, fail_block) = if is_result { (zero, one) } else { (one, zero) };
+                let ty = self.ty(id)?;
+                let dest = self.local(ty);
+                let join = self.new_block();
+
+                self.current = ok_block;
+                let extracted = self.local(ty);
+                let extract_op = if is_result {
+                    Op::ResultPayload {
+                        source: src,
+                        error: false,
+                    }
+                } else {
+                    Op::Payload(src)
+                };
+                self.emit(extracted, extract_op, span);
+                self.emit(dest, Op::Copy(extracted), span);
+                self.end(Exit::Jump(join));
+
+                self.current = fail_block;
+                if is_expect {
+                    self.end(Exit::Fail(second, span));
+                } else {
+                    self.emit(dest, Op::Copy(second), span);
+                    self.end(Exit::Jump(join));
+                }
+
+                self.current = join;
+                return Ok(Some(dest));
+            }
+            Syntax::Call { name, .. }
+                if matches!(&self.text[name.start..name.end], "Map" | "Set") =>
+            {
+                Op::MapNew
+            }
             Syntax::Call { args, .. } => {
                 let mut values = Vec::with_capacity(args.len());
                 for &arg in args {
@@ -506,10 +2030,63 @@ impl Builder<'_> {
                     self.retain(value);
                     values.push(value);
                 }
-                if self.facts.resolutions[id] == Some(Symbol::Print) {
-                    Op::Print(values[0])
+                let mono_target = if let Some(spec) = self.mono_spec {
+                    self.facts.mono_instances[spec]
+                        .call_targets
+                        .get(&id)
+                        .copied()
                 } else {
-                    Op::Call(self.resolve(id)?, values)
+                    self.facts.mono_calls.get(&id).copied()
+                };
+                if let Some(spec_idx) = mono_target {
+                    Op::Call(self.mono_base + spec_idx, values)
+                } else {
+                    match self.facts.resolutions[id] {
+                        Some(Symbol::Print) => Op::Print(values[0]),
+                        Some(Symbol::Write) => Op::Write(values[0]),
+                        Some(Symbol::Flush) => Op::Flush,
+                        Some(Symbol::ReadLine) => Op::ReadLine,
+                        Some(Symbol::Input) => Op::Input(values.first().copied()),
+                        Some(Symbol::StrConvert) => {
+                            if self.function.locals[values[0]] == Type::Str {
+                                Op::Copy(values[0])
+                            } else {
+                                Op::ToStr(values[0])
+                            }
+                        }
+                        Some(Symbol::IntConvert) => {
+                            if self.function.locals[values[0]] == Type::Float {
+                                Op::FloatToInt(values[0])
+                            } else {
+                                Op::ParseInt(values[0])
+                            }
+                        }
+                        Some(Symbol::FloatConvert) => match self.function.locals[values[0]] {
+                            Type::Int => Op::IntToFloat(values[0]),
+                            Type::Float => Op::Copy(values[0]),
+                            _ => Op::ParseFloat(values[0]),
+                        },
+                        Some(Symbol::ToInt) => Op::ToInt(values[0]),
+                        Some(Symbol::ToFloat) => Op::ToFloat(values[0]),
+                        Some(Symbol::MathFn(op)) => match op {
+                            MathFn::Min | MathFn::Max | MathFn::Pow => {
+                                Op::MathBinary(op, values[0], values[1])
+                            }
+                            _ => Op::MathUnary(op, values[0]),
+                        },
+                        Some(Symbol::StdFn(op)) => Op::StdCall(op, values),
+                        Some(Symbol::Declaration(target))
+                            if !matches!(
+                                self.ast.nodes[target].syntax,
+                                Syntax::Function { .. }
+                            ) =>
+                        {
+                            let callee = self.snapshot(id, self.resolve(id)?);
+                            self.retain(callee);
+                            Op::CallIndirect(callee, values)
+                        }
+                        _ => Op::Call(self.resolve(id)?, values),
+                    }
                 }
             }
             Syntax::Unary { op, operand } => {
@@ -579,7 +2156,11 @@ impl Program {
             .functions
             .get(self.entry)
             .ok_or_else(|| invalid("invalid entry"))?;
-        if main.arity != 0 || main.result != Type::Unit {
+        if main.arity != 0
+            || (!self.async_entry && main.result != Type::Unit)
+            || (self.async_entry
+                && !matches!(main.result, Type::Task(ti) if self.layouts[ti].fields[0].ty == Type::Unit))
+        {
             return Err(invalid("invalid entry signature"));
         }
         if self.layouts.len() > crate::layout::MAX_LAYOUTS {
@@ -587,8 +2168,30 @@ impl Program {
         }
         let mut applications = std::collections::BTreeSet::new();
         for layout in &self.layouts {
-            let tagged = layout.kind != LayoutKind::Struct;
-            if tagged {
+            if layout.fields.iter().any(|f| matches!(f.ty, Type::Param(_))) {
+                continue;
+            }
+            if layout.kind == LayoutKind::Fn {
+                if layout.fields.is_empty() || layout.width != [1, 1] || layout.depth != 1 {
+                    return Err(invalid("invalid function type layout"));
+                }
+                continue;
+            }
+            if matches!(
+                layout.kind,
+                LayoutKind::List | LayoutKind::Map | LayoutKind::Set | LayoutKind::Task
+            ) {
+                let want = if layout.kind == LayoutKind::Map { 2 } else { 1 };
+                if layout.fields.len() != want || layout.width != [0, 1] || layout.depth != 1 {
+                    return Err(invalid("invalid collection layout"));
+                }
+                continue;
+            }
+            let tagged = matches!(
+                layout.kind,
+                LayoutKind::Option | LayoutKind::Result | LayoutKind::Enum
+            );
+            if matches!(layout.kind, LayoutKind::Option | LayoutKind::Result) {
                 let args = match (layout.kind, layout.fields.as_slice()) {
                     (LayoutKind::Option, [t]) => (t.ty, None),
                     (LayoutKind::Result, [t, e]) => (t.ty, Some(e.ty)),
@@ -658,7 +2261,12 @@ impl Program {
                 if i < f.arity {
                     args += match ty {
                         Type::Unit => 0,
-                        Type::Struct(_) | Type::Option(_) | Type::Result(_) => 2,
+                        Type::Struct(_)
+                        | Type::Enum(_)
+                        | Type::Tuple(_)
+                        | Type::Option(_)
+                        | Type::Result(_)
+                        | Type::Fn(_) => 2,
                         _ => 1,
                     };
                 }
@@ -682,8 +2290,8 @@ impl Program {
 
 impl Function {
     fn validate(&self, functions: &[Function], layouts: &[Layout]) -> Result<(), &'static str> {
-        // The core has no loops. Forward edges make block order topological.
-        let mut incoming = vec![None; self.blocks.len()];
+        let n_blocks = self.blocks.len();
+        let mut incoming: Vec<Option<Vec<bool>>> = vec![None; n_blocks];
         let mut entry = vec![false; self.locals.len()];
         entry[..self.arity].fill(true);
         incoming[0] = Some(entry);
@@ -693,10 +2301,81 @@ impl Function {
         {
             return Err("missing Result return storage");
         }
-        // Only a unique edge from the matching tag test permits extraction.
-        let mut guards = vec![None; self.blocks.len()];
+
+        // Fixed-point definite initialization and unique tag-guard computation.
+        let mut pred_count = vec![0usize; n_blocks];
+        let mut guards = vec![None; n_blocks];
+        for block in &self.blocks {
+            match block.exit.ok_or("missing terminator")? {
+                Exit::Jump(to) => {
+                    if to == 0 || to >= n_blocks {
+                        return Err("invalid control flow edge");
+                    }
+                    pred_count[to] += 1;
+                }
+                Exit::Branch(test, yes, no) => {
+                    if yes == 0 || yes >= n_blocks || no == 0 || no >= n_blocks {
+                        return Err("invalid control flow edge");
+                    }
+                    pred_count[yes] += 1;
+                    pred_count[no] += 1;
+                    let guard = match block.instructions.last() {
+                        Some(Instruction {
+                            dest,
+                            op: Op::Tag(x),
+                            ..
+                        }) if *dest == test => Some(*x),
+                        _ => None,
+                    };
+                    if let Some(x) = guard {
+                        guards[yes] = Some((x, true));
+                        guards[no] = Some((x, false));
+                    }
+                }
+                Exit::Return(_) | Exit::Fail(_, _) => {}
+            }
+        }
+        for (i, &count) in pred_count.iter().enumerate() {
+            if count != 1 {
+                guards[i] = None;
+            }
+        }
+
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for i in 0..n_blocks {
+                let Some(mut init) = incoming[i].clone() else {
+                    continue;
+                };
+                for inst in &self.blocks[i].instructions {
+                    if inst.dest < init.len() {
+                        init[inst.dest] = true;
+                    }
+                }
+                let targets: [Option<usize>; 2] = match self.blocks[i].exit.unwrap() {
+                    Exit::Jump(to) => [Some(to), None],
+                    Exit::Branch(_, yes, no) => [Some(yes), Some(no)],
+                    Exit::Return(_) | Exit::Fail(_, _) => [None, None],
+                };
+                for target in targets.into_iter().flatten() {
+                    if let Some(existing) = &mut incoming[target] {
+                        for (a, &b) in existing.iter_mut().zip(&init) {
+                            if *a && !b {
+                                *a = false;
+                                changed = true;
+                            }
+                        }
+                    } else {
+                        incoming[target] = Some(init.clone());
+                        changed = true;
+                    }
+                }
+            }
+        }
+
         for (i, block) in self.blocks.iter().enumerate() {
-            let mut init = incoming[i].take().ok_or("unreachable block")?;
+            let mut init = incoming[i].clone().ok_or("unreachable block")?;
             let read = |n: Local, assigned: &[bool]| {
                 if assigned.get(n) == Some(&true) {
                     Ok(self.locals[n])
@@ -742,6 +2421,29 @@ impl Function {
                     Op::Tag(x) if matches!(ty(*x)?, Type::Option(_) | Type::Result(_)) => {
                         Type::Bool
                     }
+                    Op::EnumTag(x) if matches!(ty(*x)?, Type::Enum(_)) => Type::Int,
+                    Op::Enum { tag, payload } => {
+                        let Some(&Type::Enum(j)) = self.locals.get(inst.dest) else {
+                            return Err("invalid Enum destination");
+                        };
+                        let Some(field) = layouts[j].fields.get(*tag) else {
+                            return Err("invalid Enum tag");
+                        };
+                        match payload {
+                            Some(p) if ty(*p)? == field.ty => Type::Enum(j),
+                            None if field.ty == Type::Unit => Type::Enum(j),
+                            _ => return Err("invalid Enum payload"),
+                        }
+                    }
+                    Op::EnumPayload { source, tag } => {
+                        let Type::Enum(j) = ty(*source)? else {
+                            return Err("invalid Enum projection");
+                        };
+                        let Some(field) = layouts[j].fields.get(*tag) else {
+                            return Err("invalid Enum tag");
+                        };
+                        field.ty
+                    }
                     Op::ResultPayload { source, error }
                         if position == 0 && guards[i] == Some((*source, *error)) =>
                     {
@@ -753,15 +2455,23 @@ impl Function {
                     Op::Propagate(x)
                         if position == 0
                             && guards[i] == Some((*x, true))
-                            && scratch == Some(inst.dest) =>
+                            && (scratch == Some(inst.dest) || self.is_async_poll) =>
                     {
-                        let (Type::Result(j), Type::Result(k)) = (ty(*x)?, self.result) else {
+                        let target_res = if self.is_async_poll {
+                            let Type::Task(ti) = self.locals[0] else {
+                                return Err("invalid async propagation");
+                            };
+                            layouts[ti].fields[0].ty
+                        } else {
+                            self.result
+                        };
+                        let (Type::Result(j), Type::Result(k)) = (ty(*x)?, target_res) else {
                             return Err("invalid propagation");
                         };
                         if layouts[j].fields[1].ty != layouts[k].fields[1].ty {
                             return Err("incompatible propagation error type");
                         }
-                        self.result
+                        target_res
                     }
                     Op::Payload(x) if position == 0 && guards[i] == Some((*x, true)) => {
                         let Type::Option(j) = ty(*x)? else {
@@ -770,7 +2480,8 @@ impl Function {
                         layouts[j].fields[0].ty
                     }
                     Op::Construct(values) => {
-                        let Some(&Type::Struct(i)) = self.locals.get(inst.dest) else {
+                        let Some(&(Type::Struct(i) | Type::Tuple(i))) = self.locals.get(inst.dest)
+                        else {
                             return Err("invalid construction");
                         };
                         let fields = &layouts[i].fields;
@@ -782,10 +2493,10 @@ impl Function {
                                 return Err("invalid field source");
                             }
                         }
-                        Type::Struct(i)
+                        self.locals[inst.dest]
                     }
                     Op::Project(x, j) => {
-                        let Type::Struct(i) = ty(*x)? else {
+                        let (Type::Struct(i) | Type::Tuple(i)) = ty(*x)? else {
                             return Err("invalid projection base");
                         };
                         layouts[i].fields.get(*j).ok_or("invalid projection")?.ty
@@ -797,22 +2508,734 @@ impl Function {
                         ty(*x)?
                     }
                     Op::Int(_) => Type::Int,
+                    Op::Float(_) => Type::Float,
                     Op::Str(_) => Type::Str,
                     Op::Bool(_) => Type::Bool,
                     Op::Copy(x) => ty(*x)?,
-                    Op::Print(x) if ty(*x)? == Type::Str => Type::Unit,
-                    Op::Unary(Kind::Minus, x) if ty(*x)? == Type::Int => Type::Int,
+                    Op::Print(x)
+                        if matches!(ty(*x)?, Type::Str | Type::Int | Type::Float | Type::Bool) =>
+                    {
+                        Type::Unit
+                    }
+                    Op::Write(x)
+                        if matches!(ty(*x)?, Type::Str | Type::Int | Type::Float | Type::Bool) =>
+                    {
+                        let Some(&Type::Result(j)) = self.locals.get(inst.dest) else {
+                            return Err("invalid Write destination");
+                        };
+                        let fields = &layouts[j].fields;
+                        if fields[0].ty != Type::Unit
+                            || !matches!(fields[1].ty, Type::Struct(e) if layouts[e].builtin_name == Some("IoError"))
+                        {
+                            return Err("invalid Write destination");
+                        }
+                        Type::Result(j)
+                    }
+                    Op::Flush => {
+                        let Some(&Type::Result(j)) = self.locals.get(inst.dest) else {
+                            return Err("invalid Flush destination");
+                        };
+                        let fields = &layouts[j].fields;
+                        if fields[0].ty != Type::Unit
+                            || !matches!(fields[1].ty, Type::Struct(e) if layouts[e].builtin_name == Some("IoError"))
+                        {
+                            return Err("invalid Flush destination");
+                        }
+                        Type::Result(j)
+                    }
+                    Op::ReadLine => {
+                        let Some(&Type::Result(j)) = self.locals.get(inst.dest) else {
+                            return Err("invalid ReadLine destination");
+                        };
+                        let fields = &layouts[j].fields;
+                        let ok_is_opt_str = matches!(
+                            fields[0].ty,
+                            Type::Option(opt) if layouts[opt].fields[0].ty == Type::Str
+                        );
+                        let err_is_io = matches!(
+                            fields[1].ty,
+                            Type::Struct(e) if layouts[e].builtin_name == Some("IoError")
+                        );
+                        if !ok_is_opt_str || !err_is_io {
+                            return Err("invalid ReadLine destination");
+                        }
+                        Type::Result(j)
+                    }
+                    Op::Input(prompt) => {
+                        if let Some(p) = prompt
+                            && ty(*p)? != Type::Str
+                        {
+                            return Err("invalid Input prompt");
+                        }
+                        Type::Str
+                    }
+                    Op::ToStr(x) if matches!(ty(*x)?, Type::Int | Type::Float | Type::Bool) => {
+                        Type::Str
+                    }
+                    Op::ToInt(x) if matches!(ty(*x)?, Type::Str | Type::Float) => Type::Int,
+                    Op::IntToFloat(x) if ty(*x)? == Type::Int => Type::Float,
+                    Op::ToFloat(x) if ty(*x)? == Type::Str => Type::Float,
+                    Op::ParseFloat(x) if ty(*x)? == Type::Str => {
+                        let Some(&Type::Result(j)) = self.locals.get(inst.dest) else {
+                            return Err("invalid ParseFloat destination");
+                        };
+                        let fields = &layouts[j].fields;
+                        if fields[0].ty != Type::Float
+                            || !matches!(fields[1].ty, Type::Struct(e) if layouts[e].builtin_name == Some("ParseError"))
+                        {
+                            return Err("invalid ParseFloat destination");
+                        }
+                        Type::Result(j)
+                    }
+                    Op::FloatToInt(x) if ty(*x)? == Type::Float => {
+                        let Some(&Type::Result(j)) = self.locals.get(inst.dest) else {
+                            return Err("invalid FloatToInt destination");
+                        };
+                        let fields = &layouts[j].fields;
+                        if fields[0].ty != Type::Int
+                            || !matches!(fields[1].ty, Type::Struct(e) if layouts[e].builtin_name == Some("ParseError"))
+                        {
+                            return Err("invalid FloatToInt destination");
+                        }
+                        Type::Result(j)
+                    }
+                    Op::MathUnary(MathFn::Abs, x) if matches!(ty(*x)?, Type::Int | Type::Float) => {
+                        ty(*x)?
+                    }
+                    Op::MathUnary(_, x) if ty(*x)? == Type::Float => Type::Float,
+                    Op::MathBinary(MathFn::Min | MathFn::Max, a, b)
+                        if ty(*a)? == ty(*b)? && matches!(ty(*a)?, Type::Int | Type::Float) =>
+                    {
+                        ty(*a)?
+                    }
+                    Op::MathBinary(MathFn::Pow, a, b)
+                        if ty(*a)? == Type::Float && ty(*b)? == Type::Float =>
+                    {
+                        Type::Float
+                    }
+                    Op::ListNew => {
+                        let Some(&Type::List(i)) = self.locals.get(inst.dest) else {
+                            return Err("invalid ListNew destination");
+                        };
+                        Type::List(i)
+                    }
+                    Op::MapNew => match self.locals.get(inst.dest) {
+                        Some(&ty @ (Type::Map(_) | Type::Set(_))) => ty,
+                        _ => return Err("invalid MapNew destination"),
+                    },
+                    Op::MapLen(x) if matches!(ty(*x)?, Type::Map(_) | Type::Set(_)) => Type::Int,
+                    Op::MapClear(x) if matches!(ty(*x)?, Type::Map(_) | Type::Set(_)) => Type::Unit,
+                    Op::MapContains(m, k) => match ty(*m)? {
+                        Type::Map(i) | Type::Set(i) if ty(*k)? == layouts[i].fields[0].ty => {
+                            Type::Bool
+                        }
+                        _ => return Err("invalid MapContains operand"),
+                    },
+                    Op::MapInsert(m, k, v) => match (ty(*m)?, v) {
+                        (Type::Map(i), Some(val))
+                            if ty(*k)? == layouts[i].fields[0].ty
+                                && ty(*val)? == layouts[i].fields[1].ty =>
+                        {
+                            Type::Unit
+                        }
+                        (Type::Set(i), None) if ty(*k)? == layouts[i].fields[0].ty => Type::Bool,
+                        _ => return Err("invalid MapInsert operand"),
+                    },
+                    Op::MapGet(m, k) => match ty(*m)? {
+                        Type::Map(i) if ty(*k)? == layouts[i].fields[0].ty => {
+                            let Some(&Type::Option(opt)) = self.locals.get(inst.dest) else {
+                                return Err("invalid MapGet destination");
+                            };
+                            Type::Option(opt)
+                        }
+                        _ => return Err("invalid MapGet operand"),
+                    },
+                    Op::MapRemove(m, k) => match ty(*m)? {
+                        Type::Map(i) if ty(*k)? == layouts[i].fields[0].ty => {
+                            let Some(&Type::Option(opt)) = self.locals.get(inst.dest) else {
+                                return Err("invalid MapRemove destination");
+                            };
+                            Type::Option(opt)
+                        }
+                        Type::Set(i) if ty(*k)? == layouts[i].fields[0].ty => Type::Bool,
+                        _ => return Err("invalid MapRemove operand"),
+                    },
+                    Op::MapKeys(m) => match ty(*m)? {
+                        Type::Map(_) | Type::Set(_) => {
+                            let Some(&Type::List(li)) = self.locals.get(inst.dest) else {
+                                return Err("invalid MapKeys destination");
+                            };
+                            Type::List(li)
+                        }
+                        _ => return Err("invalid MapKeys operand"),
+                    },
+                    Op::ListLen(x) if matches!(ty(*x)?, Type::List(_)) => Type::Int,
+                    Op::ListClear(x) if matches!(ty(*x)?, Type::List(_)) => Type::Unit,
+                    Op::ListGet(x, idx) | Op::ListRemove(x, idx) if ty(*idx)? == Type::Int => {
+                        let Type::List(i) = ty(*x)? else {
+                            return Err("invalid List operand");
+                        };
+                        layouts[i].fields[0].ty
+                    }
+                    Op::ListGetOpt(x, idx) if ty(*idx)? == Type::Int => {
+                        let Type::List(i) = ty(*x)? else {
+                            return Err("invalid List operand");
+                        };
+                        let Some(&Type::Option(opt)) = self.locals.get(inst.dest) else {
+                            return Err("invalid ListGetOpt destination");
+                        };
+                        if layouts[opt].fields[0].ty != layouts[i].fields[0].ty {
+                            return Err("mismatched ListGetOpt element type");
+                        }
+                        Type::Option(opt)
+                    }
+                    Op::ListPop(x) => {
+                        let Type::List(i) = ty(*x)? else {
+                            return Err("invalid List operand");
+                        };
+                        let Some(&Type::Option(opt)) = self.locals.get(inst.dest) else {
+                            return Err("invalid ListPop destination");
+                        };
+                        if layouts[opt].fields[0].ty != layouts[i].fields[0].ty {
+                            return Err("mismatched ListPop element type");
+                        }
+                        Type::Option(opt)
+                    }
+                    Op::ListSet(x, idx, val) | Op::ListInsert(x, idx, val)
+                        if ty(*idx)? == Type::Int =>
+                    {
+                        let Type::List(i) = ty(*x)? else {
+                            return Err("invalid List operand");
+                        };
+                        if ty(*val)? != layouts[i].fields[0].ty {
+                            return Err("mismatched List element type");
+                        }
+                        Type::Unit
+                    }
+                    Op::ListPush(x, val) => {
+                        let Type::List(i) = ty(*x)? else {
+                            return Err("invalid List operand");
+                        };
+                        if ty(*val)? != layouts[i].fields[0].ty {
+                            return Err("mismatched List element type");
+                        }
+                        Type::Unit
+                    }
+                    Op::ListContains(x, val) => {
+                        let Type::List(i) = ty(*x)? else {
+                            return Err("invalid List operand");
+                        };
+                        if ty(*val)? != layouts[i].fields[0].ty {
+                            return Err("mismatched List element type");
+                        }
+                        Type::Bool
+                    }
+                    Op::ListJoin(x, sep) if ty(*sep)? == Type::Str => {
+                        let Type::List(i) = ty(*x)? else {
+                            return Err("invalid List operand");
+                        };
+                        if layouts[i].fields[0].ty != Type::Str {
+                            return Err("join requires List<str>");
+                        }
+                        Type::Str
+                    }
+                    Op::StrLen(x) | Op::StrByteLen(x) if ty(*x)? == Type::Str => Type::Int,
+                    Op::StrContains(a, b) | Op::StrStartsWith(a, b) | Op::StrEndsWith(a, b)
+                        if ty(*a)? == Type::Str && ty(*b)? == Type::Str =>
+                    {
+                        Type::Bool
+                    }
+                    Op::StrTrim(x)
+                    | Op::StrTrimStart(x)
+                    | Op::StrTrimEnd(x)
+                    | Op::StrToUpper(x)
+                    | Op::StrToLower(x)
+                        if ty(*x)? == Type::Str =>
+                    {
+                        Type::Str
+                    }
+                    Op::StrRepeat(s, n) if ty(*s)? == Type::Str && ty(*n)? == Type::Int => {
+                        Type::Str
+                    }
+                    Op::StrFind(s, needle) if ty(*s)? == Type::Str && ty(*needle)? == Type::Str => {
+                        let Some(&Type::Option(i)) = self.locals.get(inst.dest) else {
+                            return Err("invalid StrFind destination");
+                        };
+                        Type::Option(i)
+                    }
+                    Op::StrSubstring(s, a, b)
+                        if ty(*s)? == Type::Str && ty(*a)? == Type::Int && ty(*b)? == Type::Int =>
+                    {
+                        Type::Str
+                    }
+                    Op::StrSplit(a, b) if ty(*a)? == Type::Str && ty(*b)? == Type::Str => {
+                        let Some(&Type::List(i)) = self.locals.get(inst.dest) else {
+                            return Err("invalid StrSplit destination");
+                        };
+                        if layouts[i].fields[0].ty != Type::Str {
+                            return Err("invalid StrSplit destination");
+                        }
+                        Type::List(i)
+                    }
+                    Op::StrReplace(a, b, c)
+                        if ty(*a)? == Type::Str && ty(*b)? == Type::Str && ty(*c)? == Type::Str =>
+                    {
+                        Type::Str
+                    }
+                    Op::StdCall(op, args) => {
+                        for &a in args {
+                            ty(a)?;
+                        }
+                        let Some(&dest_ty) = self.locals.get(inst.dest) else {
+                            return Err("invalid StdCall destination");
+                        };
+                        match op {
+                            StdFn::EnvArgs
+                                if args.is_empty() && matches!(dest_ty, Type::List(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::EnvHomeDir
+                                if args.is_empty() && matches!(dest_ty, Type::Option(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::EnvCurrentDir
+                                if args.is_empty() && matches!(dest_ty, Type::Result(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::EnvGet
+                            | StdFn::PathFileName
+                            | StdFn::PathParent
+                            | StdFn::PathExtension
+                                if args.len() == 1
+                                    && ty(args[0])? == Type::Str
+                                    && matches!(dest_ty, Type::Option(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::EnvExit | StdFn::TimeSleepMs | StdFn::RandSeed
+                                if args.len() == 1 && ty(args[0])? == Type::Int =>
+                            {
+                                Type::Unit
+                            }
+                            StdFn::PathJoin
+                                if args.len() == 2
+                                    && ty(args[0])? == Type::Str
+                                    && ty(args[1])? == Type::Str =>
+                            {
+                                Type::Str
+                            }
+                            StdFn::PathNormalize
+                                if args.len() == 1 && ty(args[0])? == Type::Str =>
+                            {
+                                Type::Str
+                            }
+                            StdFn::PathIsAbsolute
+                            | StdFn::FsExists
+                            | StdFn::FsIsFile
+                            | StdFn::FsIsDir
+                                if args.len() == 1 && ty(args[0])? == Type::Str =>
+                            {
+                                Type::Bool
+                            }
+                            StdFn::EnvRemove
+                            | StdFn::PathCanonicalize
+                            | StdFn::FsReadText
+                            | StdFn::FsListDir
+                            | StdFn::FsCreateDir
+                            | StdFn::FsRemoveFile
+                                if args.len() == 1
+                                    && ty(args[0])? == Type::Str
+                                    && matches!(dest_ty, Type::Result(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::EnvSet
+                            | StdFn::FsWriteText
+                            | StdFn::FsAppendText
+                            | StdFn::FsRename
+                            | StdFn::FsCopy
+                                if args.len() == 2
+                                    && ty(args[0])? == Type::Str
+                                    && ty(args[1])? == Type::Str
+                                    && matches!(dest_ty, Type::Result(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::TimeNowUnix
+                            | StdFn::TimeNowMs
+                            | StdFn::TimeMonotonicMs
+                            | StdFn::TimeMonotonicNs
+                            | StdFn::RandNextInt
+                                if args.is_empty() =>
+                            {
+                                Type::Int
+                            }
+                            StdFn::TimeFormatUtc
+                                if args.len() == 1 && ty(args[0])? == Type::Int =>
+                            {
+                                Type::Str
+                            }
+                            StdFn::RandIntRange | StdFn::RandSeededIntRange
+                                if args.len() == 2
+                                    && ty(args[0])? == Type::Int
+                                    && ty(args[1])? == Type::Int =>
+                            {
+                                Type::Int
+                            }
+                            StdFn::RandFloat01 if args.is_empty() => Type::Float,
+                            StdFn::ProcessRun | StdFn::ProcessOutput | StdFn::ProcessOutputFull
+                                if args.len() == 2
+                                    && ty(args[0])? == Type::Str
+                                    && matches!(ty(args[1])?, Type::List(_))
+                                    && matches!(dest_ty, Type::Result(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::CryptoBytesHex
+                                if args.len() == 1
+                                    && ty(args[0])? == Type::Int
+                                    && matches!(dest_ty, Type::Result(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::CryptoIntRange
+                                if args.len() == 2
+                                    && ty(args[0])? == Type::Int
+                                    && ty(args[1])? == Type::Int
+                                    && matches!(dest_ty, Type::Result(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::BridgeOpen | StdFn::JsonMinify
+                                if args.len() == 1
+                                    && ty(args[0])? == Type::Str
+                                    && matches!(dest_ty, Type::Result(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::JsonIsValid
+                                if args.len() == 1
+                                    && ty(args[0])? == Type::Str
+                                    && dest_ty == Type::Bool =>
+                            {
+                                Type::Bool
+                            }
+                            StdFn::JsonEscape
+                                if args.len() == 1
+                                    && ty(args[0])? == Type::Str
+                                    && dest_ty == Type::Str =>
+                            {
+                                Type::Str
+                            }
+                            StdFn::JsonGetStr | StdFn::JsonGetInt | StdFn::JsonGetBool
+                                if args.len() == 2
+                                    && ty(args[0])? == Type::Str
+                                    && ty(args[1])? == Type::Str
+                                    && matches!(dest_ty, Type::Result(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::BridgeClose
+                                if args.len() == 1
+                                    && ty(args[0])? == Type::Int
+                                    && matches!(dest_ty, Type::Result(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::BridgeCallInt
+                            | StdFn::BridgeCallBool
+                            | StdFn::BridgeCallStr
+                            | StdFn::BridgeCallBytesHex
+                            | StdFn::BridgeCallBytes
+                                if args.len() == 5
+                                    && ty(args[0])? == Type::Int
+                                    && ty(args[1])? == Type::Str
+                                    && ty(args[2])? == Type::Int
+                                    && ty(args[3])? == Type::Int
+                                    && ty(args[4])? == Type::Str
+                                    && matches!(dest_ty, Type::Result(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::BytesEmpty if args.is_empty() && dest_ty == Type::Bytes => {
+                                Type::Bytes
+                            }
+                            StdFn::AsyncSleep
+                                if args.len() == 1
+                                    && ty(args[0])? == Type::Int
+                                    && matches!(dest_ty, Type::Task(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::AsyncYield
+                                if args.is_empty() && matches!(dest_ty, Type::Task(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::BytesFromList
+                                if args.len() == 1
+                                    && matches!(ty(args[0])?, Type::List(_))
+                                    && matches!(dest_ty, Type::Result(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::BytesToList
+                                if args.len() == 1
+                                    && ty(args[0])? == Type::Bytes
+                                    && matches!(dest_ty, Type::List(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::BytesFromStr
+                                if args.len() == 1
+                                    && ty(args[0])? == Type::Str
+                                    && dest_ty == Type::Bytes =>
+                            {
+                                Type::Bytes
+                            }
+                            StdFn::BytesToUtf8
+                                if args.len() == 1
+                                    && ty(args[0])? == Type::Bytes
+                                    && matches!(dest_ty, Type::Result(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::BytesLen
+                                if args.len() == 1
+                                    && ty(args[0])? == Type::Bytes
+                                    && dest_ty == Type::Int =>
+                            {
+                                Type::Int
+                            }
+                            StdFn::BytesAt
+                                if args.len() == 2
+                                    && ty(args[0])? == Type::Bytes
+                                    && ty(args[1])? == Type::Int
+                                    && dest_ty == Type::Int =>
+                            {
+                                Type::Int
+                            }
+                            StdFn::BytesGetOpt
+                                if args.len() == 2
+                                    && ty(args[0])? == Type::Bytes
+                                    && ty(args[1])? == Type::Int
+                                    && matches!(dest_ty, Type::Option(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::BytesSlice
+                                if args.len() == 3
+                                    && ty(args[0])? == Type::Bytes
+                                    && ty(args[1])? == Type::Int
+                                    && ty(args[2])? == Type::Int
+                                    && dest_ty == Type::Bytes =>
+                            {
+                                Type::Bytes
+                            }
+                            StdFn::EncBase64Encode | StdFn::EncHexEncode
+                                if args.len() == 1
+                                    && ty(args[0])? == Type::Bytes
+                                    && dest_ty == Type::Str =>
+                            {
+                                Type::Str
+                            }
+                            StdFn::EncUrlEncode
+                                if args.len() == 1
+                                    && ty(args[0])? == Type::Str
+                                    && dest_ty == Type::Str =>
+                            {
+                                Type::Str
+                            }
+                            StdFn::EncBase64Decode
+                            | StdFn::EncHexDecode
+                            | StdFn::EncUrlDecode
+                            | StdFn::FsReadBytes
+                                if args.len() == 1
+                                    && ty(args[0])? == Type::Str
+                                    && matches!(dest_ty, Type::Result(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::CryptoBytes
+                                if args.len() == 1
+                                    && ty(args[0])? == Type::Int
+                                    && matches!(dest_ty, Type::Result(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::FsWriteBytes
+                                if args.len() == 2
+                                    && ty(args[0])? == Type::Str
+                                    && ty(args[1])? == Type::Bytes
+                                    && matches!(dest_ty, Type::Result(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::BridgeCallFloat
+                                if args.len() == 5
+                                    && ty(args[0])? == Type::Int
+                                    && ty(args[1])? == Type::Str
+                                    && ty(args[2])? == Type::Int
+                                    && ty(args[3])? == Type::Float
+                                    && ty(args[4])? == Type::Str
+                                    && matches!(dest_ty, Type::Result(_)) =>
+                            {
+                                dest_ty
+                            }
+                            _ => return Err("invalid StdCall operands"),
+                        }
+                    }
+                    Op::ParseInt(x) if ty(*x)? == Type::Str => {
+                        let Some(&Type::Result(j)) = self.locals.get(inst.dest) else {
+                            return Err("invalid ParseInt destination");
+                        };
+                        let fields = &layouts[j].fields;
+                        if fields[0].ty != Type::Int
+                            || !matches!(fields[1].ty, Type::Struct(e) if layouts[e].builtin_name == Some("ParseError"))
+                        {
+                            return Err("invalid ParseInt destination");
+                        }
+                        Type::Result(j)
+                    }
+                    Op::Unary(Kind::Minus, x) if matches!(ty(*x)?, Type::Int | Type::Float) => {
+                        ty(*x)?
+                    }
                     Op::Unary(Kind::Bang, x) if ty(*x)? == Type::Bool => Type::Bool,
                     Op::Binary(op, a, b) if ty(*a)? == ty(*b)? => match (op, ty(*a)?) {
                         (Kind::Plus, Type::Str) => Type::Str,
-                        (Kind::Eq | Kind::Ne, Type::Int | Type::Str | Type::Bool) => Type::Bool,
-                        (Kind::Lt | Kind::Le | Kind::Gt | Kind::Ge, Type::Int) => Type::Bool,
+                        (Kind::Plus, Type::Bytes) => Type::Bytes,
+                        (
+                            Kind::Eq | Kind::Ne,
+                            Type::Int | Type::Float | Type::Str | Type::Bytes | Type::Bool,
+                        ) => Type::Bool,
+                        (Kind::Lt | Kind::Le | Kind::Gt | Kind::Ge, Type::Int | Type::Float) => {
+                            Type::Bool
+                        }
                         (
                             Kind::Plus | Kind::Minus | Kind::Star | Kind::Slash | Kind::Percent,
                             Type::Int,
                         ) => Type::Int,
+                        (Kind::Plus | Kind::Minus | Kind::Star | Kind::Slash, Type::Float) => {
+                            Type::Float
+                        }
                         _ => return Err("invalid binary operator"),
                     },
+                    Op::TaskNew { poll_fn, args, .. } => {
+                        let callee = functions.get(*poll_fn).ok_or("invalid task poll fn")?;
+                        if !callee.is_async_poll {
+                            return Err("task poll target must be async poll fn");
+                        }
+                        for &a in args {
+                            let _ = ty(a)?;
+                        }
+                        let Some(&Type::Task(ti)) = self.locals.get(inst.dest) else {
+                            return Err("invalid TaskNew destination");
+                        };
+                        Type::Task(ti)
+                    }
+                    Op::TaskState(t) | Op::TaskPollChild(t) if matches!(ty(*t)?, Type::Task(_)) => {
+                        Type::Int
+                    }
+                    Op::TaskCancel(t) | Op::TaskIsDone(t) if matches!(ty(*t)?, Type::Task(_)) => {
+                        Type::Bool
+                    }
+                    Op::TaskSave {
+                        task,
+                        child,
+                        locals,
+                        ..
+                    } if matches!(ty(*task)?, Type::Task(_))
+                        && matches!(ty(*child)?, Type::Task(_)) =>
+                    {
+                        for &(l, _, _) in locals {
+                            if l >= self.locals.len() {
+                                return Err("invalid TaskSave local");
+                            }
+                        }
+                        Type::Unit
+                    }
+                    Op::TaskLoadLocal { task, .. } if matches!(ty(*task)?, Type::Task(_)) => *self
+                        .locals
+                        .get(inst.dest)
+                        .ok_or("invalid TaskLoadLocal dest")?,
+                    Op::TaskChild(task) if matches!(ty(*task)?, Type::Task(_)) => {
+                        let Some(&Type::Task(ti)) = self.locals.get(inst.dest) else {
+                            return Err("invalid TaskChild dest");
+                        };
+                        Type::Task(ti)
+                    }
+                    Op::TaskTakeResult(child) => {
+                        let Type::Task(ti) = ty(*child)? else {
+                            return Err("invalid TaskTakeResult source");
+                        };
+                        layouts[ti].fields[0].ty
+                    }
+                    Op::TaskComplete { task, value } if matches!(ty(*task)?, Type::Task(_)) => {
+                        if let Some(v) = value {
+                            let _ = ty(*v)?;
+                        }
+                        Type::Unit
+                    }
+                    Op::FnRef(target) => {
+                        let callee = functions.get(*target).ok_or("invalid fn ref target")?;
+                        let Some(&Type::Fn(sig_idx)) = self.locals.get(inst.dest) else {
+                            return Err("invalid FnRef destination");
+                        };
+                        let layout = layouts.get(sig_idx).ok_or("invalid FnRef layout")?;
+                        let env_offset = usize::from(callee.is_closure);
+                        if layout.kind != LayoutKind::Fn
+                            || layout.fields.len() != callee.arity - env_offset + 1
+                            || layout.fields[0].ty != callee.result
+                        {
+                            return Err("mismatched FnRef signature");
+                        }
+                        for (field, &param_ty) in
+                            layout.fields[1..].iter().zip(&callee.locals[env_offset..])
+                        {
+                            if field.ty != param_ty {
+                                return Err("mismatched FnRef parameter type");
+                            }
+                        }
+                        Type::Fn(sig_idx)
+                    }
+                    Op::Closure(target, captures) => {
+                        let callee = functions.get(*target).ok_or("invalid closure target")?;
+                        if !callee.is_closure {
+                            return Err("closure target must be a closure function");
+                        }
+                        for &cap in captures {
+                            let _ = ty(cap)?;
+                        }
+                        let Some(&Type::Fn(sig_idx)) = self.locals.get(inst.dest) else {
+                            return Err("invalid Closure destination");
+                        };
+                        let layout = layouts.get(sig_idx).ok_or("invalid Closure layout")?;
+                        if layout.kind != LayoutKind::Fn
+                            || layout.fields.len() != callee.arity
+                            || layout.fields[0].ty != callee.result
+                        {
+                            return Err("mismatched Closure signature");
+                        }
+                        for (field, &param_ty) in layout.fields[1..].iter().zip(&callee.locals[1..])
+                        {
+                            if field.ty != param_ty {
+                                return Err("mismatched Closure parameter type");
+                            }
+                        }
+                        Type::Fn(sig_idx)
+                    }
+                    Op::ClosureLoad { env, .. } => {
+                        if ty(*env)? != Type::Str {
+                            return Err("invalid ClosureLoad env");
+                        }
+                        *self
+                            .locals
+                            .get(inst.dest)
+                            .ok_or("invalid ClosureLoad dest")?
+                    }
                     Op::Call(target, args) => {
                         let callee = functions.get(*target).ok_or("invalid call target")?;
                         if callee.arity != args.len() || callee.arity > callee.locals.len() {
@@ -824,6 +3247,21 @@ impl Function {
                             }
                         }
                         callee.result
+                    }
+                    Op::CallIndirect(callee, args) => {
+                        let Type::Fn(sig_idx) = ty(*callee)? else {
+                            return Err("invalid CallIndirect callee");
+                        };
+                        let layout = layouts.get(sig_idx).ok_or("invalid CallIndirect layout")?;
+                        if layout.kind != LayoutKind::Fn || layout.fields.len() != args.len() + 1 {
+                            return Err("invalid CallIndirect arity");
+                        }
+                        for (&arg, field) in args.iter().zip(&layout.fields[1..]) {
+                            if ty(arg)? != field.ty {
+                                return Err("invalid CallIndirect argument type");
+                            }
+                        }
+                        layout.fields[0].ty
                     }
                     _ => return Err("invalid operand type"),
                 };
@@ -844,22 +3282,6 @@ impl Function {
             if staged && !matches!(block.exit,Some(Exit::Return(x)) if x==scratch) {
                 return Err("staged Result must return immediately");
             }
-            let mut merge =
-                |target: usize, guard: Option<(Local, bool)>| -> Result<(), &'static str> {
-                    if target <= i || target >= incoming.len() {
-                        return Err("invalid control flow edge");
-                    }
-                    if let Some(existing) = &mut incoming[target] {
-                        guards[target] = None;
-                        for (a, b) in existing.iter_mut().zip(&init) {
-                            *a &= *b;
-                        }
-                    } else {
-                        guards[target] = guard;
-                        incoming[target] = Some(init.clone());
-                    }
-                    Ok(())
-                };
             match block.exit.ok_or("missing terminator")? {
                 Exit::Return(value) => {
                     if scratch.is_some() && !staged {
@@ -869,21 +3291,16 @@ impl Function {
                         return Err("invalid return type");
                     }
                 }
-                Exit::Jump(to) => merge(to, None)?,
-                Exit::Branch(test, yes, no) => {
+                Exit::Fail(msg, _) => {
+                    if read(msg, &init)? != Type::Str {
+                        return Err("invalid fail message");
+                    }
+                }
+                Exit::Jump(_) => {}
+                Exit::Branch(test, _, _) => {
                     if read(test, &init)? != Type::Bool {
                         return Err("invalid branch condition");
                     }
-                    let guard = match block.instructions.last() {
-                        Some(Instruction {
-                            dest,
-                            op: Op::Tag(x),
-                            ..
-                        }) if *dest == test => Some(*x),
-                        _ => None,
-                    };
-                    merge(yes, guard.map(|x| (x, true)))?;
-                    merge(no, guard.map(|x| (x, false)))?;
                 }
             }
         }
@@ -902,36 +3319,171 @@ pub struct RootPlan {
 impl Instruction {
     fn inputs(&self, mut visit: impl FnMut(Local)) {
         match &self.op {
-            Op::Unit | Op::Int(_) | Op::Bool(_) | Op::Str(_) => {}
+            Op::Unit
+            | Op::Int(_)
+            | Op::Float(_)
+            | Op::Bool(_)
+            | Op::Str(_)
+            | Op::FnRef(_)
+            | Op::Flush
+            | Op::ReadLine
+            | Op::ListNew
+            | Op::MapNew
+            | Op::Enum { payload: None, .. } => {}
             Op::EndBorrow => visit(self.dest),
             Op::Result { payload: x, .. }
             | Op::ResultPayload { source: x, .. }
+            | Op::EnumPayload { source: x, .. }
+            | Op::Enum {
+                payload: Some(x), ..
+            }
+            | Op::EnumTag(x)
             | Op::Propagate(x) => visit(*x),
-            Op::Option(None) => {}
-            Op::Option(Some(x)) | Op::Tag(x) | Op::Payload(x) | Op::Project(x, _) => visit(*x),
+            Op::Option(None) | Op::Input(None) => {}
+            Op::Option(Some(x))
+            | Op::Input(Some(x))
+            | Op::Tag(x)
+            | Op::Payload(x)
+            | Op::Project(x, _) => visit(*x),
             Op::Replace(x) => {
                 visit(*x);
                 visit(self.dest);
             }
             Op::Construct(values) => values.iter().copied().for_each(visit),
-            Op::Copy(x) | Op::Print(x) | Op::Unary(_, x) => visit(*x),
-            Op::Binary(_, x, y) => {
+            Op::TaskNew { args, .. } => args.iter().copied().for_each(visit),
+            Op::TaskState(x)
+            | Op::TaskLoadLocal { task: x, .. }
+            | Op::TaskChild(x)
+            | Op::TaskPollChild(x)
+            | Op::TaskTakeResult(x)
+            | Op::TaskCancel(x)
+            | Op::TaskIsDone(x) => visit(*x),
+            Op::TaskSave {
+                task,
+                child,
+                locals,
+                ..
+            } => {
+                visit(*task);
+                visit(*child);
+                for &(l, _, _) in locals {
+                    visit(l);
+                }
+            }
+            Op::TaskComplete { task, value } => {
+                visit(*task);
+                if let Some(v) = value {
+                    visit(*v);
+                }
+            }
+            Op::Copy(x)
+            | Op::Print(x)
+            | Op::Write(x)
+            | Op::ToStr(x)
+            | Op::ParseInt(x)
+            | Op::ToInt(x)
+            | Op::IntToFloat(x)
+            | Op::ParseFloat(x)
+            | Op::ToFloat(x)
+            | Op::FloatToInt(x)
+            | Op::MathUnary(_, x)
+            | Op::ListLen(x)
+            | Op::ListPop(x)
+            | Op::ListClear(x)
+            | Op::MapLen(x)
+            | Op::MapClear(x)
+            | Op::MapKeys(x)
+            | Op::StrLen(x)
+            | Op::StrByteLen(x)
+            | Op::StrTrim(x)
+            | Op::StrTrimStart(x)
+            | Op::StrTrimEnd(x)
+            | Op::StrToUpper(x)
+            | Op::StrToLower(x)
+            | Op::Unary(_, x) => visit(*x),
+            Op::Binary(_, x, y)
+            | Op::MathBinary(_, x, y)
+            | Op::ListGet(x, y)
+            | Op::ListGetOpt(x, y)
+            | Op::ListPush(x, y)
+            | Op::ListRemove(x, y)
+            | Op::ListContains(x, y)
+            | Op::ListJoin(x, y)
+            | Op::StrContains(x, y)
+            | Op::StrStartsWith(x, y)
+            | Op::StrEndsWith(x, y)
+            | Op::StrSplit(x, y)
+            | Op::StrRepeat(x, y)
+            | Op::StrFind(x, y)
+            | Op::MapContains(x, y)
+            | Op::MapGet(x, y)
+            | Op::MapRemove(x, y)
+            | Op::MapInsert(x, y, None) => {
                 visit(*x);
                 visit(*y);
             }
-            Op::Call(_, args) => args.iter().copied().for_each(visit),
+            Op::ListSet(x, y, z)
+            | Op::ListInsert(x, y, z)
+            | Op::StrReplace(x, y, z)
+            | Op::StrSubstring(x, y, z)
+            | Op::MapInsert(x, y, Some(z)) => {
+                visit(*x);
+                visit(*y);
+                visit(*z);
+            }
+            Op::Call(_, args) | Op::StdCall(_, args) | Op::Closure(_, args) => {
+                args.iter().copied().for_each(visit)
+            }
+            Op::ClosureLoad { env, .. } => visit(*env),
+            Op::CallIndirect(callee, args) => {
+                visit(*callee);
+                args.iter().copied().for_each(visit);
+            }
         }
     }
 
     pub fn may_collect(&self, f: &Function) -> bool {
         match self.op {
-            Op::Call(..) | Op::Str(_) => true,
+            Op::Call(..)
+            | Op::CallIndirect(..)
+            | Op::Closure(..)
+            | Op::Str(_)
+            | Op::Write(_)
+            | Op::Flush
+            | Op::ReadLine
+            | Op::Input(_)
+            | Op::ToStr(_)
+            | Op::ParseInt(_)
+            | Op::ParseFloat(_)
+            | Op::FloatToInt(_)
+            | Op::ListNew
+            | Op::ListPush(_, _)
+            | Op::ListInsert(_, _, _)
+            | Op::ListJoin(_, _)
+            | Op::MapNew
+            | Op::MapInsert(_, _, _)
+            | Op::MapKeys(_)
+            | Op::StrTrim(_)
+            | Op::StrTrimStart(_)
+            | Op::StrTrimEnd(_)
+            | Op::StrToUpper(_)
+            | Op::StrToLower(_)
+            | Op::StrSplit(_, _)
+            | Op::StrReplace(_, _, _)
+            | Op::StrRepeat(_, _)
+            | Op::StrSubstring(_, _, _)
+            | Op::StdCall(_, _)
+            | Op::TaskNew { .. }
+            | Op::TaskPollChild(_) => true,
             Op::Binary(Kind::Plus, ..) => f.locals[self.dest] == Type::Str,
             // Equality and print are synchronous leaves without heap access.
             Op::Unit
             | Op::EndBorrow
             | Op::Result { .. }
             | Op::ResultPayload { .. }
+            | Op::Enum { .. }
+            | Op::EnumTag(_)
+            | Op::EnumPayload { .. }
             | Op::Propagate(_)
             | Op::Option(_)
             | Op::Tag(_)
@@ -940,46 +3492,107 @@ impl Instruction {
             | Op::Replace(_)
             | Op::Project(..)
             | Op::Int(_)
+            | Op::Float(_)
             | Op::Bool(_)
             | Op::Copy(_)
             | Op::Print(_)
+            | Op::ToInt(_)
+            | Op::IntToFloat(_)
+            | Op::TaskState(_)
+            | Op::TaskSave { .. }
+            | Op::TaskLoadLocal { .. }
+            | Op::TaskChild(_)
+            | Op::TaskTakeResult(_)
+            | Op::TaskComplete { .. }
+            | Op::TaskCancel(_)
+            | Op::TaskIsDone(_)
+            | Op::ToFloat(_)
+            | Op::MathUnary(..)
+            | Op::MathBinary(..)
+            | Op::ListLen(_)
+            | Op::ListGet(_, _)
+            | Op::ListGetOpt(_, _)
+            | Op::ListSet(_, _, _)
+            | Op::ListPop(_)
+            | Op::ListRemove(_, _)
+            | Op::ListClear(_)
+            | Op::ListContains(_, _)
+            | Op::MapLen(_)
+            | Op::MapClear(_)
+            | Op::MapContains(_, _)
+            | Op::MapGet(_, _)
+            | Op::MapRemove(_, _)
+            | Op::StrLen(_)
+            | Op::StrByteLen(_)
+            | Op::StrContains(_, _)
+            | Op::StrStartsWith(_, _)
+            | Op::StrEndsWith(_, _)
+            | Op::StrFind(_, _)
             | Op::Unary(..)
+            | Op::FnRef(_)
+            | Op::ClosureLoad { .. }
             | Op::Binary(..) => false,
         }
     }
 }
 
 impl Function {
-    /// Requires validated forward-only MIR. Failure edges only pop the frame.
+    /// Requires validated MIR. Computes fixed-point backward root liveness and
+    /// verifies every edge forward. Failure edges only pop the frame.
     pub fn root_plan(&self, layouts: &[Layout]) -> Result<Vec<RootPlan>, CompileError> {
         let managed = |x: Local| self.locals[x].width(layouts)[1] != 0;
-        let mut plans: Vec<_> = self.blocks.iter().map(|_| RootPlan::default()).collect();
-        let mut incoming = vec![Vec::new(); self.blocks.len()];
-        let mut clears = 0;
-        for (i, block) in self.blocks.iter().enumerate().rev() {
-            let mut live = vec![false; self.locals.len()];
-            match block.exit {
-                Some(Exit::Return(value)) => {
-                    if let Some(x) = value {
-                        live[x] = managed(x);
-                    }
-                }
-                Some(Exit::Jump(to)) => live.clone_from(&incoming[to]),
-                Some(Exit::Branch(_, yes, no)) => {
-                    for (x, bit) in live.iter_mut().enumerate() {
-                        let (a, b) = (incoming[yes][x], incoming[no][x]);
-                        *bit = a || b;
-                        if a != b {
-                            clears += self.locals[x].width(layouts)[1];
-                            if clears > MAX_BRANCH_CLEARS {
-                                return Err(CLEAR_LIMIT);
-                            }
-                            plans[if a { no } else { yes }].entry.push(x);
+        let n_blocks = self.blocks.len();
+        let n_locals = self.locals.len();
+        let mut live_in = vec![vec![false; n_locals]; n_blocks];
+        let mut live_out = vec![vec![false; n_locals]; n_blocks];
+
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (i, block) in self.blocks.iter().enumerate().rev() {
+                let mut out = vec![false; n_locals];
+                match block.exit {
+                    Some(Exit::Return(value)) => {
+                        if let Some(x) = value {
+                            out[x] = managed(x);
                         }
                     }
+                    Some(Exit::Fail(msg, _)) => {
+                        out[msg] = managed(msg);
+                    }
+                    Some(Exit::Jump(to)) => out.clone_from(&live_in[to]),
+                    Some(Exit::Branch(_, yes, no)) => {
+                        for (x, bit) in out.iter_mut().enumerate() {
+                            *bit = live_in[yes][x] || live_in[no][x];
+                        }
+                    }
+                    None => return Err(CompileError::Internal("missing MIR terminator".into())),
                 }
-                None => return Err(CompileError::Internal("missing MIR terminator".into())),
+                let mut cur = out.clone();
+                for inst in block.instructions.iter().rev() {
+                    if managed(inst.dest) {
+                        cur[inst.dest] = false;
+                    }
+                    inst.inputs(|x| {
+                        if managed(x) {
+                            cur[x] = true;
+                        }
+                    });
+                }
+                if cur != live_in[i] {
+                    live_in[i] = cur;
+                    changed = true;
+                }
+                live_out[i] = out;
             }
+        }
+
+        let mut plans: Vec<_> = self.blocks.iter().map(|_| RootPlan::default()).collect();
+        let mut clears = 0usize;
+        let mut entry_seen = vec![vec![false; n_locals]; n_blocks];
+
+        for (i, block) in self.blocks.iter().enumerate() {
+            let mut live = live_out[i].clone();
             let plan = &mut plans[i];
             for inst in block.instructions.iter().rev() {
                 let dest = inst.dest;
@@ -1012,18 +3625,36 @@ impl Function {
                 plan.after.push(dead);
             }
             plan.after.reverse();
-            incoming[i] = live;
+
+            let targets: [Option<usize>; 2] = match block.exit {
+                Some(Exit::Jump(to)) => [Some(to), None],
+                Some(Exit::Branch(_, yes, no)) => [Some(yes), Some(no)],
+                _ => [None, None],
+            };
+            for target in targets.into_iter().flatten() {
+                for x in 0..n_locals {
+                    if live_out[i][x] && !live_in[target][x] && !entry_seen[target][x] {
+                        entry_seen[target][x] = true;
+                        clears += self.locals[x].width(layouts)[1];
+                        if clears > MAX_BRANCH_CLEARS {
+                            return Err(CLEAR_LIMIT);
+                        }
+                        plans[target].entry.push(x);
+                    }
+                }
+            }
         }
-        for (x, &live) in incoming[0].iter().take(self.arity).enumerate() {
-            if managed(x) && !live {
+        for (x, &live) in live_in[0].iter().take(self.arity).enumerate() {
+            if managed(x) && !live && !entry_seen[0][x] {
+                entry_seen[0][x] = true;
                 plans[0].entry.push(x);
             }
         }
+
         // Independently replay the stores forward. A slot read must have a
-        // value on every edge. Dead branch-specific values are cleared before
-        // the first instruction in the successor. Failure has no managed uses.
+        // value on every edge. Dead values are cleared on entry to successors.
         for (i, block) in self.blocks.iter().enumerate() {
-            let mut filled = incoming[i].clone();
+            let mut filled = live_in[i].clone();
             for (inst, dead) in block.instructions.iter().zip(&plans[i].after) {
                 let mut missing = false;
                 inst.inputs(|x| missing |= managed(x) && !filled[x]);
@@ -1040,7 +3671,7 @@ impl Function {
                 for &x in &plans[to].entry {
                     sent[x] = false;
                 }
-                sent == incoming[to]
+                sent == live_in[to]
             };
             let valid = match block.exit {
                 Some(Exit::Branch(_, a, b)) => edge(a) && edge(b),
@@ -1049,6 +3680,10 @@ impl Function {
                     .iter()
                     .enumerate()
                     .all(|(x, &rooted)| rooted == (value == Some(x) && managed(x))),
+                Some(Exit::Fail(msg, _)) => filled
+                    .iter()
+                    .enumerate()
+                    .all(|(x, &rooted)| rooted == (x == msg && managed(x))),
                 None => false,
             };
             if !valid {

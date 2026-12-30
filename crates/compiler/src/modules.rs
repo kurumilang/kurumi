@@ -45,6 +45,7 @@ pub fn check_project<'a>(
     text.clear();
     let mut ast = Ast::default();
     let mut starts = Vec::new();
+    let mut fallback_locations = BTreeMap::new();
     let mut reports = Reports::default();
     let mut pending = BTreeMap::from([(entry.to_owned(), Span::default())]);
     let mut seen = BTreeSet::new();
@@ -86,6 +87,7 @@ pub fn check_project<'a>(
         };
         if bytes.len() > limit {
             ast.files.last_mut().unwrap().invalid = true;
+            fallback_locations.insert(base, (1, 1));
             reports.push(Diagnostic::limit(
                 zero,
                 if limit == MAX_BYTES {
@@ -99,6 +101,7 @@ pub fn check_project<'a>(
         remaining -= bytes.len();
         if bytes.starts_with("\u{feff}".as_bytes()) {
             ast.files.last_mut().unwrap().invalid = true;
+            fallback_locations.insert(base, (1, 1));
             text.push('\u{feff}');
             reports.push(Diagnostic::error(
                 "K0001",
@@ -113,7 +116,10 @@ pub fn check_project<'a>(
         match std::str::from_utf8(&bytes) {
             Ok(src) => text.push_str(src),
             Err(e) => {
-                let start = base + e.valid_up_to();
+                let valid_len = e.valid_up_to();
+                let start = base + valid_len;
+                let valid = std::str::from_utf8(&bytes[..valid_len]).unwrap_or("");
+                fallback_locations.insert(start, crate::prefix_location(valid));
                 ast.files.last_mut().unwrap().invalid = true;
                 // Reserve the invalid snapshot's interval without decoding it.
                 text.extend(std::iter::repeat_n(' ', bytes.len()));
@@ -156,6 +162,9 @@ pub fn check_project<'a>(
                 reports.push(Diagnostic::limit(node.span, "import edge limit exceeded"));
                 break;
             }
+            if is_virtual_std(path) {
+                continue;
+            }
             if !seen.contains(path) && !pending.contains_key(path) {
                 if seen.len() + pending.len() >= MAX_FILES {
                     reports.push(Diagnostic::limit(node.span, "module count limit exceeded"));
@@ -188,9 +197,29 @@ pub fn check_project<'a>(
         tokens: vec![],
         ast,
         starts,
+        fallback_locations,
         diagnostics,
         semantics,
     })
+}
+
+fn is_virtual_std(path: &str) -> bool {
+    matches!(
+        path,
+        "std/math.krm"
+            | "std/env.krm"
+            | "std/path.krm"
+            | "std/fs.krm"
+            | "std/time.krm"
+            | "std/rand.krm"
+            | "std/process.krm"
+            | "std/crypto/random.krm"
+            | "std/bridge.krm"
+            | "std/json.krm"
+            | "std/bytes.krm"
+            | "std/encoding.krm"
+            | "std/task.krm"
+    )
 }
 
 fn check_cycles(ast: &Ast, reports: &mut Reports) {
@@ -198,6 +227,9 @@ fn check_cycles(ast: &Ast, reports: &mut Reports) {
     for &id in &ast.imports {
         let node = &ast.nodes[id];
         if let Syntax::Import { path, .. } = &node.syntax {
+            if is_virtual_std(path) {
+                continue;
+            }
             let to = ast
                 .files
                 .iter()

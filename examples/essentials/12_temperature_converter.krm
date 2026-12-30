@@ -1,0 +1,18 @@
+fn c_to_f(c: f64) -> f64 {
+    return c * 9.0 / 5.0 + 32.0
+}
+
+fn c_to_k(c: f64) -> f64 {
+    return c + 273.15
+}
+
+fn f_to_c(f: f64) -> f64 {
+    return (f - 32.0) * 5.0 / 9.0
+}
+
+fn main() {
+    let c = to_float(input("Celsius: "))
+    let f = c_to_f(c)
+    let k = c_to_k(c)
+    print(f"{c} C = {f} F = {k} K (round-trip: {f_to_c(f)} C)")
+}

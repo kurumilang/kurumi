@@ -1,0 +1,119 @@
+// Type-safe Discord Gateway event model and lossless wire parser.
+
+pub enum DiscordEvent {
+    Ready(str, str, str),
+    MessageCreate(str, str, str, str),
+    MessageUpdate(str, str, str),
+    MessageDelete(str, str),
+    SlashCommand(str, str, str, str, str, str, str),
+    ComponentClick(str, str, str, str, str, str),
+    GuildCreate(str, str),
+    GuildDelete(str),
+    GuildMemberAdd(str, str, str),
+    GuildMemberRemove(str, str, str),
+    VoiceStateUpdate(str, str, str),
+    Reconnect(str),
+    Disconnect(str),
+    Error(str, str),
+    Timeout,
+    Shutdown,
+}
+
+pub fn parse_event(raw: str) -> DiscordEvent {
+    if raw == "TIMEOUT" {
+        return DiscordEvent.Timeout
+    }
+    if raw == "SHUTDOWN" {
+        return DiscordEvent.Shutdown
+    }
+    let parts = raw.split("|")
+    if parts.len() == 0 {
+        return DiscordEvent.Timeout
+    }
+    let tag = parts[0]
+    if tag == "READY" && parts.len() >= 4 {
+        return DiscordEvent.Ready(parts[1], parts[2], parts[3])
+    }
+    if tag == "READY" && parts.len() >= 2 {
+        return DiscordEvent.Ready(parts[1], "", "")
+    }
+    if tag == "MESSAGE_CREATE" && parts.len() >= 5 {
+        return DiscordEvent.MessageCreate(parts[1], parts[2], parts[3], parts[4])
+    }
+    if tag == "MESSAGE_UPDATE" && parts.len() >= 4 {
+        return DiscordEvent.MessageUpdate(parts[1], parts[2], parts[3])
+    }
+    if tag == "MESSAGE_DELETE" && parts.len() >= 3 {
+        return DiscordEvent.MessageDelete(parts[1], parts[2])
+    }
+    if tag == "INTERACTION_CMD" && parts.len() >= 8 {
+        return DiscordEvent.SlashCommand(
+            parts[1],
+            parts[2],
+            parts[3],
+            parts[4],
+            parts[5],
+            parts[6],
+            parts[7]
+        )
+    }
+    if tag == "INTERACTION_COMP" && parts.len() >= 7 {
+        return DiscordEvent.ComponentClick(
+            parts[1],
+            parts[2],
+            parts[3],
+            parts[4],
+            parts[5],
+            parts[6]
+        )
+    }
+    if tag == "GUILD_CREATE" && parts.len() >= 3 {
+        return DiscordEvent.GuildCreate(parts[1], parts[2])
+    }
+    if tag == "GUILD_DELETE" && parts.len() >= 2 {
+        return DiscordEvent.GuildDelete(parts[1])
+    }
+    if tag == "GUILD_MEMBER_ADD" && parts.len() >= 4 {
+        return DiscordEvent.GuildMemberAdd(parts[1], parts[2], parts[3])
+    }
+    if tag == "GUILD_MEMBER_REMOVE" && parts.len() >= 4 {
+        return DiscordEvent.GuildMemberRemove(parts[1], parts[2], parts[3])
+    }
+    if tag == "VOICE_STATE_UPDATE" && parts.len() >= 4 {
+        return DiscordEvent.VoiceStateUpdate(parts[1], parts[2], parts[3])
+    }
+    if tag == "RECONNECT" && parts.len() >= 2 {
+        return DiscordEvent.Reconnect(parts[1])
+    }
+    if tag == "DISCONNECT" && parts.len() >= 2 {
+        return DiscordEvent.Disconnect(parts[1])
+    }
+    if tag == "ERROR" && parts.len() >= 3 {
+        return DiscordEvent.Error(parts[1], parts[2])
+    }
+    return DiscordEvent.Error("decode", raw)
+}
+
+fn decode_wire(s: str) -> str {
+    let a = s.replace("%7C", "|")
+    let b = a.replace("%0D", "\r")
+    let c = b.replace("%0A", "\n")
+    let d = c.replace("%3B", ";")
+    let e = d.replace("%3D", "=")
+    return e.replace("%25", "%")
+}
+
+pub fn find_option(options_raw: str, key: str) -> Option<str> {
+    if options_raw.is_empty() {
+        return None
+    }
+    let pairs = options_raw.split(";")
+    let prefix = f"{key}="
+    for pair in pairs {
+        if pair.starts_with(prefix) {
+            let raw = pair.substring(prefix.len(), pair.len())
+            return Some(decode_wire(raw))
+        }
+    }
+    return None
+}

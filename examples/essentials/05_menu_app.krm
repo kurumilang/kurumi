@@ -1,0 +1,21 @@
+fn main() {
+    var balance = 100
+    loop {
+        let cmd = input("Command (add/sub/show/exit): ")
+        if cmd == "add" {
+            let amount = to_int(input("Amount: "))
+            balance += amount
+            print(f"Balance: {balance}")
+        } else if cmd == "sub" {
+            let amount = to_int(input("Amount: "))
+            balance -= amount
+            print(f"Balance: {balance}")
+        } else if cmd == "show" {
+            print(f"Balance: {balance}")
+        } else if cmd == "exit" {
+            break
+        } else {
+            print(f"Unknown command: {cmd}")
+        }
+    }
+}

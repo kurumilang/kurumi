@@ -1,0 +1,53 @@
+import std.env.args
+import std.fs.exists
+import std.fs.read_text
+import std.fs.write_text
+
+fn load_tasks(path: str) -> List<str> {
+    if !exists(path) {
+        let empty: List<str> = []
+        return empty
+    }
+    let content = expect(read_text(path), "cannot read todo file").trim()
+    if content.is_empty() {
+        let empty: List<str> = []
+        return empty
+    }
+    return content.split("\n")
+}
+
+fn save_tasks(path: str, tasks: List<str>) {
+    let joined = tasks.join("\n")
+    expect(write_text(path, joined + "\n"), "cannot write todo file")
+}
+
+fn main() {
+    let argv = args()
+    let path = "/tmp/kurumi_todo_demo.txt"
+    var tasks = load_tasks(path)
+
+    if argv.len() < 2 {
+        print("Usage: todo <add TEXT | list | clear>")
+        return
+    }
+
+    let cmd = argv[1]
+    if cmd == "add" && argv.len() >= 3 {
+        tasks.push(argv[2])
+        save_tasks(path, tasks)
+        print(f"Added task #{tasks.len()}: {argv[2]}")
+    } else if cmd == "list" {
+        print(f"Tasks ({tasks.len()}):")
+        var i = 0
+        while i < tasks.len() {
+            print(f"  {i + 1}. {tasks[i]}")
+            i += 1
+        }
+    } else if cmd == "clear" {
+        tasks.clear()
+        expect(write_text(path, ""), "cannot clear todo file")
+        print("Cleared all tasks.")
+    } else {
+        print(f"Unknown command: {cmd}")
+    }
+}

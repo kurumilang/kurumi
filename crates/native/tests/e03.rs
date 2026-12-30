@@ -26,7 +26,7 @@ fn forced_native_safepoints() {
             let out=Command::new("/usr/bin/cc").current_dir(&dir)
                 .args(["-O2","-fPIE","-pie","-Wall","-Wextra","-Werror",
                 "-Wl,--wrap=kr_enter_v1,--wrap=kr_leave_v1,--wrap=kr_alloc_v1,--wrap=kr_runtime_v1",
-                "test.o","support.c","stress.c","libkurumi.a","-static-libgcc","-o","app"])
+                "test.o","support.c","stress.c","libkurumi.a","-static-libgcc","-lm","-o","app"])
                 .arg(format!("-DBUDGET={budget}")).output().unwrap();
             assert!(out.status.success(), "{out:?}");
             let out = Command::new(dir.join("app")).env_clear().output().unwrap();
