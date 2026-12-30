@@ -5,6 +5,7 @@ import discord.builders.ButtonBuilder
 import discord.builders.CommandSpec
 import discord.builders.EmbedBuilder
 import discord.models.CommandContext
+import discord.models.CommandOptions
 import discord.models.ComponentContext
 import discord.models.MessageContext
 import discord.models.ReadyContext
@@ -217,7 +218,8 @@ impl Client {
                     command_name: cmd_name,
                     guild_id: opt_non_empty(parts[4]),
                     user: User(id: parts[5], username: decode_wire(parts[6])),
-                    options_raw: parts[7]
+                    options_raw: parts[7],
+                    options: CommandOptions(raw: parts[7])
                 )
                 handler(ctx)
             }

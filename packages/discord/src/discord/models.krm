@@ -64,6 +64,59 @@ fn decode_wire(s: str) -> str {
     return e.replace("%25", "%")
 }
 
+pub struct CommandOptions {
+    pub raw: str,
+}
+
+impl CommandOptions {
+    pub fn string(self, key: str) -> Option<str> {
+        if self.raw.is_empty() {
+            return None
+        }
+        let pairs = self.raw.split(";")
+        let prefix = f"{key}="
+        for pair in pairs {
+            if pair.starts_with(prefix) {
+                let raw = pair.substring(prefix.len(), pair.len())
+                return Some(decode_wire(raw))
+            }
+        }
+        return None
+    }
+
+    pub fn subcommand(self) -> Option<str> {
+        return self.string("$subcommand")
+    }
+
+    pub fn boolean(self, key: str) -> Option<bool> {
+        if let Some(value) = self.string(key) {
+            if value == "true" { return Some(true) }
+            if value == "false" { return Some(false) }
+        }
+        return None
+    }
+
+    pub fn integer(self, key: str) -> Option<int> {
+        if let Some(value) = self.string(key) {
+            let bytes = value.to_bytes()
+            var i = 0
+            if value.starts_with("-") { i = 1 }
+            if i == bytes.len() { return None }
+            var n = 0
+            while i < bytes.len() {
+                let digit = bytes[i] - 48
+                if digit < 0 || digit > 9 { return None }
+                n = n * 10 + digit
+                if n > 9007199254740991 { return None }
+                i = i + 1
+            }
+            if value.starts_with("-") { return Some(-n) }
+            return Some(n)
+        }
+        return None
+    }
+}
+
 pub struct CommandContext {
     pub lib: int,
     pub handle: int,
@@ -73,22 +126,12 @@ pub struct CommandContext {
     pub guild_id: Option<str>,
     pub user: User,
     pub options_raw: str,
+    pub options: CommandOptions,
 }
 
 impl CommandContext {
     pub fn option(self, key: str) -> Option<str> {
-        if self.options_raw.is_empty() {
-            return None
-        }
-        let pairs = self.options_raw.split(";")
-        let prefix = f"{key}="
-        for pair in pairs {
-            if pair.starts_with(prefix) {
-                let raw = pair.substring(prefix.len(), pair.len())
-                return Some(decode_wire(raw))
-            }
-        }
-        return None
+        return self.options.string(key)
     }
 
     pub fn reply(self, text: str) -> Result<int, IoError> {

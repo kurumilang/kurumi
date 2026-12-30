@@ -126,3 +126,46 @@ fn main() {{
     assert!(stdout.contains("msg-context-ok"), "{stdout}");
     assert!(stdout.contains("handled=3"), "{stdout}");
 }
+
+#[test]
+fn typed_options_preserve_escaped_values_and_reject_invalid_input() {
+    let (app, bridge) = sdk_project("options");
+    let source = r#"import discord.client.Client
+import discord.builders.CommandSpec
+
+fn main() {
+    let client = expect(Client.connect_mock("BRIDGE"), "connect")
+    let parent = CommandSpec.new("audit", "Inspect options")
+    let spec = CommandSpec.new("open", "Open case")
+    spec.integer("count", "Count", true)
+    spec.boolean("quiet", "Mute", false)
+    spec.user("target", "User", false)
+    spec.string("note", "Note", false)
+    parent.subcommand(spec)
+    client.command_with_spec(parent, fn(ctx) {
+        print(unwrap_or(ctx.options.subcommand(), "none"))
+        print(unwrap_or(ctx.options.integer("count"), 99))
+        print(unwrap_or(ctx.options.boolean("quiet"), false))
+        print(unwrap_or(ctx.options.string("note"), "missing"))
+        print(unwrap_or(ctx.option("target"), "none"))
+    })
+    let n = expect(client.sync_guild_commands("111"), "sync")
+    let a = expect(client.inject_mock("INTERACTION_CMD|701|t1|audit|111|5001|Example|$subcommand=open;count=-12;quiet=true;note=a%3Bb%3Dc;target=123"), "first")
+    let b = expect(client.inject_mock("INTERACTION_CMD|702|t2|audit|111|5001|Example|$subcommand=open;count=9007199254740992;quiet=yes"), "second")
+    let c = expect(client.inject_mock("INTERACTION_CMD|703|t3|audit|111|5001|Example|$subcommand=open;count=12x"), "third")
+    let handled = expect(client.start_for(3), "start")
+    expect(client.shutdown(), "shutdown")
+}
+"#.replace("BRIDGE", bridge.to_str().unwrap());
+    fs::write(app.join("src/main.krm"), source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_kurumi"))
+        .current_dir(&app)
+        .args(["run", "src/main.krm"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "open\n-12\ntrue\na;b=c\n123\nopen\n99\nfalse\nmissing\nnone\nopen\n99\nfalse\nmissing\nnone\n"
+    );
+}

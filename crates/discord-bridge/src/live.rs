@@ -24,7 +24,10 @@ use twilight_model::{
             Command, CommandOption, CommandOptionChoice, CommandOptionChoiceValue,
             CommandOptionType, CommandType,
         },
-        interaction::{InteractionData, application_command::CommandOptionValue},
+        interaction::{
+            InteractionData,
+            application_command::{CommandDataOption, CommandOptionValue},
+        },
     },
     channel::message::{
         AllowedMentions, Component, Embed, MessageFlags,
@@ -573,6 +576,97 @@ fn parse_button_components(v: &serde_json::Value) -> Vec<Component> {
     })]
 }
 
+fn parse_options(spec: &serde_json::Value, nested: bool) -> Result<Vec<CommandOption>, String> {
+    let mut options = Vec::new();
+    if let Some(raw) = spec.get("options") {
+        let opt_arr = raw.as_array().ok_or("expected an options array")?;
+        if opt_arr.len() > 25 {
+            return Err("too many command options".into());
+        }
+        for opt in opt_arr {
+            let opt_name = opt
+                .get("name")
+                .and_then(|s| s.as_str())
+                .filter(|s| !s.is_empty())
+                .ok_or("missing option name")?
+                .to_string();
+            let opt_desc = opt
+                .get("description")
+                .and_then(|s| s.as_str())
+                .unwrap_or("Option")
+                .to_string();
+            let required = opt
+                .get("required")
+                .and_then(|b| b.as_bool())
+                .unwrap_or(false);
+            let kind = match opt.get("type").and_then(|s| s.as_str()).unwrap_or("string") {
+                "integer" => CommandOptionType::Integer,
+                "boolean" => CommandOptionType::Boolean,
+                "user" => CommandOptionType::User,
+                "channel" => CommandOptionType::Channel,
+                "role" => CommandOptionType::Role,
+                "mentionable" => CommandOptionType::Mentionable,
+                "attachment" => CommandOptionType::Attachment,
+                "number" => CommandOptionType::Number,
+                "string" => CommandOptionType::String,
+                "subcommand" if !nested => CommandOptionType::SubCommand,
+                _ => return Err(format!("unsupported option type for {opt_name}")),
+            };
+            let choices = opt.get("choices").and_then(|c| c.as_array()).map(|list| {
+                list.iter()
+                    .filter_map(|entry| {
+                        let cname = entry.get("name")?.as_str()?.to_string();
+                        let value = if let Some(s) = entry.get("value").and_then(|v| v.as_str()) {
+                            CommandOptionChoiceValue::String(s.to_string())
+                        } else {
+                            let i = entry.get("value").and_then(|v| v.as_i64())?;
+                            CommandOptionChoiceValue::Integer(i)
+                        };
+                        Some(CommandOptionChoice {
+                            name: cname,
+                            name_localizations: None,
+                            value,
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            });
+            options.push(CommandOption {
+                autocomplete: None,
+                channel_types: None,
+                choices,
+                description: opt_desc,
+                description_localizations: None,
+                file_types: None,
+                kind,
+                max_length: None,
+                max_value: None,
+                min_length: None,
+                min_value: None,
+                name: opt_name,
+                name_localizations: None,
+                options: if kind == CommandOptionType::SubCommand {
+                    Some(parse_options(opt, true)?)
+                } else {
+                    if opt.get("options").is_some() {
+                        return Err("only subcommands can contain options".into());
+                    }
+                    None
+                },
+                required: (kind != CommandOptionType::SubCommand).then_some(required),
+            });
+        }
+    }
+
+    let subcommands = options
+        .iter()
+        .filter(|o| o.kind == CommandOptionType::SubCommand)
+        .count();
+    if subcommands != 0 && subcommands != options.len() {
+        return Err("cannot mix subcommands and value options".into());
+    }
+    Ok(options)
+}
+
 pub fn parse_command_specs(commands_json: &str) -> Result<Vec<Command>, String> {
     let arr: Vec<serde_json::Value> =
         serde_json::from_str(commands_json).map_err(|e| format!("invalid commands JSON: {e}"))?;
@@ -589,67 +683,7 @@ pub fn parse_command_specs(commands_json: &str) -> Result<Vec<Command>, String> 
             .and_then(|s| s.as_str())
             .unwrap_or("Kurumi slash command")
             .to_string();
-        let mut options = Vec::new();
-        if let Some(opt_arr) = spec.get("options").and_then(|o| o.as_array()) {
-            for opt in opt_arr {
-                let opt_name = opt
-                    .get("name")
-                    .and_then(|s| s.as_str())
-                    .unwrap_or("arg")
-                    .to_string();
-                let opt_desc = opt
-                    .get("description")
-                    .and_then(|s| s.as_str())
-                    .unwrap_or("Option")
-                    .to_string();
-                let required = opt
-                    .get("required")
-                    .and_then(|b| b.as_bool())
-                    .unwrap_or(false);
-                let kind = match opt.get("type").and_then(|s| s.as_str()).unwrap_or("string") {
-                    "integer" => CommandOptionType::Integer,
-                    "boolean" => CommandOptionType::Boolean,
-                    "user" => CommandOptionType::User,
-                    _ => CommandOptionType::String,
-                };
-                let choices = opt.get("choices").and_then(|c| c.as_array()).map(|list| {
-                    list.iter()
-                        .filter_map(|entry| {
-                            let cname = entry.get("name")?.as_str()?.to_string();
-                            let value = if let Some(s) = entry.get("value").and_then(|v| v.as_str())
-                            {
-                                CommandOptionChoiceValue::String(s.to_string())
-                            } else {
-                                let i = entry.get("value").and_then(|v| v.as_i64())?;
-                                CommandOptionChoiceValue::Integer(i)
-                            };
-                            Some(CommandOptionChoice {
-                                name: cname,
-                                name_localizations: None,
-                                value,
-                            })
-                        })
-                        .collect::<Vec<_>>()
-                });
-                options.push(CommandOption {
-                    autocomplete: None,
-                    channel_types: None,
-                    choices,
-                    description: opt_desc,
-                    description_localizations: None,
-                    file_types: None,
-                    kind,
-                    max_length: None,
-                    max_value: None,
-                    min_length: None,
-                    min_value: None,
-                    name: opt_name,
-                    name_localizations: None,
-                    options: None,
-                    required: Some(required),
-                });
-            }
-        }
+        let options = parse_options(&spec, false)?;
         #[allow(deprecated)]
         commands.push(Command {
             application_id: None,
@@ -752,22 +786,9 @@ fn forward_twilight_event(queue: &BoundedEventQueue, event: Event) {
 
             match inter.data.as_ref() {
                 Some(InteractionData::ApplicationCommand(cmd)) => {
-                    let opts = cmd
-                        .options
-                        .iter()
-                        .map(|o| {
-                            let val = match &o.value {
-                                CommandOptionValue::String(s) => encode_option_part(s),
-                                CommandOptionValue::Integer(i) => i.to_string(),
-                                CommandOptionValue::Boolean(b) => b.to_string(),
-                                CommandOptionValue::User(u) => u.get().to_string(),
-                                CommandOptionValue::Number(f) => encode_option_part(&f.to_string()),
-                                _ => String::new(),
-                            };
-                            format!("{}={val}", encode_option_part(&o.name))
-                        })
-                        .collect::<Vec<_>>()
-                        .join(";");
+                    let mut pairs = Vec::new();
+                    encode_options(&cmd.options, &mut pairs);
+                    let opts = pairs.join(";");
                     let rec = format!(
                         "INTERACTION_CMD|{id_str}|{token}|{}|{guild_id}|{user_id}|{username}|{opts}",
                         encode_wire_field(&cmd.name)
@@ -831,5 +852,63 @@ fn forward_twilight_event(queue: &BoundedEventQueue, event: Event) {
             queue.push(EventPriority::Normal, rec);
         }
         _ => {}
+    }
+}
+
+fn encode_options(options: &[CommandDataOption], pairs: &mut Vec<String>) {
+    for option in options {
+        let value = match &option.value {
+            CommandOptionValue::SubCommand(children)
+            | CommandOptionValue::SubCommandGroup(children) => {
+                let key = if matches!(option.value, CommandOptionValue::SubCommand(_)) {
+                    "$subcommand"
+                } else {
+                    "$group"
+                };
+                pairs.push(format!("{key}={}", encode_option_part(&option.name)));
+                encode_options(children, pairs);
+                continue;
+            }
+            CommandOptionValue::String(s) | CommandOptionValue::Focused(s, _) => {
+                encode_option_part(s)
+            }
+            CommandOptionValue::Integer(i) => i.to_string(),
+            CommandOptionValue::Boolean(b) => b.to_string(),
+            CommandOptionValue::Number(n) => n.to_string(),
+            CommandOptionValue::User(id) => id.to_string(),
+            CommandOptionValue::Channel(id) => id.to_string(),
+            CommandOptionValue::Role(id) => id.to_string(),
+            CommandOptionValue::Mentionable(id) => id.to_string(),
+            CommandOptionValue::Attachment(id) => id.to_string(),
+        };
+        pairs.push(format!("{}={value}", encode_option_part(&option.name)));
+    }
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+    #[test]
+    fn nested_options_retain_types_and_escape_wire_values() {
+        let commands = parse_command_specs(r#"[{"name":"case","options":[{"name":"open","type":"subcommand","options":[{"name":"team","type":"role"}]}]}]"#).unwrap();
+        let sub = &commands[0].options[0];
+        assert_eq!(sub.required, None);
+        assert_eq!(
+            sub.options.as_ref().unwrap()[0].kind,
+            CommandOptionType::Role
+        );
+        let incoming: Vec<CommandDataOption> = serde_json::from_str(r#"[{"name":"open","type":1,"options":[{"name":"team","type":8,"value":"18446744073709551614"},{"name":"note","type":3,"value":"a;b=c"}]}]"#).unwrap();
+        let mut pairs = vec![];
+        encode_options(&incoming, &mut pairs);
+        assert_eq!(
+            pairs.join(";"),
+            "$subcommand=open;team=18446744073709551614;note=a%3Bb%3Dc"
+        );
+        for bad in [
+            r#"[{"name":"x","options":[{"name":"a","type":"typo"}]}]"#,
+            r#"[{"name":"x","options":[{"name":"a","type":"subcommand"},{"name":"b"}]}]"#,
+        ] {
+            assert!(parse_command_specs(bad).is_err());
+        }
     }
 }

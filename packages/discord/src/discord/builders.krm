@@ -78,6 +78,49 @@ impl CommandSpec {
         self.options_json.push(entry)
     }
 
+    pub fn subcommand(self, command: CommandSpec) {
+        let n = json_quote(command.name)
+        let d = json_quote(command.description)
+        let opts = command.options_json.join(",")
+        self.options_json.push(f"{{\"name\":{n},\"description\":{d},\"type\":\"subcommand\",\"options\":[{opts}]}}")
+    }
+
+    pub fn integer(self, name: str, description: str, required: bool) {
+        self.add_option(name, description, "integer", required)
+    }
+
+    pub fn boolean(self, name: str, description: str, required: bool) {
+        self.add_option(name, description, "boolean", required)
+    }
+
+    pub fn string(self, name: str, description: str, required: bool) {
+        self.add_option(name, description, "string", required)
+    }
+
+    pub fn user(self, name: str, description: str, required: bool) {
+        self.add_option(name, description, "user", required)
+    }
+
+    pub fn channel(self, name: str, description: str, required: bool) {
+        self.add_option(name, description, "channel", required)
+    }
+
+    pub fn role(self, name: str, description: str, required: bool) {
+        self.add_option(name, description, "role", required)
+    }
+
+    pub fn mentionable(self, name: str, description: str, required: bool) {
+        self.add_option(name, description, "mentionable", required)
+    }
+
+    pub fn attachment(self, name: str, description: str, required: bool) {
+        self.add_option(name, description, "attachment", required)
+    }
+
+    pub fn number(self, name: str, description: str, required: bool) {
+        self.add_option(name, description, "number", required)
+    }
+
     pub fn to_json(self) -> str {
         let n = json_quote(self.name)
         let d = json_quote(self.description)
