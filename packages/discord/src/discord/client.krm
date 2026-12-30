@@ -161,6 +161,10 @@ impl Client {
         return call_int(self.lib, "discord_mod_action", self.handle, 0, payload)
     }
 
+    pub fn start_gateway(self) -> Result<int, IoError> {
+        return call_int(self.lib, "discord_start_live_gateway", self.handle, 0, "")
+    }
+
     pub fn start_mock_session(self, bot_name: str) -> Result<int, IoError> {
         return call_int(self.lib, "discord_start_mock_session", self.handle, 0, bot_name)
     }
@@ -219,7 +223,9 @@ impl Client {
                     guild_id: opt_non_empty(parts[4]),
                     user: User(id: parts[5], username: decode_wire(parts[6])),
                     options_raw: parts[7],
-                    options: CommandOptions(raw: parts[7])
+                    options: CommandOptions(raw: parts[7]),
+                    can_kick: parts.len() >= 9 && parts[8] == "true",
+                    can_ban: parts.len() >= 10 && parts[9] == "true"
                 )
                 handler(ctx)
             }

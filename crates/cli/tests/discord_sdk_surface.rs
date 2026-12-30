@@ -169,3 +169,50 @@ fn main() {
         "open\n-12\ntrue\na;b=c\n123\nopen\n99\nfalse\nmissing\nnone\nopen\n99\nfalse\nmissing\nnone\n"
     );
 }
+
+#[test]
+fn guild_bot_checks_permissions_and_ticket_ownership_offline() {
+    let (app, bridge) = sdk_project("guild");
+    let ws = workspace_root();
+    assert!(
+        Command::new("cargo")
+            .current_dir(&ws)
+            .args(["build", "-p", "kurumi-sqlite-bridge"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let cli = env!("CARGO_BIN_EXE_kurumi");
+    let add = Command::new(cli)
+        .current_dir(&app)
+        .args(["add", "sqlite", "--path"])
+        .arg(ws.join("packages/sqlite"))
+        .output()
+        .unwrap();
+    assert!(add.status.success(), "{add:?}");
+    for file in ["main.krm", "moderation.krm", "tickets.krm"] {
+        fs::copy(
+            ws.join("packages/discord/examples/guild_bot").join(file),
+            app.join("src").join(file),
+        )
+        .unwrap();
+    }
+    let build = Command::new(cli)
+        .current_dir(&app)
+        .args(["build", "src/main.krm"])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let out = Command::new(app.join("src/main"))
+        .current_dir(&app)
+        .arg(bridge)
+        .arg(ws.join("target/debug/libkurumi_sqlite_bridge.so"))
+        .env_remove("DISCORD_TOKEN")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "kick denied\nkick accepted\nTicket opened.\nTicket already open.\nNo open ticket.\nqueue denied\nqueue read\nTicket closed.\n"
+    );
+}

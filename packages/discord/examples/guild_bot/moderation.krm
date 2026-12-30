@@ -1,0 +1,26 @@
+import discord.builders.CommandSpec
+import discord.client.Client
+
+pub fn register_moderation(bot: Client, guild: str, staff: str) {
+    let kick = CommandSpec.new("kick", "Remove a member from this server")
+    kick.user("target", "Member to remove", true)
+    kick.string("reason", "Reason for the audit log", true)
+    bot.command_with_spec(kick, fn(ctx) {
+        let target = unwrap_or(ctx.options.string("target"), "")
+        let reason = unwrap_or(ctx.options.string("reason"), "").trim()
+        if ctx.user.id != staff || !ctx.can_kick || unwrap_or(ctx.guild_id, "") != guild || target == ctx.user.id || target.is_empty() || reason.is_empty() {
+            let _ = ctx.reply_ephemeral("Kick denied. Check permissions, target and reason.")
+            print("kick denied")
+            return
+        }
+        if let Ok(ack) = ctx.defer(true) {
+            let audit = f"Requested by {ctx.user.id}: {reason}"
+            if let Ok(done) = bot.moderate("kick", guild, target, audit) {
+                let _ = ctx.edit_reply(f"Removed member {target}.")
+                print("kick accepted")
+            } else {
+                let _ = ctx.edit_reply("Kick failed. Check role hierarchy and permissions.")
+            }
+        }
+    })
+}

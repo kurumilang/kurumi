@@ -44,8 +44,28 @@ Read `ctx.options.subcommand()` to select the action. The getters `ctx.options.i
 ## Mock and Live Boundaries
 - `Client.connect_mock(...)` + `start_mock_session(bot_name)` drive the deterministic offline event stream used by automated tests. `start_for(n)` stops on timeout or shutdown and counts only events understood by the callback dispatcher.
 - `Client.connect_live(...)` requires a valid `DISCORD_TOKEN` and uses the real Twilight Gateway/HTTP transport. The live transport implements slash commands, interaction responses, rich messages and message edits and deletes. The automated tests run offline.
-- **Moderation is mock-only:** `Client.moderate(...)` validates and records the action in mock mode; on a live transport it returns an explicit error because live moderation actions are not enabled yet.
+- `Client.moderate(...)` records mock actions. With a live client, `kick`, `ban` and `unban` send HTTP requests. Check the caller’s authority before invoking them. The command context exposes `can_kick` and `can_ban` when both the member and bot have the relevant permission. Discord applies role hierarchy checks. Timeout and bulk deletion remain mock-only.
 - The legacy `examples/essentials/discord.krm` `respond_interaction(id, text)` helper is mock-only (it carries no interaction token). On a live transport the bridge rejects it explicitly; use the `CommandContext`/`ComponentContext` methods in this SDK instead.
+
+## Moderation and tickets
+
+The [guild bot](examples/guild_bot/main.krm) combines a staff-only kick command with a SQLite support queue. The ticket owner can open and close one request per server. A configured staff member can inspect the oldest request with `/ticket next`. Closing a request deletes its row.
+
+From the repository root, build and run the offline scenario with the Kurumi CLI on your PATH.
+
+```sh
+cargo build -p kurumi-discord-bridge -p kurumi-sqlite-bridge
+root=$PWD
+kurumi init /tmp/kurumi-guild-example
+cd /tmp/kurumi-guild-example
+kurumi add discord --path "$root/packages/discord"
+kurumi add sqlite --path "$root/packages/sqlite"
+cp "$root"/packages/discord/examples/guild_bot/*.krm src/
+kurumi build src/main.krm
+./src/main "$root/target/debug/libkurumi_discord_bridge.so" "$root/target/debug/libkurumi_sqlite_bridge.so"
+```
+
+The default simulation uses an in-memory database. The explicit `--live GUILD_ID STAFF_ID` arguments select a dedicated test bot using `DISCORD_TOKEN`, start the Gateway and store requests in `tickets.sqlite`. Use an isolated test application. Guild sync reads existing commands and replaces the application’s entire guild command set if definitions differ. Live kicks remove members.
 
 ## Wire Format
 Event fields use a reversible percent-style encoding (`%25`, `%7C`, `%0D`, `%0A`, `%3B`, `%3D`) decoded by the SDK, so message content, option values, and interaction tokens survive pipes, semicolons, equals signs, and newlines without injection.

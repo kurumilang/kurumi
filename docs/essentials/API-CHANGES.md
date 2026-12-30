@@ -61,3 +61,19 @@
 - **New keywords:** `while`, `loop`, `for`, `in`, `break`, `continue` are now reserved keywords.
 - **`print(int)` / `print(bool)`:** Previously rejected with `K1001`; now accepted.
 - Existing Alpha programs not using those names continue to compile and run identically.
+
+## Match guards
+
+An arm can test a boolean expression after binding its payload. Kurumi evaluates the input once and checks arms in source order. If the guard is false, evaluation continues with the next candidate. Only unguarded arms count toward exhaustiveness.
+
+```kurumi
+fn label(value: Option<int>) -> str {
+    return match value {
+        Some(n) if n < 0 => "negative",
+        Some(n) => "nonnegative",
+        None => "missing",
+    }
+}
+```
+
+Guards also work with `Result`, enum payloads and enum wildcards. Bindings are local to the arm and its guard.

@@ -35,6 +35,9 @@
    - The root owns all registered tasks. When it returns or the executor reports a recoverable error, the executor cancels unfinished tasks before releasing its roots. Await any task whose side effects must finish before exit.
    - The C helpers check initial argument sizes, frame ranges and result widths before copying scalar or managed words. Invalid ranges produce a controlled runtime error. The caller remains responsible for valid pointers and the size of its own stack buffers.
 
-5. **Honest Scope Notes (Remaining Future Work):**
+5. **Generic functions**
+
+   The compiler specializes each `async fn later<T>(value: T) -> T` call for its concrete arguments. The caller receives `Task<T>`. The function body returns `T`. Each specialization uses its own poll function and frame layout. Synchronous helpers can return a task, but cannot use `await` themselves.
+
+6. **Remaining work**
    - `async fn` lambdas (`async fn(ctx) { ... }`) and native Rust I/O wakeup fd integration into `kr_task_block_on_v1` are planned follow-ups.
-   - Generic `async fn<T>` is not yet monomorphized; concrete `async fn` and `impl` `async fn` methods are supported.

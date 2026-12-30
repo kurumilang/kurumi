@@ -224,7 +224,6 @@ pub(crate) fn parse_format_template(raw: &str) -> Result<Vec<FormatPart>, &'stat
 pub struct MonoInstance {
     pub fn_id: NodeId,
     pub type_args: Vec<Type>,
-    pub param_types: Vec<Type>,
     pub result_type: Type,
     pub body_types: Vec<Option<Type>>,
     pub call_targets: BTreeMap<NodeId, usize>,
@@ -2684,7 +2683,6 @@ impl<'a> Checker<'a> {
         self.facts.mono_instances.push(MonoInstance {
             fn_id: function,
             type_args: concrete.clone(),
-            param_types: param_concrete.clone(),
             result_type,
             body_types: Vec::new(),
             call_targets: BTreeMap::new(),
@@ -2717,7 +2715,15 @@ impl<'a> Checker<'a> {
 
         self.module = ast.module(ast.nodes[function].span.start);
         self.in_body = true;
-        self.result = result_type;
+        let saved_async = self.in_async;
+        self.in_async = matches!(
+            ast.nodes[function].syntax,
+            Syntax::Function { is_async: true, .. }
+        );
+        self.result = match result_type {
+            Type::Task(index) if self.in_async => self.facts.layouts[index].fields[0].ty,
+            ty => ty,
+        };
         self.arm_depth = 0;
         self.loop_depth = 0;
         self.active_mono = Some(spec_idx);
@@ -2743,7 +2749,7 @@ impl<'a> Checker<'a> {
             };
             self.declare(pname, p, true);
         }
-        if !self.block(*body) && result_type != Type::Unit {
+        if !self.block(*body) && self.result != Type::Unit {
             self.error(
                 "K1009",
                 *fn_name,
@@ -2760,6 +2766,7 @@ impl<'a> Checker<'a> {
         // Restore caller Checker state.
         self.mono_depth -= 1;
         self.active_mono = saved_active_mono;
+        self.in_async = saved_async;
         self.visible[self.module] = saved_visible_fn_module;
         self.module = saved_module;
         self.in_body = saved_in_body;
@@ -4172,6 +4179,17 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn check_guard(&mut self, guard: Option<NodeId>) {
+        if let Some(condition) = guard {
+            let ty = self.expr(condition, Some(Type::Bool), Position::Ordinary);
+            let span = self.ast.nodes[condition].span;
+            self.require(span, Type::Bool, ty);
+            if self.diverges[condition] {
+                self.error("K1105", span, "match guard must produce a boolean");
+            }
+        }
+    }
+
     fn check_match(
         &mut self,
         id: NodeId,
@@ -4212,6 +4230,7 @@ impl<'a> Checker<'a> {
                 qualifier,
                 pattern,
                 synthetic,
+                guard,
                 binding,
                 body,
                 ..
@@ -4243,7 +4262,7 @@ impl<'a> Checker<'a> {
                     let mut d = Diagnostic::error("K1105", pattern, "duplicate match arm");
                     d.related = Some((first, "first matched here"));
                     self.reports.push(d);
-                } else {
+                } else if guard.is_none() {
                     seen[tag] = Some(pattern);
                 }
             }
@@ -4260,6 +4279,7 @@ impl<'a> Checker<'a> {
                 self.declare(name, arm, true);
             }
             self.arm_depth += 1;
+            self.check_guard(guard);
             let (returns, actual) = if matches!(ast.nodes[body].syntax, Syntax::Block(_)) {
                 (self.block(body), Some(Type::Unit))
             } else {
@@ -4326,6 +4346,7 @@ impl<'a> Checker<'a> {
                 qualifier,
                 pattern,
                 synthetic,
+                guard,
                 bindings,
                 body,
                 ..
@@ -4336,12 +4357,18 @@ impl<'a> Checker<'a> {
             let pat_name = synthetic.unwrap_or_else(|| self.slice(*pattern));
             let is_wildcard = qualifier.is_none() && pat_name == "_" && bindings.is_empty();
             let mut matched_tag: Option<usize> = None;
+            if !is_wildcard && wildcard_seen.is_some() {
+                self.error("K1105", *pattern, "unreachable arm after wildcard");
+            }
             if is_wildcard {
+                if guard.is_some() && seen.iter().all(Option::is_some) {
+                    self.error("K1105", *pattern, "all variants are already covered");
+                }
                 if let Some(first) = wildcard_seen {
                     let mut d = Diagnostic::error("K1105", *pattern, "duplicate wildcard arm");
                     d.related = Some((first, "first matched here"));
                     self.reports.push(d);
-                } else {
+                } else if guard.is_none() {
                     wildcard_seen = Some(*pattern);
                 }
             } else {
@@ -4376,7 +4403,7 @@ impl<'a> Checker<'a> {
                         let mut d = Diagnostic::error("K1105", *pattern, "duplicate match arm");
                         d.related = Some((first, "first matched here"));
                         self.reports.push(d);
-                    } else {
+                    } else if guard.is_none() {
                         seen[vidx] = Some(*pattern);
                     }
                     self.facts.enum_tags.insert(arm, vidx);
@@ -4409,6 +4436,7 @@ impl<'a> Checker<'a> {
                 }
             }
             self.arm_depth += 1;
+            self.check_guard(*guard);
             let (returns, actual) = if matches!(ast.nodes[*body].syntax, Syntax::Block(_)) {
                 (self.block(*body), Some(Type::Unit))
             } else {
