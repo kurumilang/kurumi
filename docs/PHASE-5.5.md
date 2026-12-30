@@ -1,6 +1,6 @@
 # Phase 5.5 · Stage contracts
 
-Baseline `23f22af`. Niri (@notniri) accepted A after independent implementation re-review. Niri (@notniri) accepted B against 760e67a after focused independent re-review. Niri (@notniri) accepted C against 7478365 after independent review. Niri (@notniri) accepted D against 0461fb2 after independent review. No new library, public ABI or general generic inference is required.
+Baseline `23f22af`. Niri (@0xniri) accepted A after independent implementation re-review. Niri (@0xniri) accepted B against 760e67a after focused independent re-review. Niri (@0xniri) accepted C against 7478365 after independent review. Niri (@0xniri) accepted D against 0461fb2 after independent review. No new library, public ABI or general generic inference is required.
 
 ## 5.5A · Structs and aggregate values
 

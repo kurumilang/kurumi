@@ -1,6 +1,8 @@
 # PA-C · Linux x86-64 GNU validation
 
-**[PA-C accepted by Niri (@notniri)](#final-acceptance) on 2026-12-20 for e2a20ac.**
+Set `EVIDENCE` to a private directory outside the checkout for the examples below.
+
+**[PA-C accepted by Niri (@0xniri)](#final-acceptance) on 2026-12-20 for e2a20ac.**
 
 Original C1 through C5 container results below describe the accepted **pre-remediation** candidate only. For the corrected candidate see [replacement results](#replacement-c5-portability). Do not run the VM recipe against the old compiler or payload. The [release contract](RELEASE.md#clean-host-matrix) remains in force.
 
@@ -8,7 +10,7 @@ Original C1 through C5 container results below describe the accepted **pre-remed
 
 ## Frozen inputs
 
-Local evidence root: `~/.local/share/kurumi-evidence/pa-c.ZtacQKE7/`. Git archive of `16794dc2994e89e5b10d9f9027d4c0bdf8151628` (tree `ce6fb73a91d2d470a66cef498dd7817c9f2e1852`). Regenerated the archive byte for byte. Verified all 104 extracted files and Git owner-execute bits. The private extraction masks group and other permissions. Uncommitted changes, .git, build outputs and developer caches are absent. Archive SHA-256 `257c9b9a8859d4a419cd40af963b60de9bc3d6647427e295ed633af594490eef`. Cargo.lock SHA-256 `1d9a322f8d1386c0ac289ae9aed97a0efa10e26edd13c79f53ff6525538e2265`.
+Local evidence root: `$EVIDENCE/pa-c.ZtacQKE7/`. Git archive of `16794dc2994e89e5b10d9f9027d4c0bdf8151628` (tree `ce6fb73a91d2d470a66cef498dd7817c9f2e1852`). Regenerated the archive byte for byte. Verified all 104 extracted files and Git owner-execute bits. The private extraction masks group and other permissions. Uncommitted changes, .git, build outputs and developer caches are absent. Archive SHA-256 `257c9b9a8859d4a419cd40af963b60de9bc3d6647427e295ed633af594490eef`. Cargo.lock SHA-256 `1d9a322f8d1386c0ac289ae9aed97a0efa10e26edd13c79f53ff6525538e2265`.
 
 Docker Official Images under docker.io/library, acquired sequentially on 2026-12-19. Debian uses the 12-slim tag. For reuse select the platform digest, never resolve a floating tag again.
 
@@ -44,7 +46,7 @@ Reverified the Rust 1.100.1 channel signature against fingerprint `108F66205EAEB
 
 ## C2 · Source builds and compiler evidence
 
-Niri (@notniri) ran the verified helpers sequentially on 2026-12-20, 02:47:07–02:53:04 UTC (357 s). Evidence under `c2.CNA0HSsU/` relative to the C1 root. Top-level SHA256SUMS digest `73ff74e6a8553564a3c92f9e7586da4211fe75342aaca2c1b10086d0616cdcc7`. Verified that manifest, all three nested manifests, C1 identities and the pinned helper manifest `919972966a0cec3b1b733e2cdd47a3a5b2e96d4011d9095d03f316304bf3b1f5`. This was a local evidence review without a second build.
+Niri (@0xniri) ran the verified helpers sequentially on 2026-12-20, 02:47:07–02:53:04 UTC (357 s). Evidence under `c2.CNA0HSsU/` relative to the C1 root. Top-level SHA256SUMS digest `73ff74e6a8553564a3c92f9e7586da4211fe75342aaca2c1b10086d0616cdcc7`. Verified that manifest, all three nested manifests, C1 identities and the pinned helper manifest `919972966a0cec3b1b733e2cdd47a3a5b2e96d4011d9095d03f316304bf3b1f5`. This was a local evidence review without a second build.
 
 Exact invocation and container settings are preserved in c2.sh and c2-row.sh. Each disposable container started without target/, offline as UID 10001 with no host mounts. Two Cargo jobs and two test threads. Per system see results/commands-exit-ns for exact commands, statuses and nanoseconds, results/inputs for environment and before/after hashes. Identical dependency trees. All 30 commands, three starts and three containers exited 0. Version and help matched. Both profiles used `cargo test --workspace --locked --offline -j 2 --no-fail-fast` (release adds `--release`). Counted individual successes and 19 harness summaries per profile. No failures, ignored or filtered tests.
 
@@ -89,9 +91,9 @@ Stop on errors or unexpected containers. Preserve stderr and investigate active 
 
 Use only the preserved Ubuntu 22.04 compiler above. No rebuild, stripping or relinking. Check its hash at the source before and after transfer, inside the destination before use and after execution. Keep all failed rows. The owner split the previous proposal into three separate phases.
 
-**Arch reference passed.** Evidence in `c3-arch.DV5SqWfY/`, SHA256SUMS digest `1933faa5c3097e0b2b7a6f69709048bad947a02b3134f8dd09d7d37e76d53928`. Codex ran the row helper under env -i with private HOME and TMPDIR in the Arch sandbox, kernel 7.3.9-arch1-1, glibc 2.44, GCC 16.2.1 and binutils 2.47. Host tools remain installed. This row cannot establish clean-host independence. Loader --list resolved the compiler's libc and libgcc_s under /usr/lib and the smoke program's libc. Version, help, check, format, formatted check, build, direct execution and run exited 0. The unformatted check returned 1 without rewriting. Both executions printed `Kurumi` and LF. Generated SHA-256 `8ac7043a2d3403d290c00b7633da69fffd4676be4f3a693a9808a7cdecca8c08`.
+**Arch reference passed.** Evidence in `c3-arch.DV5SqWfY/`, SHA256SUMS digest `1933faa5c3097e0b2b7a6f69709048bad947a02b3134f8dd09d7d37e76d53928`. The row helper ran under env -i with private HOME and TMPDIR in the Arch sandbox, kernel 7.3.9-arch1-1, glibc 2.44, GCC 16.2.1 and binutils 2.47. Host tools remain installed. This row cannot establish clean-host independence. Loader --list resolved the compiler's libc and libgcc_s under /usr/lib and the smoke program's libc. Version, help, check, format, formatted check, build, direct execution and run exited 0. The unformatted check returned 1 without rewriting. Both executions printed `Kurumi` and LF. Generated SHA-256 `8ac7043a2d3403d290c00b7633da69fffd4676be4f3a693a9808a7cdecca8c08`.
 
-**Clean execution passed.** On 2026-12-20 Niri (@notniri) ran the verified helper outside the sandbox. Evidence in `c3.q6s8g7Ml/`, SHA256SUMS digest `3b4e85c4f950ed20c6a1a96be4fcd99ccc894e9119771da9d8f20ae80ee138c3`. Helper manifest digest `f815a7739c57acaf4c6e9851410f1bbf448bc6a4ad4e9d8c57eba56c7995e2c1`. Seven seconds elapsed, final evidence root 4,519,325,696 bytes. Boot and empty container list checks passed. The Podman log was empty.
+**Clean execution passed.** On 2026-12-20 Niri (@0xniri) ran the verified helper outside the sandbox. Evidence in `c3.q6s8g7Ml/`, SHA256SUMS digest `3b4e85c4f950ed20c6a1a96be4fcd99ccc894e9119771da9d8f20ae80ee138c3`. Helper manifest digest `f815a7739c57acaf4c6e9851410f1bbf448bc6a4ad4e9d8c57eba56c7995e2c1`. Seven seconds elapsed, final evidence root 4,519,325,696 bytes. Boot and empty container list checks passed. The Podman log was empty.
 
 Verified all six manifests, C1 image identities and package lists, candidate hashes before and after each transfer and inside each container before and after use. Sequential offline UID 10001 containers had no bind mounts or developer caches. Only the C2 Ubuntu 22.04 candidate was copied in. The helper supplied the fixture. All 57 recorded statuses matched expectations, including the negative checks. No rebuild of the compiler.
 
@@ -105,7 +107,7 @@ The loader resolved libc.so.6 and libgcc_s.so.1 for the compiler. All rows passe
 
 ## C4 · Behavior on three native images
 
-Niri (@notniri) ran the checksum-pinned helper outside the sandbox on 2026-12-20, 03:43:12–03:43:30 UTC. Evidence: `c4.8HfFA3Gq/`. Top-level SHA256SUMS digest `69feea60f8f88e30be0483958e25bd923885aabbfdad4352bce52f1c17bb9e58`. Helper manifest digest `c479b99e529ee29c6d80c5eaf12d50cc9fc9ef50183c0aefe29b4f32d16adcfb`. Verified the manifests, pinned native identities, fixture inputs, source and destination candidate checks and recorded results without replaying the matrix.
+Niri (@0xniri) ran the checksum-pinned helper outside the sandbox on 2026-12-20, 03:43:12–03:43:30 UTC. Evidence: `c4.8HfFA3Gq/`. Top-level SHA256SUMS digest `69feea60f8f88e30be0483958e25bd923885aabbfdad4352bce52f1c17bb9e58`. Helper manifest digest `c479b99e529ee29c6d80c5eaf12d50cc9fc9ef50183c0aefe29b4f32d16adcfb`. Verified the manifests, pinned native identities, fixture inputs, source and destination candidate checks and recorded results without replaying the matrix.
 
 The helper reuses the frozen candidate and C1 native images sequentially without networking or host mounts. It checks the candidate before and after transfer and execution. Each invocation has a 20 s timeout with a two-second kill grace. Each row limits address space to 1 GiB per process, bounds file size and disables core dumps. Retain the 40 GiB operational stop threshold. No binary crosses distribution boundaries except the compiler.
 
@@ -173,7 +175,7 @@ df -h "$HOME"
 pacman -Sp --needed --print-format '%n %v %s' qemu-system-x86 qemu-ui-sdl libisoburn
 ```
 
-**Post-installation check, 2026-12-20.** Niri (@notniri) reported successful package integrity checks, 21.69 MiB downloaded, 114.60 MiB installed, no upgrades/removals and successful standard hooks including system account creation and unified kernel image regeneration. Locally compared all 22 installed names and versions to the approved transaction (SHA-256 `407b7cc4f0c4155a8befa7187ee5d6e6e1fa82d16a02efcb196348845ec940c6`). The pacman -Qk presence check reported zero missing entries across 2,212 package file records. It does not authenticate contents or independently verify the transaction log. Evidence: `~/.local/share/kurumi-evidence/pa-c-host.TX5EjTx3/`, SHA256SUMS digest `7f787353221488590e5de5396dcc4f645d3bb2a5ba20513808d7d6ce9eb5ec4c`.
+**Post-installation check, 2026-12-20.** Niri (@0xniri) reported successful package integrity checks, 21.69 MiB downloaded, 114.60 MiB installed, no upgrades/removals and successful standard hooks including system account creation and unified kernel image regeneration. Locally compared all 22 installed names and versions to the approved transaction (SHA-256 `407b7cc4f0c4155a8befa7187ee5d6e6e1fa82d16a02efcb196348845ec940c6`). The pacman -Qk presence check reported zero missing entries across 2,212 package file records. It does not authenticate contents or independently verify the transaction log. Evidence: `$EVIDENCE/pa-c-host.TX5EjTx3/`, SHA256SUMS digest `7f787353221488590e5de5396dcc4f645d3bb2a5ba20513808d7d6ce9eb5ec4c`.
 
 QEMU 11.1.4 advertises tcg, mshv, nitro and kvm. Both qemu64 (machine-dependent alias) and qemu64-v1 appear in CPU help. xorriso 1.5.8.pl02 responded. Available RAM was 6.64 GiB and free disk 649.49 GiB. Help output does not establish accelerator usability, CPU flags or device access. No VM was started.
 
@@ -181,14 +183,14 @@ QEMU 11.1.4 advertises tcg, mshv, nitro and kvm. Both qemu64 (machine-dependent 
 
 CPU contract: pin the installed QEMU version and record machine version, full command and guest flags. Use [QEMU's named model](https://www.qemu.org/docs/master/system/qemu-cpu-models.html) [qemu64](https://github.com/qemu/qemu/blob/master/target/i386/cpu.c) under TCG with SVM, BMI and AVX disabled. Expect long mode, NX, SSE/SSE2, SSE3 (pni) and CX16. Require no SSSE3, SSE4.1/4.2, BMI1/2, AVX family or nested virtualization. Stop on mismatched features. This exercises non-BMI1 TZCNT encodings and excludes AVX dispatch. It does not establish a universal x86-64 floor.
 
-**Media verification, 2026-12-20.** Under ~/.local/share/kurumi-evidence/vm.Vajk0Gxl/, preserve the first DNS failure and media.MSs6SMGh/ (evidence.sha256 digest 36032e624845a49b80d108573b57caa033e07ec90600244b7e3c4c81c199c6e7). All 16 entries verified. Local gpgv replay matched the pinned signer and original status. The signed ISO digest below matched 2,136,926,208 bytes. Use install-offline.sh for this verified media, with pc-i440fx-11.1 pinned. Do not repeat acquisition. The ISO package indexes do not supply gcc or libc6-dev. The minimal layer manifest includes binutils. Check the actual guest inventory before provisioning. No guest results yet.
+**Media verification, 2026-12-20.** Under $EVIDENCE/vm.Vajk0Gxl/, preserve the first DNS failure and media.MSs6SMGh/ (evidence.sha256 digest 36032e624845a49b80d108573b57caa033e07ec90600244b7e3c4c81c199c6e7). All 16 entries verified. Local gpgv replay matched the pinned signer and original status. The signed ISO digest below matched 2,136,926,208 bytes. Use install-offline.sh for this verified media, with pc-i440fx-11.1 pinned. Do not repeat acquisition. The ISO package indexes do not supply gcc or libc6-dev. The minimal layer manifest includes binutils. Check the actual guest inventory before provisioning. No guest results yet.
 
 1. Follow [Ubuntu image verification](https://documentation.ubuntu.com/security/software-integrity/image-verification/) and the [Jammy release directory](https://releases.ubuntu.com/22.04/). Independently authenticate the Ubuntu CD Image Automatic Signing Key (2012) before use. Run in Bash only after approval. Reject any unexpected key, expired or revoked signature, changed image or missing checksum.
 
 ```bash
 set -euo pipefail
 umask 077
-work=$(mktemp -d "$HOME/.local/share/kurumi-evidence/vm.XXXXXXXX")
+work=$(mktemp -d "${EVIDENCE:?}/vm.XXXXXXXX")
 cd "$work"
 qemu-system-x86_64 --version > qemu-version
 qemu-system-x86_64 -machine help > machines
@@ -224,7 +226,7 @@ For the approved provisioning session only, use prepare-packages.sh in vm.Vajk0G
 The prepared runtime.sh uses payload.iso with the additional run.sh test driver. The following manual staging recipe is for reference only. Do not recreate existing media. Verify the C5 review manifest and payload before staging. Set E to the replacement evidence root. Prepare read-only data media with no program sources. The independent reviewer must compare the payload manifest digest out of band.
 
 ```bash
-E="$HOME/.local/share/kurumi-evidence/pa-c.ZtacQKE7/replacement.7tvMPDui"
+E="${EVIDENCE:?}/pa-c.ZtacQKE7/replacement.7tvMPDui"
 run="$E/c5/c5.T6V5JkXz"
 (cd "$run"; echo 'a161fe0bee27e672350525c718f1101b10eac1f5126da7b828248ddb8cede40f  SHA256SUMS' | sha256sum -c -; sha256sum --quiet -c SHA256SUMS)
 (cd "$run/payload"; test "$(wc -l < SHA256SUMS)" -eq 42; sha256sum --quiet -c SHA256SUMS)
@@ -367,7 +369,7 @@ Preserve both raw log trees, the guest disk, manifests, invocation, ISO checks, 
 
 ## Local remediation evidence
 
-Local Arch workspace verification on 2026-12-20. Evidence directory `~/.local/share/kurumi-evidence/pa-c-remediation.J5fWGcM4/`, SHA-256 of SHA256SUMS `3d1c39712ae3646ba342c77e6a63a5834329535cec102937446366c3690a9684`. Includes the CLI patch, input digests, command logs, namespace probes and readelf reports. These local binaries are not release candidates.
+Local Arch workspace verification on 2026-12-20. Evidence directory `$EVIDENCE/pa-c-remediation.J5fWGcM4/`, SHA-256 of SHA256SUMS `3d1c39712ae3646ba342c77e6a63a5834329535cec102937446366c3690a9684`. Includes the CLI patch, input digests, command logs, namespace probes and readelf reports. These local binaries are not release candidates.
 
 The new RELRO regression failed before the patch (GNU_RELRO without NOW). The original Ubuntu candidate with an empty /proc reported an existing input as missing. After correction four focused tests passed. An initial multiple-filter Cargo invocation was rejected before running tests and corrected. Formatting, locked offline workspace check, Clippy with warnings denied, debug and release tests (134 passed per profile, zero failed, ignored or filtered) and release build passed.
 
@@ -375,9 +377,9 @@ For both compiler profiles and both generated profiles, readelf confirmed PIE, B
 
 ## Independent review disposition
 
-DeepSeek V4.1 Flash returned CONDITIONAL PASS on the original corrections, as reported by the owner. No CRITICAL, HIGH or MEDIUM findings. The reviewer verified 61/61 evidence entries, 4/4 focused tests and both fixes on Arch. Niri (@notniri) accepted D-1 through D-3 locally and conditionally accepted D-4 and D-5 as scope limitations. Neither limitation has been eliminated. The follow-up checks are local.
+Independent review returned CONDITIONAL PASS on the original corrections, as reported by the owner. No CRITICAL, HIGH or MEDIUM findings. The reviewer verified 61/61 evidence entries, 4/4 focused tests and both fixes on Arch. Niri (@0xniri) accepted D-1 through D-3 locally and conditionally accepted D-4 and D-5 as scope limitations. Neither limitation has been eliminated. The follow-up checks are local.
 
-Preserve the parent manifest above and its supplement at `~/.local/share/kurumi-evidence/pa-c-disposition.ahmTZWFv/` (85 entries, SHA-256 of SHA256SUMS `fec4218ed3d967bae811993638ad04245b61ef896eb1f3e6e02552c4d45e6373`). Check each manifest from its own directory. The supplement binds the parent digest, CLI diff, inputs, test logs, local compiler ELF reports, controls and package preview. Both local CLI hashes still match the parent. Five focused tests passed. Clippy initially rejected err().expect() in a test. After using expect_err(), fmt, check, strict Clippy and locked offline workspace tests passed (135 per profile, none skipped).
+Preserve the parent manifest above and its supplement at `$EVIDENCE/pa-c-disposition.ahmTZWFv/` (85 entries, SHA-256 of SHA256SUMS `fec4218ed3d967bae811993638ad04245b61ef896eb1f3e6e02552c4d45e6373`). Check each manifest from its own directory. The supplement binds the parent digest, CLI diff, inputs, test logs, local compiler ELF reports, controls and package preview. Both local CLI hashes still match the parent. Five focused tests passed. Clippy initially rejected err().expect() in a test. After using expect_err(), fmt, check, strict Clippy and locked offline workspace tests passed (135 per profile, none skipped).
 
 - **D-1.** The native regression now checks the complete GOT, any .got.plt and each eight-byte JUMP_SLOT/GLOB_DAT destination against the RELRO interval through its last fully protected page. It requires immediate binding, PIE and NX and rejects writable executable loads, TEXTREL and embedded search paths. The extracted check in verify_elf.rs passed four local probes. It rejected the historical Debian debug answer ELF for missing NOW and explicitly reported missing GNU readelf with an empty tool path.
 - **D-2.** Run `bash check-c2.sh ROW` from the supplement with an absolute C2 distribution path. It requires the compiler and digest, command statuses, file, ELF, symbol and instruction reports including stderr in the row manifest. All three historical rows passed. Removing the elf.out entry from a temporary manifest caused rejection. New reports remain mandatory.
@@ -391,7 +393,7 @@ The local pacman preview selected only extra/qemu-ui-opengl 11.1.4-1 x86_64 (26,
 
 The owner authorized the correction commit, freeze and sequential C2–C5 revalidation. Stop on failure and verify each stage before proceeding. The owner subsequently approved offline VM execution. Preserve every historical evidence directory, including the failed header container. Only the two CLI fixes change production behavior. The old candidate cannot qualify the replacement.
 
-1. **Freeze after explicit acceptance and commit authorization.** Review the CLI patch against the supplement, excluding unrelated AGENTS.md and local skills. Record the new approved commit and tree with `git rev-parse HEAD HEAD^{tree}`. In a fresh evidence root archive exactly that revision with `git archive --format=tar HEAD > "$root/source.tar"` from the repository root. Check the embedded commit with git get-tar-commit-id. Hash the archive, extracted sources, fixtures and revised helpers. Require Cargo.lock SHA-256 `1d9a322f8d1386c0ac289ae9aed97a0efa10e26edd13c79f53ff6525538e2265`. Refresh all source-bearing Rust layers from clean inputs with Rust 1.100.1 and 45 verified archives. Reuse only verified C1 base/native pins and inventories. Apply the reboot preflight and whitelist only the recorded stopped container. Preserve the 45 GiB ceiling, sequential offline operation, UID 10001, no host mounts or developer caches. Retain failed attempts separately.
+1. **Freeze after explicit acceptance and commit authorization.** Review the CLI patch against the supplement, excluding local tools and instructions. Record the new approved commit and tree with `git rev-parse HEAD HEAD^{tree}`. In a fresh evidence root archive exactly that revision with `git archive --format=tar HEAD > "$root/source.tar"` from the repository root. Check the embedded commit with git get-tar-commit-id. Hash the archive, extracted sources, fixtures and revised helpers. Require Cargo.lock SHA-256 `1d9a322f8d1386c0ac289ae9aed97a0efa10e26edd13c79f53ff6525538e2265`. Refresh all source-bearing Rust layers from clean inputs with Rust 1.100.1 and 45 verified archives. Reuse only verified C1 base/native pins and inventories. Apply the reboot preflight and whitelist only the recorded stopped container. Preserve the 45 GiB ceiling, sequential offline operation, UID 10001, no host mounts or developer caches. Retain failed attempts separately.
 2. **C2.** Use the C2 commands above on Ubuntu 22.04, Ubuntu 24.04 and Debian 12 Slim with empty targets, two jobs and two test threads. Require 135 debug and 135 release per row (810 total), zero skipped or failed. Preserve release binaries, compiler reports including disassembly, tool versions, loader, symbol versions, CPU notes, resources and raw logs. Require D-2 on each row and bind all row manifests in the top manifest. In the Ubuntu 22.04 build retain the matching unit runner from `cargo test --locked --offline -j 2 -p kurumi --bin kurumi --no-run --message-format=json` (unique test-profile compiler-artifact executable) with its digest for D-3 only. Independently review the three rows before pinning the exact Ubuntu 22.04 release compiler. Check hashes before and after each transfer and use. Never strip or relink.
 3. **C3.** Repeat the six base/native rows (57 outcomes) and Arch reference checks above. Confirm loader resolution, no Rust/Cargo, frontend operation without cc, missing cc status 2 and successful native build/run with prerequisites.
 4. **C4.** Repeat 103 commands per native row (309 total). Compare exact streams, statuses, filesystem effects, diagnostics, GC pressure, OOM and runtime failures against the frozen oracles. Record every difference.
@@ -401,7 +403,7 @@ The owner authorized the correction commit, freeze and sequential C2–C5 revali
 
 ## Replacement C2 verification and C3 reference
 
-Source e2a20acf43f6f3cc9d4981071581b250663342c4, archive SHA-256 `9149b2cbf2d8b0cce070b60956f4d12e4ccbde578f912796002431169f99f5d1`. Paths below are relative to `~/.local/share/kurumi-evidence/pa-c.ZtacQKE7/replacement.7tvMPDui/`. Preserve both stops. In c2.uPk8KiWo the root-owned 0400 inputs blocked UID 10001 before compilation. v2 used root:10001 with mode 0440 and verified access. In c2-v2/c2.02L8tRAX all 270 Ubuntu 22.04 tests passed before inventory comparison stopped. C1 appended the ld path to dpkg output. v3 checked that path independently in each matching image and required byte equality for the combined inventory. It recovered the stopped row and its binaries without rerunning those tests.
+Source e2a20acf43f6f3cc9d4981071581b250663342c4, archive SHA-256 `9149b2cbf2d8b0cce070b60956f4d12e4ccbde578f912796002431169f99f5d1`. Paths below are relative to `$EVIDENCE/pa-c.ZtacQKE7/replacement.7tvMPDui/`. Preserve both stops. In c2.uPk8KiWo the root-owned 0400 inputs blocked UID 10001 before compilation. v2 used root:10001 with mode 0440 and verified access. In c2-v2/c2.02L8tRAX all 270 Ubuntu 22.04 tests passed before inventory comparison stopped. C1 appended the ld path to dpkg output. v3 checked that path independently in each matching image and required byte equality for the combined inventory. It recovered the stopped row and its binaries without rerunning those tests.
 
 Owner execution, local evidence review. `c2-v3/c2.LoKDiHrJ/SHA256SUMS` SHA-256 `82bf37f7ac65b322132a34c6ad4096796d6f59daa1c72c0702375cc615f9412d`. All three row manifests, frozen source and 45 crate checks per distribution verified. Identical dependency graphs. Each profile had 135 individual passes across 19 harness summaries per distribution, 810 passes with none failed, ignored or filtered. Maximum sampled evidence storage 17,438,707,712 bytes.
 
@@ -429,7 +431,7 @@ The replacement C5 helper uses the frozen native test's ELF checker on the host,
 
 ### Replacement C5 portability
 
-Niri (@notniri) ran the isolated matrix on 2026-12-20. Under the replacement root, `c5/c5.T6V5JkXz/SHA256SUMS` has SHA-256 `a161fe0bee27e672350525c718f1101b10eac1f5126da7b828248ddb8cede40f` (966 entries). The separate local recheck in `c5/review/` has manifest digest `8e61839475b5b41187d3ae9bc9d9e9baa09a6f2e266e80b96497098e355b9648`. Elapsed 36 s, peak sampled evidence storage 14,961,799,168 bytes. Both historical stops and the original C5 header failure remain preserved.
+Niri (@0xniri) ran the isolated matrix on 2026-12-20. Under the replacement root, `c5/c5.T6V5JkXz/SHA256SUMS` has SHA-256 `a161fe0bee27e672350525c718f1101b10eac1f5126da7b828248ddb8cede40f` (966 entries). The separate local recheck in `c5/review/` has manifest digest `8e61839475b5b41187d3ae9bc9d9e9baa09a6f2e266e80b96497098e355b9648`. Elapsed 36 s, peak sampled evidence storage 14,961,799,168 bytes. Both historical stops and the original C5 header failure remain preserved.
 
 Each producer supplied seven programs in both profiles. All 42 hashes matched the corresponding replacement C4 files. Every producer/target pair passed 14/14, including loader resolution, status and byte-exact output. The 126 unique executions include 90 successes and 36 expected status 70 outcomes. Runtime images had no compiler, development headers, source or test runner.
 
@@ -443,7 +445,7 @@ C2–C5 container validation passed for this snapshot. The owner subsequently ac
 
 ```bash
 (
-  cd "$HOME/.local/share/kurumi-evidence/pa-c.ZtacQKE7/replacement.7tvMPDui/c5/c5.T6V5JkXz" || exit 1
+  cd "${EVIDENCE:?}/pa-c.ZtacQKE7/replacement.7tvMPDui/c5/c5.T6V5JkXz" || exit 1
   LC_ALL=C python3 -E -B ../review/check.py
 )
 ```
@@ -452,7 +454,7 @@ C2–C5 container validation passed for this snapshot. The owner subsequently ac
 
 2026-12-20, owner-operated Ubuntu 22.04.5, kernel 5.15.0-119-generic, restricted qemu64 under TCG. Both validation launches used `-nic none`. The runtime screen shows 42/42. The subsequent CLI screen shows 13/13 using the unchanged C2 Ubuntu 22.04 compiler. Before native provisioning the loader, version, help, check and fmt checks succeeded and missing cc returned 2. Cached guest-only installation with --no-download changed libc6 from 2.35-0ubuntu3.8 to 2.35-0ubuntu3.19. Debug and release builds, both loader checks, both executions and run succeeded after that transition. Do not attribute these native checks to the original libc patch level or infer universal CPU, kernel or libc minima.
 
-Review under `~/.local/share/kurumi-evidence/vm.Vajk0Gxl/`. Check `review/observations.sha256` (SHA-256 `20820ee070283d3087e44c4aeda5c6b76105e1a8de0686ee776320cbe92dc7e5`), then runtime-tools.sha256 and cli-tools.sha256 from that directory. Compare the two preserved screenshots with the guest manifests. Both QEMU exits were 0 with empty stderr. CLI ended 2026-12-20 09:24:49 UTC. Owner execution and local evidence reconciliation are complete. The [final review](#final-acceptance) followed this local reconciliation.
+Review under `$EVIDENCE/vm.Vajk0Gxl/`. Check `review/observations.sha256` (SHA-256 `20820ee070283d3087e44c4aeda5c6b76105e1a8de0686ee776320cbe92dc7e5`), then runtime-tools.sha256 and cli-tools.sha256 from that directory. Compare the two preserved screenshots with the guest manifests. Both QEMU exits were 0 with empty stderr. CLI ended 2026-12-20 09:24:49 UTC. Owner execution and local evidence reconciliation are complete. The [final review](#final-acceptance) followed this local reconciliation.
 
 The review package is in `review/` under the VM root. Start with REVIEW.md and verify SHA256SUMS (259 entries, digest `1d599159689361b5b7257f954fe6ee9f936c9b7067a69a1cec3164d9a6c75592`). Local reconciliation covered 135 manifests and 8,691 entries including nested duplicates. Two initial path resolution errors are retained in audit.log. The historical C5 review and archived PA-B reference passed from their respective roots.
 
@@ -460,7 +462,7 @@ Read-only debugfs extraction from a temporary sparse copy of the stopped guest v
 
 ## Final acceptance
 
-On 2026-12-20 Niri (@notniri) reported DeepSeek’s independent **READY FOR OWNER ACCEPTANCE** verdict and granted final PA-C acceptance for `e2a20acf43f6f3cc9d4981071581b250663342c4`. The review reported 0 CRITICAL, 0 HIGH, 0 MEDIUM and 2 LOW findings. Counts in the execution sections describe owner runs and local checks. No additional independent test runs are inferred from the verdict.
+On 2026-12-20 Niri (@0xniri) reported the independent **READY FOR OWNER ACCEPTANCE** verdict and granted final PA-C acceptance for `e2a20acf43f6f3cc9d4981071581b250663342c4`. The review reported 0 CRITICAL, 0 HIGH, 0 MEDIUM and 2 LOW findings. Counts in the execution sections describe owner runs and local checks. No additional independent test runs are inferred from the verdict.
 
 - LOW-1 addressed in [PROVENANCE](PROVENANCE.md). Initial preparation limits, later execution and temporary package download permission, offline completion and acceptance are recorded separately.
 - LOW-2 addressed by the [C5 replay instructions](#replacement-c5-portability). The preserved checker and evidence are unchanged.

@@ -1,6 +1,6 @@
 # PA-E3 · Manager dependency review
 
-Niri (@notniri) authorized only the two direct crates and eleven transitive names below for the independent manager workspace. [Inventory](dependencies.tsv) records exact versions, SHA-256, target reachability, SPDX expressions, license filenames and build script presence. The E3 lock SHA-256 was a85a01d355e70684df542caf5f7934658cd60b1a44200d65e58d54559dd3c1f2. F1 changes only the local package version. The Alpha lock SHA-256 is aa7e314f4e2ae3c1f6e03f58d01f09d00018be278f6840cf68ffb08a404bcc5a. Use --locked --offline. The compiler lock and PA-D notices are separate.
+Niri (@0xniri) authorized only the two direct crates and eleven transitive names below for the independent manager workspace. [Inventory](dependencies.tsv) records exact versions, SHA-256, target reachability, SPDX expressions, license filenames and build script presence. The E3 lock SHA-256 was a85a01d355e70684df542caf5f7934658cd60b1a44200d65e58d54559dd3c1f2. F1 changes only the local package version. The Alpha lock SHA-256 is aa7e314f4e2ae3c1f6e03f58d01f09d00018be278f6840cf68ffb08a404bcc5a. Use --locked --offline. The compiler lock and PA-D notices are separate.
 
 | Direct pin | Selected features | Purpose and risk |
 |---|---|---|

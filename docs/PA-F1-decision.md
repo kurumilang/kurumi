@@ -1,10 +1,10 @@
 # PA-F1 decision brief · 2026-12-21
 
-Niri (@notniri) accepted the network and correction results technically. F1 stays open. Only the verifier and trust-material baseline below is approved. Kurumi production authority remains disabled.
+Niri (@0xniri) accepted the network and correction results technically. F1 stays open. Only the verifier and trust-material baseline below is approved. Kurumi production authority remains disabled.
 
 ## Independent initial trust · accepted
 
-On 2026-12-21 Niri (@notniri) formally approved these four exact inputs and their verified identities only. This binds the signed Arch package comparison (primary fingerprint CCB34EBBB9541EF3F7B366C1D4A753468A5A5B67, native owner check), the v16 key set in pa-f1-decision.BgVAHnca/root-keys.tsv (3 of 5), signed targets 14, upstream KMS key and exact Sigstore publisher identity below. The host procedure and matches are recorded below. The supporting privacy manifest is pa-f1-privacy.VSmOhnse/SHA256SUMS, SHA-256 `5187c182d469b449841d744d9fdfd073c6307b8a045750bd7158f505397c9fb5`. The linked network and correction manifests identify the exact verifier and bundles. No automatic renewal, key substitution, version range, future root or changed bytes. Require a new review and explicit owner decision for replacements. Expiry and revocation checks still apply.
+On 2026-12-21 Niri (@0xniri) formally approved these four exact inputs and their verified identities only. This binds the signed Arch package comparison (primary fingerprint CCB34EBBB9541EF3F7B366C1D4A753468A5A5B67, native owner check), the v16 key set in pa-f1-decision.BgVAHnca/root-keys.tsv (3 of 5), signed targets 14, upstream KMS key and exact Sigstore publisher identity below. The host procedure and matches are recorded below. The supporting privacy manifest is pa-f1-privacy.VSmOhnse/SHA256SUMS, SHA-256 `5187c182d469b449841d744d9fdfd073c6307b8a045750bd7158f505397c9fb5`. The linked network and correction manifests identify the exact verifier and bundles. No automatic renewal, key substitution, version range, future root or changed bytes. Require a new review and explicit owner decision for replacements. Expiry and revocation checks still apply.
 
 | Approved initial input | SHA-256 |
 |---|---|
@@ -26,24 +26,13 @@ The test blob was [Sigstore Cosign v3.1.7 Linux amd64](https://github.com/sigsto
 
 Both `--offline` and `--new-bundle-format` worked with deprecation warnings. Future removal could break both bootstrap and Rust verification. Keep the flags and reviewed version pending a separately approved migration. Require explicit complete bundles and roots, parser checks, empty-cache network denial with observation, positive controls and rejection of incomplete proofs, wrong trust inputs and changed bytes before migration. Never retry with weakened options.
 
-Evidence relative to ~/.local/share/kurumi-evidence/ · preserve both records.
+Evidence relative to $EVIDENCE/ · preserve both records.
 - pa-f1-net-20261221T140300Z-q3_4hgba/SHA256SUMS · 62/62 · `0a6788be3e716533c693881d6ad2d6123bd9832f4a885cbfcf1354938cf90fac`. Includes original erroneous helper pin.
 - pa-f1-network.ogbo78Ww/fix/SHA256SUMS · 34/34 · `352959d2d1837979213cc4e24e57ba2c5315e16291f5556ae6fcf09c1cba5bb0`. Inspect events.log, version, cosign.kms.err, publisher.py, publisher.log and keyless-*/log.
 
-## Proposed commit sequence · unstaged
-
-Base `c736c1113d176274bb27d09cc74c2c2393ccfb3c`. Local path and hash inventory in pa-f1-decision.BgVAHnca/scope.tsv. Split shared files by reviewed hunks. Each intermediate tree must be coherent.
-
-1. PA-D · LICENSE, THIRD-PARTY-NOTICES.md, eight licenses/ records, docs/DEPENDENCIES.md, docs/LICENSE-INVENTORY.md and docs/PA-D.md. Preserve legal holds.
-2. PA-E · tools/kurumiup workspace including independent Alpha version, lock, matching fixtures, bootstrap, docs and tests, docs/PA-E.md and docs/adr/007-kurumiup.md. Reserve F1 launcher additions for the next change.
-3. PA-F1 · src/bin/kurumi-launch.rs and src/verify/launcher.rs under tools/kurumiup, matching lib.rs, verify.rs and MANUAL-DISTRIBUTION.md hunks, tools/release/map-cc, collect.py and test_maps.py.
-4. Integration · docs/PA-F.md, PA-F1.md, PA-F1-preparation.md, PA-F1-lab.md and this brief. Assign docs/HANDOFF.md, PROVENANCE.md and RELEASE.md hunks to their owning phase where coherent, retaining cross-phase links here.
-
-Exclude AGENTS.md, .agents/, local evidence, build products, unrelated changes and compiler code or lock changes. No bulk add. Reconcile exact staged names, modes, contents and tree with owner approval before committing.
-
 ## Release repository decision · 2026-12-21
 
-Niri (@notniri) approved `kurumilang/kurumi` and reported an empty private GitHub organization repository, remote `https://github.com/kurumilang/kurumi.git`, intended default branch `main`, Git object format SHA-1. Remote state and settings have not been inspected or changed. Artifact digests remain SHA-256. First tag `v0.1.0-alpha.1`, workflow `.github/workflows/release.yml`, issuer `https://token.actions.githubusercontent.com`. No tag or workflow created.
+Niri (@0xniri) approved `kurumilang/kurumi` and reported an empty private GitHub organization repository, remote `https://github.com/kurumilang/kurumi.git`, intended default branch `main`, Git object format SHA-1. Remote state and settings have not been inspected or changed. Artifact digests remain SHA-256. First tag `v0.1.0-alpha.1`, workflow `.github/workflows/release.yml`, issuer `https://token.actions.githubusercontent.com`. No tag or workflow created.
 
 Proposed certificate URI SAN for a future check only, never an active pin on this basis alone
 
@@ -76,14 +65,14 @@ Decision recorded on 2026-12-21. Stay private on Free. No workflow, ref, visibil
 **Host procedure.** On the trusted Arch login, check native ownership and the cached package without sudo. Run the local comparison below only after checking its contents and digest. It copies public pacman trust data to a disposable directory, verifies the cached signature, reads the package without installation and prints public digests. It does not run gh, Cosign or network operations. Require host ownership checked, Arch TRUST_FULLY, primary fingerprint CCB34EBBB9541EF3F7B366C1D4A753468A5A5B67 and one byte match. Stop on a missing cache, unknown keyring origin, mismatch or warning about unresolved ownership.
 
 ```sh
-cd ~/.local/share/kurumi-evidence/pa-f1-privacy.VSmOhnse &&
+cd $EVIDENCE/pa-f1-privacy.VSmOhnse &&
 echo '7ed162a397dc4492428218ae82c823db9d1671f54edd61410d169c1adfdd5e6e  anchor.py' | sha256sum -c - &&
 /usr/bin/python3 -I anchor.py
 ```
 
 Compare the printed digests to the table. Bind the accepted Arch root to existing evidence for the exact same bytes, signed target chain, OpenSSL KMS check and upstream keyless verification. The prior keyless run used the KMS-verified candidate, not an independently installed verifier. Only repeat stale or disputed checks. A phone can compare a previously authenticated fingerprint or existing offline record through a separate trusted channel. Reopening the same URL or chat on a phone adds no trust anchor. If the local keyring is suspect, stop and use an independently provisioned machine. The owner subsequently approved the exact baseline above.
 
-**Host comparison completed · 2026-12-21.** Niri (@notniri) supplied the native Arch terminal output. The helper digest matched the privacy manifest. Host ownership passed, Arch reported trusted primary key `CCB34EBBB9541EF3F7B366C1D4A753468A5A5B67`, and the authenticated gh bytes contained the exact v16 root once. All four reported SHA-256 values above matched the correction manifest. The separate Arch channel corroborates root.json only. The other three files rely on the previously verified signed targets and upstream KMS evidence. The host result resolves the sandbox ownership limitation. This comparison preceded the explicit owner decision. No Kurumi signing authority follows.
+**Host comparison completed · 2026-12-21.** Niri (@0xniri) supplied the native Arch terminal output. The helper digest matched the privacy manifest. Host ownership passed, Arch reported trusted primary key `CCB34EBBB9541EF3F7B366C1D4A753468A5A5B67`, and the authenticated gh bytes contained the exact v16 root once. All four reported SHA-256 values above matched the correction manifest. The separate Arch channel corroborates root.json only. The other three files rely on the previously verified signed targets and upstream KMS evidence. The host result resolves the sandbox ownership limitation. This comparison preceded the explicit owner decision. No Kurumi signing authority follows.
 
 ### Ordered authorization gates
 
@@ -99,7 +88,7 @@ Compare the printed digests to the table. Bind the accepted Arch root to existin
 | [Tag rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets) | Use two active repository rulesets targeting release tags. Restrict creation to a designated release role via a creation-only bypass. Restrict updates and deletions with no bypass in the second ruleset. Verify both apply to the exact first tag. A selector pattern never authorizes a signer. Never move a rejected tag. |
 | [Protected environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) | Precreate separate signing and publication environments limited to the exact release tag. List only the owner as reviewer, allow that initiator to approve their own run and disable administrator bypass. This is a deliberate pause by one person. Reject missing, renamed or automatically created unprotected environments. |
 
-Niri (@notniri) is the sole release authority. No second human is required. Retain independent technical audits of the exact candidate. Before each privileged job check the effective configuration and restrict every job with release privileges to its approved environment. Another workflow could obtain OIDC credentials without those environments. Verify the exact identity and approved data outside Actions. Block if these controls cannot be enforced.
+Niri (@0xniri) is the sole release authority. No second human is required. Retain independent technical audits of the exact candidate. Before each privileged job check the effective configuration and restrict every job with release privileges to its approved environment. Another workflow could obtain OIDC credentials without those environments. Verify the exact identity and approved data outside Actions. Block if these controls cannot be enforced.
 
 **Alternatives considered.** A detached owner signature over the exact promotion record using a separately controlled offline key could resist a GitHub-only takeover if clients independently enforce it. It would add key provisioning, rotation, loss and recovery handling. It still represents the same human. Do not add it now. Manual dispatch alone permits runs without a separate decision. Use the owner-only environment gates plus local comparison and existing Sigstore checks. The owner can make a mistake or alter both code and protections. Account or host compromise can defeat self-approval. See the [threat model](../tools/kurumiup/SECURITY.md).
 
@@ -120,6 +109,6 @@ Niri (@notniri) is the sole release authority. No second human is required. Reta
 
 ### Candidate inventory and privacy disposition
 
-Local evidence under ~/.local/share/kurumi-evidence/pa-f1-anchor.cua2eVIa/. candidate.tsv models HEAD plus the existing 57-file plan by path, Git mode and SHA-256 without staging. Use HEAD for AGENTS.md and exclude .agents/. This is a pre-commit comparison baseline. Reconcile the real final tree and new commit metadata separately. Regenerate derived inputs only after approval of the actual commit. Do not distribute this inventory or the entire source tree as the package.
+The private candidate inventory records file paths, modes and SHA-256 digests before staging. Verify the final tree separately.
 
 The current provenance uses a home-relative location. All 17 reachable commits still expose the prior personal path and unmasked author and committer mail. Retain private history and preserve upstream attribution. Public conversion is blocked without an explicit owner privacy disposition. Prefer a separately authorized sanitized public export with required attribution if disclosure is unacceptable. Do not assume mail mapping, a later edit or a new branch removes old objects. No history rewrite or identity setting change. Review the resulting public object set, identity metadata and hosted logs before disclosure.

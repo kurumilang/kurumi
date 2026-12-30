@@ -1,6 +1,6 @@
 # 001 · Native toolchain and Alpha foundation
 
-**Status: Approved by Niri (@notniri) following Neon 4’s Phase 0 re-audit. Future verification gates remain open.**
+**Status: Approved by Niri (@0xniri) following the Phase 0 re-audit. Future verification gates remain open.**
 
 Kurumi needs standalone executables and independent tooling. An interpreter or source translation cannot validate this path. The following foundation decisions are approved for the stated phases.
 

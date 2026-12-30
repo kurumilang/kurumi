@@ -23,4 +23,4 @@ To avoid premature lock-in while keeping Alpha simple:
 
 ## Decision gate
 
-Neither model is selected or authorized for implementation. Before finalizing the post-Alpha runtime architecture (Phase 9), execute [E-06](../FEASIBILITY.md) to evaluate and measure migration, transfer and synchronization costs associated with independent heaps against representative workloads, review findings with Neon and obtain explicit owner approval.
+Neither model is selected or authorized for implementation. Before finalizing the post-Alpha runtime architecture (Phase 9), execute [E-06](../FEASIBILITY.md) to evaluate and measure migration, transfer and synchronization costs associated with independent heaps against representative workloads, conduct an independent review of the findings and obtain explicit owner approval.

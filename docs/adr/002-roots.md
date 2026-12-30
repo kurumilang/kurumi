@@ -1,6 +1,6 @@
 # 002 · Root tracking and Alpha heap ownership
 
-**Status: Approved by Niri (@notniri), conditional on executable verification (`E-02`, `E-03`).**
+**Status: Approved by Niri (@0xniri), conditional on executable verification (`E-02`, `E-03`).**
 
 Native registers, caller result slots, suspended tasks and foreign callbacks can all retain live references.
 

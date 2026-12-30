@@ -1,10 +1,10 @@
 # PA-D · Reproducible archives and redistribution review
 
-**PA-D1–D5 technically accepted by Niri (@notniri) on 2026-12-20.** See [independent review](#technical-acceptance). [PA-B](PA-B.md) and [PA-C](PA-C.md#final-acceptance) are accepted. Stop before PA-E. Redistribution clearance remains open. The [release contract](RELEASE.md#reproduction-and-trust) governs this plan. The local D4 packages are unsigned and not approved for distribution.
+**PA-D1–D5 technically accepted by Niri (@0xniri) on 2026-12-20.** See [independent review](#technical-acceptance). [PA-B](PA-B.md) and [PA-C](PA-C.md#final-acceptance) are accepted. Stop before PA-E. Redistribution clearance remains open. The [release contract](RELEASE.md#reproduction-and-trust) governs this plan. The local D4 packages are unsigned and not approved for distribution.
 
 ## D1 and D2 evidence
 
-On 2026-12-20 the owner authorized the separate PA-C closure commit and D1–D2. Local evidence is in `~/.local/share/kurumi-evidence/pa-d.tW98hgxp/`. Verify SHA256SUMS (7 entries, digest `0032eff0fde70d3b4a0b3e9eb4d2eccb8eb5a04f7150b6db3b12284e85d41c46`) then inputs.sha256 (25 entries, digest `b5990f64983de5922e10be05969f696faab5d4fda981d0789c36789fa9259c43`). These are local checksums only.
+On 2026-12-20 the owner authorized the separate PA-C closure commit and D1–D2. Local evidence is in `$EVIDENCE/pa-d.tW98hgxp/`. Verify SHA256SUMS (7 entries, digest `0032eff0fde70d3b4a0b3e9eb4d2eccb8eb5a04f7150b6db3b12284e85d41c46`) then inputs.sha256 (25 entries, digest `b5990f64983de5922e10be05969f696faab5d4fda981d0789c36789fa9259c43`). These are local checksums only.
 
 ### D1 inputs
 
@@ -22,9 +22,9 @@ Local checks used the pinned Rust tools from the image filesystem on the host, a
 
 ## D3 redistribution review
 
-Niri (@notniri) accepted D1 and D2 and authorized D3 on 2026-12-20. See the [license inventory](LICENSE-INVENTORY.md), [notice index](../THIRD-PARTY-NOTICES.md) and [license choice](../LICENSE). No new compiler or release archive was built. Read-only analysis of PA-C inputs and samples is preliminary evidence for D1, which changed only documentation.
+Niri (@0xniri) accepted D1 and D2 and authorized D3 on 2026-12-20. See the [license inventory](LICENSE-INVENTORY.md), [notice index](../THIRD-PARTY-NOTICES.md) and [license choice](../LICENSE). No new compiler or release archive was built. Read-only analysis of PA-C inputs and samples is preliminary evidence for D1, which changed only documentation.
 
-Evidence in `~/.local/share/kurumi-evidence/pa-d3.I8WpRwTZ/` includes reproduction notes, two offline graphs, 45 package rows, 112 package metadata and license hashes, object comparisons and draft contents. SHA256SUMS (17 entries) has digest `7b2c7365290ed0b91cf5bc774cfc6c16eea0a0b378becc593e9fb47b67caebd9`. Check distribution.sha256 (16 files) from the repository. Keep the D1 freeze intact. The D3 overlay replaces docs/DEPENDENCIES.md and adds eleven paths for 79 proposed source and 30 proposed binary entries. Both lists passed license link checks and four missing-file controls each. Resolve remaining non-license documentation links before staging.
+Evidence in `$EVIDENCE/pa-d3.I8WpRwTZ/` includes reproduction notes, two offline graphs, 45 package rows, 112 package metadata and license hashes, object comparisons and draft contents. SHA256SUMS (17 entries) has digest `7b2c7365290ed0b91cf5bc774cfc6c16eea0a0b378becc593e9fb47b67caebd9`. Check distribution.sha256 (16 files) from the repository. Keep the D1 freeze intact. The D3 overlay replaces docs/DEPENDENCIES.md and adds eleven paths for 79 proposed source and 30 proposed binary entries. Both lists passed license link checks and four missing-file controls each. Resolve remaining non-license documentation links before staging.
 
 The Jammy compiler contains a 23,626,700-byte archive at offset 384170, SHA-256 `a9886526e0ed9b7a65b227b5d45a8bbd3afd300db4d643178123e009c3f59e7f`. Of 337 objects, 335 match 19 Rust rlibs and two are named libkurumi. All 14 Jammy program samples define unwind symbols without a dynamic GCC requirement. All eight recorded Jammy startup and library input hashes matched. This does not provide an exact link map.
 
@@ -32,7 +32,7 @@ Before release, obtain qualified review of [outstanding conditions](LICENSE-INVE
 
 ## D4 unsigned builds
 
-Niri (@notniri) accepted the technical D3 inventory without legal acceptance and authorized D4. Local evidence under `~/.local/share/kurumi-evidence/pa-d4.4EcdN7P9/`. SHA256SUMS digest `c63208668cc2b376e350f2f5bdd522ffe3351ee3a75b82911a7ff1e62a7a08bf` (64 entries). Follow README.md for the nested manifests. Preserve the failed isolation probe, preflight corrections and superseded partial index. Neither release build required a retry.
+Niri (@0xniri) accepted the technical D3 inventory without legal acceptance and authorized D4. Local evidence under `$EVIDENCE/pa-d4.4EcdN7P9/`. SHA256SUMS digest `c63208668cc2b376e350f2f5bdd522ffe3351ee3a75b82911a7ff1e62a7a08bf` (64 entries). Follow README.md for the nested manifests. Preserve the failed isolation probe, preflight corrections and superseded partial index. Neither release build required a retry.
 
 Two sequential Jammy rootless namespace builds used the pinned image filesystem read-only, network namespaces without routes, separate writable roots and private copies of the 45 locked packages. Used unshare and bubblewrap because the sandbox denied bubblewrap loopback setup. Both processes ran as 10001:10001 without capabilities and with no-new-privileges. No developer cache or shared generated files. The shared host kernel and pinned toolchain do not constitute independent physical hosts.
 
@@ -57,7 +57,7 @@ The first compiler map filter missed the unsuffixed output name. The second invo
 
 ## D5 archive review
 
-Niri (@notniri) accepted D4 technically and authorized D5. Review locally in ~/.local/share/kurumi-evidence/pa-d5.M70JcXet/ using REVIEW.md. SHA256SUMS digest is `35ba54b7c94bc9974367c1b54a3dee2c19154b570fc8e8e5d592f8ae16db1738`. manifests.log records 228 successful entries across nine manifests including overlaps. These unsigned checks do not authenticate a release.
+Niri (@0xniri) accepted D4 technically and authorized D5. Review locally in $EVIDENCE/pa-d5.M70JcXet/ using REVIEW.md. SHA256SUMS digest is `35ba54b7c94bc9974367c1b54a3dee2c19154b570fc8e8e5d592f8ae16db1738`. manifests.log records 228 successful entries across nine manifests including overlaps. These unsigned checks do not authenticate a release.
 
 inventory.log covers 79 files and 20 directories in source, 30 files and five directories in binary. Both match the D4 table and both build rows. Checked gzip header and stream boundaries, sorted ustar under one versioned root, zero padding, numeric 0/0, epoch 1797759911, 0755 directories and bin/kurumi, 0644 other files. Exact allowlists and content comparisons covered frozen inputs, 70 documentation conversions and 16 D3 license and notice files in each package. No traversal, duplicate entries, links, special files, extra files or matches for the tested path and credential patterns. Twenty synthetic rejection controls passed. Scanning cannot rule out every secret.
 
@@ -75,7 +75,7 @@ PA-001–006 and KRM-005/006/007 remain open. D-4 concurrent tree mutation and D
 
 ## Technical acceptance
 
-On 2026-12-20 Niri (@notniri) reported DeepSeek’s **READY FOR OWNER ACCEPTANCE** verdict (0 CRITICAL, 0 HIGH, 2 MEDIUM, 2 LOW) and accepted PA-D1–D5 technically. This closes the technical stage only. The review package above and all historical attempts remain unchanged.
+On 2026-12-20 Niri (@0xniri) reported the independent **READY FOR OWNER ACCEPTANCE** verdict (0 CRITICAL, 0 HIGH, 2 MEDIUM, 2 LOW) and accepted PA-D1–D5 technically. This closes the technical stage only. The review package above and all historical attempts remain unchanged.
 
 | Finding | Disposition |
 |---|---|
@@ -98,7 +98,7 @@ The D4 README records the sequence. The full SHA-256 entries in D4 SHA256SUMS co
 
 At PA-F pin the same reviewed instrumentation for both roots before building. Record full hashes, invocation, version where available and row association before and after use. Preserve failures and obtain complete replacement evidence for any incomplete row.
 
-PA-004 remains open. Niri (@notniri) gave no legal acceptance. Resolve the six manifest-only cases, GCC/runtime exception and glibc obligations through qualified review. [PA-E](PA-E.md) is a proposal awaiting approval.
+PA-004 remains open. Niri (@0xniri) gave no legal acceptance. Resolve the six manifest-only cases, GCC/runtime exception and glibc obligations through qualified review. [PA-E](PA-E.md) is a proposal awaiting approval.
 
 ## Stage sequence
 
