@@ -4177,7 +4177,7 @@ int32_t kr_fs_write_bytes_v1(struct Context *ctx, struct Frame *frame, uint64_t 
 /* ======================== Stackless Async/Await Runtime (v1) ======================== */
 /*
  * GC-traced Task<T> layout: kr_alloc_refs_v1(6):
- *   ref[0]: meta raw buffer (48 bytes = 6 x uint64_t):
+ *   ref[0]: meta raw buffer (64 bytes = 8 x uint64_t):
  *             [0] state: 0 = init, 1..N = suspended at await k,
  *                        KR_TASK_STATE_DONE = completed, KR_TASK_STATE_CANCELLED = cancelled
  *             [1] poll_fn: int32_t (*)(Context*, void* task_ptr, int64_t* out_status)
@@ -4185,6 +4185,8 @@ int32_t kr_fs_write_bytes_v1(struct Context *ctx, struct Frame *frame, uint64_t 
  *             [3] res_s: scalar word count of T
  *             [4] res_m: managed word count of T
  *             [5] kind: 0 = state-machine, 1 = timer (sleep), 2 = yield_now
+ *             [6] last scheduler turn polled (including polls through await)
+ *             [7] last turn visited during wakeup discovery
  *   ref[1]: frame_scalars raw buffer (frame_s * 8 bytes) or NULL
  *   ref[2]: frame_managed ref array (frame_m refs) or NULL  (GC-traced!)
  *   ref[3]: res_scalars raw buffer (res_s * 8 bytes) or NULL
@@ -4197,12 +4199,15 @@ int32_t kr_fs_write_bytes_v1(struct Context *ctx, struct Frame *frame, uint64_t 
 #define KR_TASK_STATE_DONE      UINT64_C(0xFFFFFFFFFFFFFFFE)
 #define KR_TASK_STATE_CANCELLED UINT64_C(0xFFFFFFFFFFFFFFFF)
 #define KR_TASK_SCHED_MAX       65536u
+#define KR_TASK_META_BYTES      (8 * sizeof(uint64_t))
 
 typedef int32_t (*kr_task_poll_fn)(struct Context *, void *, int64_t *);
 
 static struct Frame *kr_active_sched_frame = NULL;
 static uint64_t kr_active_sched_cap = 0;
 static uint64_t kr_active_sched_len = 0;
+static uint64_t kr_next_turn = 0;
+static uint64_t kr_active_turn = 0;
 
 static uint64_t kr_task_now_ms(void) {
     struct timespec ts;
@@ -4217,6 +4222,24 @@ static inline uint64_t *kr_task_meta(void *task_ptr) {
 
 static inline void **kr_task_refs(void *task_ptr) {
     return (void **)((unsigned char *)task_ptr + 16);
+}
+
+/* GC headers hold the actual payload size in bytes. Validate both lanes
+   before copying either, including offsets that would wrap on addition. */
+static int kr_task_range(void *buffer, uint64_t off, uint64_t count, const void *other) {
+    if (!count) return 1;
+    if (!buffer || !other) return 0;
+    uint64_t bytes;
+    memcpy(&bytes, (unsigned char *)buffer + 8, sizeof bytes);
+    uint64_t words = bytes / 8;
+    return off <= words && count <= words - off;
+}
+
+/* Leaf helpers cannot detach a context. Report a controlled failure so
+   generated callers unwind their root frames normally. */
+static int32_t kr_task_invalid_frame(void) {
+    static const unsigned char msg[] = "invalid async task frame or result";
+    return kr_fail_msg_v1(NULL, msg, sizeof msg - 1, 0);
 }
 
 static int32_t kr_task_register_active(struct Context *ctx, void *task_ptr, uint64_t at) {
@@ -4274,7 +4297,7 @@ static int32_t kr_task_register_active(struct Context *ctx, void *task_ptr, uint
 int32_t kr_task_new_v1(struct Context *ctx, struct Frame *frame, uint64_t slot,
                        uint64_t poll_fn_ptr, const uint64_t *cfg,
                        const uint64_t *init_s, void *const *init_m) {
-    if (!cfg) return kr_fatal_v1(ctx);
+    if (!cfg || !frame || slot >= frame->count || !poll_fn_ptr) return kr_task_invalid_frame();
     uint64_t frame_s = cfg[0];
     uint64_t frame_m = cfg[1];
     uint64_t res_s = cfg[2];
@@ -4282,6 +4305,10 @@ int32_t kr_task_new_v1(struct Context *ctx, struct Frame *frame, uint64_t slot,
     uint64_t init_s_cnt = cfg[4];
     uint64_t init_m_cnt = cfg[5];
     uint64_t at = cfg[6];
+    if (init_s_cnt > frame_s || init_m_cnt > frame_m ||
+        (init_s_cnt && !init_s) || (init_m_cnt && !init_m) ||
+        frame_s > SIZE_MAX / 8 || frame_m > SIZE_MAX / 8 ||
+        res_s > SIZE_MAX / 8 || res_m > SIZE_MAX / 8) return kr_task_invalid_frame();
 
     struct { struct Frame hdr; void *roots[7]; } lf;
     memset(lf.roots, 0, sizeof lf.roots);
@@ -4304,7 +4331,7 @@ int32_t kr_task_new_v1(struct Context *ctx, struct Frame *frame, uint64_t slot,
         (void)kr_leave_v1(ctx, &lf.hdr);
         return st == 70 ? kr_fail_v1(ctx, 4, at) : kr_fatal_v1(ctx);
     }
-    st = kr_alloc_v1(ctx, &lf.hdr, 1, 48, 1);
+    st = kr_alloc_v1(ctx, &lf.hdr, 1, KR_TASK_META_BYTES, 1);
     if (st != 0) {
         (void)kr_leave_v1(ctx, &lf.hdr);
         return st == 70 ? kr_fail_v1(ctx, 4, at) : kr_fatal_v1(ctx);
@@ -4316,6 +4343,7 @@ int32_t kr_task_new_v1(struct Context *ctx, struct Frame *frame, uint64_t slot,
     meta[3] = res_s;
     meta[4] = res_m;
     meta[5] = 0; /* kind = state-machine */
+    meta[6] = meta[7] = 0;
 
     if (frame_s > 0) {
         st = kr_alloc_v1(ctx, &lf.hdr, 2, frame_s * 8, 1);
@@ -4370,6 +4398,7 @@ int32_t kr_task_new_v1(struct Context *ctx, struct Frame *frame, uint64_t slot,
 
 int32_t kr_task_sleep_v1(struct Context *ctx, struct Frame *frame, uint64_t slot,
                          int64_t delay_ms, uint64_t at) {
+    if (!frame || slot >= frame->count) return kr_task_invalid_frame();
     struct { struct Frame hdr; void *roots[2]; } lf;
     memset(lf.roots, 0, sizeof lf.roots);
     if (kr_enter_v1(ctx, &lf.hdr, 2) != 0) return kr_fatal_v1(ctx);
@@ -4379,7 +4408,7 @@ int32_t kr_task_sleep_v1(struct Context *ctx, struct Frame *frame, uint64_t slot
         (void)kr_leave_v1(ctx, &lf.hdr);
         return st == 70 ? kr_fail_v1(ctx, 4, at) : kr_fatal_v1(ctx);
     }
-    st = kr_alloc_v1(ctx, &lf.hdr, 1, 48, 1);
+    st = kr_alloc_v1(ctx, &lf.hdr, 1, KR_TASK_META_BYTES, 1);
     if (st != 0) {
         (void)kr_leave_v1(ctx, &lf.hdr);
         return st == 70 ? kr_fail_v1(ctx, 4, at) : kr_fatal_v1(ctx);
@@ -4393,6 +4422,7 @@ int32_t kr_task_sleep_v1(struct Context *ctx, struct Frame *frame, uint64_t slot
     meta[3] = 0;
     meta[4] = 0;
     meta[5] = 1; /* kind = timer */
+    meta[6] = meta[7] = 0;
 
     void **trefs = kr_task_refs(ls[0]);
     trefs[0] = ls[1];
@@ -4408,6 +4438,7 @@ int32_t kr_task_sleep_v1(struct Context *ctx, struct Frame *frame, uint64_t slot
 }
 
 int32_t kr_task_yield_v1(struct Context *ctx, struct Frame *frame, uint64_t slot, uint64_t at) {
+    if (!frame || slot >= frame->count) return kr_task_invalid_frame();
     struct { struct Frame hdr; void *roots[2]; } lf;
     memset(lf.roots, 0, sizeof lf.roots);
     if (kr_enter_v1(ctx, &lf.hdr, 2) != 0) return kr_fatal_v1(ctx);
@@ -4417,7 +4448,7 @@ int32_t kr_task_yield_v1(struct Context *ctx, struct Frame *frame, uint64_t slot
         (void)kr_leave_v1(ctx, &lf.hdr);
         return st == 70 ? kr_fail_v1(ctx, 4, at) : kr_fatal_v1(ctx);
     }
-    st = kr_alloc_v1(ctx, &lf.hdr, 1, 48, 1);
+    st = kr_alloc_v1(ctx, &lf.hdr, 1, KR_TASK_META_BYTES, 1);
     if (st != 0) {
         (void)kr_leave_v1(ctx, &lf.hdr);
         return st == 70 ? kr_fail_v1(ctx, 4, at) : kr_fatal_v1(ctx);
@@ -4429,6 +4460,7 @@ int32_t kr_task_yield_v1(struct Context *ctx, struct Frame *frame, uint64_t slot
     meta[3] = 0;
     meta[4] = 0;
     meta[5] = 2; /* kind = yield_now */
+    meta[6] = meta[7] = 0;
 
     void **trefs = kr_task_refs(ls[0]);
     trefs[0] = ls[1];
@@ -4454,15 +4486,19 @@ int64_t kr_task_state_v1(void *task_ptr) {
 int32_t kr_task_save_frame_v1(void *task_ptr, uint64_t state, void *child_ptr,
                               const uint64_t *s_src, uint64_t s_cnt,
                               void *const *m_src, uint64_t m_cnt) {
-    if (!task_ptr) return 71;
+    if (!task_ptr) return kr_task_invalid_frame();
     uint64_t *meta = kr_task_meta(task_ptr);
     void **trefs = kr_task_refs(task_ptr);
+    if (!state || state >= KR_TASK_STATE_DONE || !child_ptr ||
+        meta[0] >= KR_TASK_STATE_DONE ||
+        !kr_task_range(trefs[1], 0, s_cnt, s_src) ||
+        !kr_task_range(trefs[2], 0, m_cnt, m_src)) return kr_task_invalid_frame();
     meta[0] = state;
     trefs[5] = child_ptr;
-    if (s_cnt > 0 && s_src && trefs[1]) {
+    if (s_cnt > 0) {
         memcpy((unsigned char *)trefs[1] + 16, s_src, (size_t)(s_cnt * sizeof(uint64_t)));
     }
-    if (m_cnt > 0 && m_src && trefs[2]) {
+    if (m_cnt > 0) {
         memcpy((unsigned char *)trefs[2] + 16, m_src, (size_t)(m_cnt * sizeof(void *)));
     }
     return 0;
@@ -4470,13 +4506,16 @@ int32_t kr_task_save_frame_v1(void *task_ptr, uint64_t state, void *child_ptr,
 
 int32_t kr_task_load_local_v1(void *task_ptr, uint64_t *s_dst, uint64_t s_off, uint64_t s_cnt,
                               void **m_dst, uint64_t m_off, uint64_t m_cnt) {
-    if (!task_ptr) return 71;
+    if (!task_ptr) return kr_task_invalid_frame();
     void **trefs = kr_task_refs(task_ptr);
-    if (s_cnt > 0 && s_dst && trefs[1]) {
+    if (kr_task_meta(task_ptr)[0] >= KR_TASK_STATE_DONE ||
+        !kr_task_range(trefs[1], s_off, s_cnt, s_dst) ||
+        !kr_task_range(trefs[2], m_off, m_cnt, m_dst)) return kr_task_invalid_frame();
+    if (s_cnt > 0) {
         const uint64_t *src = (const uint64_t *)((unsigned char *)trefs[1] + 16);
         memcpy(s_dst, src + s_off, (size_t)(s_cnt * sizeof(uint64_t)));
     }
-    if (m_cnt > 0 && m_dst && trefs[2]) {
+    if (m_cnt > 0) {
         void *const *src = (void *const *)((unsigned char *)trefs[2] + 16);
         memcpy(m_dst, src + m_off, (size_t)(m_cnt * sizeof(void *)));
     }
@@ -4499,6 +4538,15 @@ int32_t kr_task_poll_v1(struct Context *ctx, void *task_ptr, int64_t *out_status
     if (st == KR_TASK_STATE_CANCELLED) {
         *out_status = 2;
         return 0;
+    }
+    /* An await can reach the same task as the active list, or another
+       waiter, in this turn. Terminal results above stay immediately visible. */
+    if (kr_active_turn) {
+        if (meta[6] == kr_active_turn) {
+            *out_status = 0;
+            return 0;
+        }
+        meta[6] = kr_active_turn;
     }
     uint64_t kind = meta[5];
     if (kind == 1) {
@@ -4529,12 +4577,16 @@ int32_t kr_task_poll_v1(struct Context *ctx, void *task_ptr, int64_t *out_status
 
 int32_t kr_task_take_result_v1(void *child_ptr, uint64_t *s_dst, uint64_t s_cnt,
                                void **m_dst, uint64_t m_cnt) {
-    if (!child_ptr) return 71;
+    if (!child_ptr) return kr_task_invalid_frame();
     void **trefs = kr_task_refs(child_ptr);
-    if (s_cnt > 0 && s_dst && trefs[3]) {
+    uint64_t *meta = kr_task_meta(child_ptr);
+    if (meta[0] != KR_TASK_STATE_DONE || s_cnt != meta[3] || m_cnt != meta[4] ||
+        !kr_task_range(trefs[3], 0, s_cnt, s_dst) ||
+        !kr_task_range(trefs[4], 0, m_cnt, m_dst)) return kr_task_invalid_frame();
+    if (s_cnt > 0) {
         memcpy(s_dst, (unsigned char *)trefs[3] + 16, (size_t)(s_cnt * sizeof(uint64_t)));
     }
-    if (m_cnt > 0 && m_dst && trefs[4]) {
+    if (m_cnt > 0) {
         memcpy(m_dst, (unsigned char *)trefs[4] + 16, (size_t)(m_cnt * sizeof(void *)));
     }
     return 0;
@@ -4542,13 +4594,16 @@ int32_t kr_task_take_result_v1(void *child_ptr, uint64_t *s_dst, uint64_t s_cnt,
 
 int32_t kr_task_complete_v1(void *task_ptr, const uint64_t *s_src, uint64_t s_cnt,
                             void *const *m_src, uint64_t m_cnt) {
-    if (!task_ptr) return 71;
+    if (!task_ptr) return kr_task_invalid_frame();
     uint64_t *meta = kr_task_meta(task_ptr);
     void **trefs = kr_task_refs(task_ptr);
-    if (s_cnt > 0 && s_src && trefs[3]) {
+    if (meta[0] >= KR_TASK_STATE_DONE || s_cnt != meta[3] || m_cnt != meta[4] ||
+        !kr_task_range(trefs[3], 0, s_cnt, s_src) ||
+        !kr_task_range(trefs[4], 0, m_cnt, m_src)) return kr_task_invalid_frame();
+    if (s_cnt > 0) {
         memcpy((unsigned char *)trefs[3] + 16, s_src, (size_t)(s_cnt * sizeof(uint64_t)));
     }
-    if (m_cnt > 0 && m_src && trefs[4]) {
+    if (m_cnt > 0) {
         memcpy((unsigned char *)trefs[4] + 16, m_src, (size_t)(m_cnt * sizeof(void *)));
     }
     meta[0] = KR_TASK_STATE_DONE;
@@ -4568,8 +4623,8 @@ int64_t kr_task_cancel_v1(void *task_ptr) {
     /* Cancel the awaited-child chain as well so cancelled work cannot keep
        producing side effects through tasks still registered in the scheduler. */
     void *cur = task_ptr;
-    int depth = 0;
-    while (cur && depth < 1024) {
+    /* Marking before following the child also terminates cycles. */
+    while (cur) {
         uint64_t *cm = kr_task_meta(cur);
         if (cm[0] == KR_TASK_STATE_DONE || cm[0] == KR_TASK_STATE_CANCELLED) break;
         cm[0] = KR_TASK_STATE_CANCELLED;
@@ -4577,9 +4632,10 @@ int64_t kr_task_cancel_v1(void *task_ptr) {
         void *child = crefs[5];
         crefs[1] = NULL;
         crefs[2] = NULL;
+        crefs[3] = NULL;
+        crefs[4] = NULL;
         crefs[5] = NULL;
         cur = child;
-        depth++;
     }
     return 1;
 }
@@ -4590,11 +4646,17 @@ int64_t kr_task_is_done_v1(void *task_ptr) {
     return (st == KR_TASK_STATE_DONE || st == KR_TASK_STATE_CANCELLED) ? 1 : 0;
 }
 
-static void kr_task_find_min_due(void *task_ptr, int *has_due, uint64_t *min_due, int *has_yield) {
-    int depth = 0;
-    while (task_ptr && depth < 128) {
+static void kr_task_find_min_due(void *task_ptr, int *has_due, uint64_t *min_due, int *runnable) {
+    while (task_ptr) {
         uint64_t *meta = kr_task_meta(task_ptr);
-        if (meta[0] == KR_TASK_STATE_DONE || meta[0] == KR_TASK_STATE_CANCELLED) return;
+        /* A child may have been cancelled after its waiter ran, or a
+           newly registered task may have missed this turn's scan. */
+        if (meta[0] >= KR_TASK_STATE_DONE || meta[6] != kr_active_turn) {
+            *runnable = 1;
+            return;
+        }
+        if (meta[7] == kr_active_turn) return;
+        meta[7] = kr_active_turn;
         if (meta[5] == 1) {
             if (!*has_due || meta[2] < *min_due) {
                 *has_due = 1;
@@ -4603,11 +4665,10 @@ static void kr_task_find_min_due(void *task_ptr, int *has_due, uint64_t *min_due
             return;
         }
         if (meta[5] == 2) {
-            *has_yield = 1;
+            *runnable = 1;
             return;
         }
         task_ptr = kr_task_refs(task_ptr)[5];
-        depth++;
     }
 }
 
@@ -4622,12 +4683,14 @@ int32_t kr_task_block_on_v1(struct Context *ctx, void *root_task) {
     struct Frame *prev_frame = kr_active_sched_frame;
     uint64_t prev_cap = kr_active_sched_cap;
     uint64_t prev_len = kr_active_sched_len;
+    uint64_t prev_turn = kr_active_turn;
     kr_active_sched_frame = &sched_frame.hdr;
     kr_active_sched_cap = 0;
     kr_active_sched_len = 0;
 
     int32_t final_status = 0;
     for (;;) {
+        kr_active_turn = ++kr_next_turn;
         int progressed = 0;
         int64_t root_st = 0;
         int32_t rc = kr_task_poll_v1(ctx, sslots[0], &root_st);
@@ -4674,18 +4737,18 @@ int32_t kr_task_block_on_v1(struct Context *ctx, void *root_task) {
 
         /* Find nearest monotonic timer deadline across root_task and active tasks (zero busy-spin). */
         int has_due = 0;
-        int has_yield = 0;
+        int runnable = 0;
         uint64_t min_due = 0;
-        kr_task_find_min_due(sslots[0], &has_due, &min_due, &has_yield);
+        kr_task_find_min_due(sslots[0], &has_due, &min_due, &runnable);
         if (sslots[1]) {
             void **items = (void **)((unsigned char *)sslots[1] + 16);
             for (uint64_t i = 0; i < kr_active_sched_len; i++) {
                 if (items[i]) {
-                    kr_task_find_min_due(items[i], &has_due, &min_due, &has_yield);
+                    kr_task_find_min_due(items[i], &has_due, &min_due, &runnable);
                 }
             }
         }
-        if (has_yield) continue;
+        if (runnable) continue;
         if (has_due) {
             uint64_t now = kr_task_now_ms();
             if (min_due > now) {
@@ -4704,6 +4767,18 @@ int32_t kr_task_block_on_v1(struct Context *ctx, void *root_task) {
     }
 
 done:
+    /* The root owns this scheduler scope. Cancel outstanding work while its
+       roots are still valid. A fatal return already detached the GC context. */
+    if (final_status != 71) {
+        kr_task_cancel_v1(sslots[0]);
+        if (sslots[1]) {
+            void **items = kr_obj_ptrs(sslots[1]);
+            for (uint64_t i = 0; i < kr_active_sched_len; i++) {
+                kr_task_cancel_v1(items[i]);
+            }
+        }
+    }
+    kr_active_turn = prev_turn;
     sslots[0] = NULL;
     sslots[1] = NULL;
     kr_active_sched_frame = prev_frame;

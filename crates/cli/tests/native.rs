@@ -4510,3 +4510,32 @@ fn main() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "100:2:A:B:C\n");
 }
+
+#[test]
+fn native_async_awaited_task_yields_to_its_sibling_before_resuming() {
+    let p = Project::new("async-turn");
+    p.compare(
+        r#"import std.task.yield_now
+
+async fn first() {
+    print("first")
+    await yield_now()
+    print("resumed")
+}
+
+async fn sibling() {
+    print("sibling")
+}
+
+async fn main() {
+    let a = first()
+    let b = sibling()
+    await a
+    await b
+}
+"#,
+        0,
+        b"first\nsibling\nresumed\n",
+        "",
+    );
+}
