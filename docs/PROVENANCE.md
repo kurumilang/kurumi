@@ -5,7 +5,7 @@ This document records project ownership, development attribution, and milestone 
 ## Ownership and Attribution
 
 - **Project Owner & Maintainer:** Niri (`@0xniri`) — initiated the Kurumi project, selected its name and direction, defined language and architectural requirements, and holds approval authority over releases and phase transitions.
-- **AI-Assisted Engineering & Review:** AI-assisted specification, implementation, and independent technical review tools were used throughout development. AI-generated specifications, analysis, documentation, and code are not attributed to the project owner as manually authored human work.
+- **Automated Engineering & Review:** Automated specification, implementation, and independent technical review tooling was used throughout development. Tool-generated specifications, analysis, documentation, and code are not attributed to the project owner as manually authored work.
 
 Detailed internal session logs and operational records are maintained outside the public repository.
 
