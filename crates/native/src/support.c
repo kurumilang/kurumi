@@ -1495,15 +1495,22 @@ int32_t kr_path_part_v1(struct Context *ctx, struct Frame *frame, uint64_t slot,
         start = 0;
         len = i;
     } else {
-        // extension
+        // extension or file stem
         if (n == 1 && p[0] == '/') return 0;
         uint64_t base = n;
         while (base > 0 && p[base - 1] != '/') base--;
         uint64_t dot = n;
         while (dot > base && p[dot - 1] != '.') dot--;
-        if (dot <= base + 1 || dot == n) return 0;
-        start = dot;
-        len = n - dot;
+        if (kind == 3) {
+            if ((n - base == 1 && p[base] == '.') ||
+                (n - base == 2 && p[base] == '.' && p[base + 1] == '.')) return 0;
+            start = base;
+            len = (dot > base + 1 ? dot - 1 : n) - base;
+        } else {
+            if (dot <= base + 1 || dot == n) return 0;
+            start = dot;
+            len = n - dot;
+        }
     }
 
     int32_t st = kr_alloc_v1(ctx, frame, slot, len, 1);
@@ -1740,16 +1747,38 @@ int32_t kr_fs_list_dir_v1(struct Context *ctx, struct Frame *frame, uint64_t slo
     return 0;
 }
 
+static int kr_create_dir_all(char *path) {
+    for (char *end = path; ; end++) {
+        if (*end != '/' && *end != '\0') continue;
+        if (*end == '/' && (end == path || end[-1] == '/')) continue;
+        char sep = *end;
+        *end = '\0';
+        if (mkdir(path, 0755) != 0) {
+            struct stat st;
+            if (errno != EEXIST || stat(path, &st) != 0 || !S_ISDIR(st.st_mode)) return -1;
+        }
+        if (!sep) return 0;
+        *end = sep;
+    }
+}
+
 int32_t kr_fs_dir_op_v1(struct Context *ctx, struct Frame *frame, uint64_t slot,
                         int64_t *scalar_out, const unsigned char *phdr, int64_t kind, uint64_t at) {
     if (!phdr || !scalar_out) return kr_fatal_v1(ctx);
     char *cpath = kr_cstr_path(phdr);
     if (!cpath) return kr_set_io_err(ctx, frame, slot, scalar_out, 6, "invalid path", at);
-    int rc = kind == 0 ? mkdir(cpath, 0755) : unlink(cpath);
+    int rc;
+    const char *error;
+    switch (kind) {
+        case 0: rc = mkdir(cpath, 0755); error = "create dir failed"; break;
+        case 1: rc = unlink(cpath); error = "remove file failed"; break;
+        case 2: rc = kr_create_dir_all(cpath); error = "create dir tree failed"; break;
+        case 3: rc = rmdir(cpath); error = "remove dir failed"; break;
+        default: free(cpath); return kr_fatal_v1(ctx);
+    }
     free(cpath);
     if (rc != 0) {
-        return kr_set_io_err(ctx, frame, slot, scalar_out, 1,
-                             kind == 0 ? "create dir failed" : "remove file failed", at);
+        return kr_set_io_err(ctx, frame, slot, scalar_out, 1, error, at);
     }
     scalar_out[0] = 0;
     scalar_out[1] = 0;

@@ -4936,3 +4936,38 @@ fn main() {
         "",
     );
 }
+
+#[test]
+fn directory_tree_and_file_stems() {
+    let p = Project::new("directory-tree");
+    let source = r#"import std.fs.create_dir_all
+import std.fs.remove_dir
+import std.fs.write_text
+import std.fs.remove_file
+import std.path.file_stem
+
+fn main() {
+    print(unwrap_or(file_stem("folder.name/çay.tar.gz"), "none"))
+    print(unwrap_or(file_stem(".profile"), "none"))
+    print(unwrap_or(file_stem("folder.name/plain/"), "none"))
+    print(unwrap_or(file_stem("/"), "none"))
+    print(unwrap_or(file_stem(".."), "none"))
+    let path = "ROOT/one//two/"
+    expect(create_dir_all(path), "create")
+    expect(create_dir_all(path), "repeat")
+    expect(write_text(path + "leaf", "data"), "write")
+    if let Err(e) = create_dir_all(path + "leaf") { print("file") }
+    if let Err(e) = remove_dir(path) { print("nonempty") }
+    expect(remove_file(path + "leaf"), "unlink")
+    expect(remove_dir(path), "remove")
+    expect(remove_dir("ROOT/one"), "parent")
+}
+"#
+    .replace("ROOT", p.0.to_str().unwrap());
+    p.compare(
+        &source,
+        0,
+        "çay.tar\n.profile\nplain\nnone\nnone\nfile\nnonempty\n".as_bytes(),
+        "",
+    );
+}

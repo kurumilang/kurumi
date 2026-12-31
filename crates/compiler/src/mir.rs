@@ -2869,6 +2869,7 @@ impl Function {
                             StdFn::EnvGet
                             | StdFn::PathFileName
                             | StdFn::PathParent
+                            | StdFn::PathFileStem
                             | StdFn::PathExtension
                                 if args.len() == 1
                                     && ty(args[0])? == Type::Str
@@ -2905,6 +2906,8 @@ impl Function {
                             | StdFn::PathCanonicalize
                             | StdFn::FsReadText
                             | StdFn::FsListDir
+                            | StdFn::FsCreateDirAll
+                            | StdFn::FsRemoveDir
                             | StdFn::FsCreateDir
                             | StdFn::FsRemoveFile
                                 if args.len() == 1

@@ -62,6 +62,7 @@ pub enum StdFn {
     PathJoin,
     PathFileName,
     PathParent,
+    PathFileStem,
     PathExtension,
     PathIsAbsolute,
     PathNormalize,
@@ -73,6 +74,8 @@ pub enum StdFn {
     FsIsFile,
     FsIsDir,
     FsListDir,
+    FsCreateDirAll,
+    FsRemoveDir,
     FsCreateDir,
     FsRemoveFile,
     FsRename,
@@ -901,6 +904,7 @@ impl<'a> Checker<'a> {
                     ("std/path.krm", "file_name") => Some(Symbol::StdFn(StdFn::PathFileName)),
                     ("std/path.krm", "parent") => Some(Symbol::StdFn(StdFn::PathParent)),
                     ("std/path.krm", "extension") => Some(Symbol::StdFn(StdFn::PathExtension)),
+                    ("std/path.krm", "file_stem") => Some(Symbol::StdFn(StdFn::PathFileStem)),
                     ("std/path.krm", "is_absolute") => Some(Symbol::StdFn(StdFn::PathIsAbsolute)),
                     ("std/path.krm", "normalize") => Some(Symbol::StdFn(StdFn::PathNormalize)),
                     ("std/path.krm", "canonicalize") => {
@@ -914,6 +918,8 @@ impl<'a> Checker<'a> {
                     ("std/fs.krm", "is_dir") => Some(Symbol::StdFn(StdFn::FsIsDir)),
                     ("std/fs.krm", "list_dir") => Some(Symbol::StdFn(StdFn::FsListDir)),
                     ("std/fs.krm", "create_dir") => Some(Symbol::StdFn(StdFn::FsCreateDir)),
+                    ("std/fs.krm", "remove_dir") => Some(Symbol::StdFn(StdFn::FsRemoveDir)),
+                    ("std/fs.krm", "create_dir_all") => Some(Symbol::StdFn(StdFn::FsCreateDirAll)),
                     ("std/fs.krm", "remove_file") => Some(Symbol::StdFn(StdFn::FsRemoveFile)),
                     ("std/fs.krm", "rename") => Some(Symbol::StdFn(StdFn::FsRename)),
                     ("std/fs.krm", "copy") => Some(Symbol::StdFn(StdFn::FsCopy)),
@@ -3507,6 +3513,7 @@ impl<'a> Checker<'a> {
             | StdFn::EnvRemove
             | StdFn::PathFileName
             | StdFn::PathParent
+            | StdFn::PathFileStem
             | StdFn::PathExtension
             | StdFn::PathIsAbsolute
             | StdFn::PathNormalize
@@ -3517,6 +3524,8 @@ impl<'a> Checker<'a> {
             | StdFn::FsIsFile
             | StdFn::FsIsDir
             | StdFn::FsListDir
+            | StdFn::FsCreateDirAll
+            | StdFn::FsRemoveDir
             | StdFn::FsCreateDir
             | StdFn::FsRemoveFile
             | StdFn::BridgeOpen
@@ -3614,6 +3623,7 @@ impl<'a> Checker<'a> {
             | StdFn::EnvHomeDir
             | StdFn::PathFileName
             | StdFn::PathParent
+            | StdFn::PathFileStem
             | StdFn::PathExtension => self.application(Type::Str, None, name),
             StdFn::EnvExit | StdFn::TimeSleepMs | StdFn::RandSeed => Type::Unit,
             StdFn::TimeNowUnix
@@ -3650,6 +3660,8 @@ impl<'a> Checker<'a> {
             | StdFn::FsWriteText
             | StdFn::FsWriteBytes
             | StdFn::FsAppendText
+            | StdFn::FsCreateDirAll
+            | StdFn::FsRemoveDir
             | StdFn::FsCreateDir
             | StdFn::FsRemoveFile
             | StdFn::FsRename

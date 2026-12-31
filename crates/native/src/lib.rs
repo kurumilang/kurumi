@@ -2959,7 +2959,10 @@ impl Emitter<'_, '_> {
                         self.propagate(status);
                         return Ok(());
                     }
-                    StdFn::PathFileName | StdFn::PathParent | StdFn::PathExtension => {
+                    StdFn::PathFileName
+                    | StdFn::PathParent
+                    | StdFn::PathFileStem
+                    | StdFn::PathExtension => {
                         self.clear(&[dest]);
                         let tag_addr = self.addr(dest, 0, 0);
                         let zero = self.b.ins().iconst(I64, 0);
@@ -2974,6 +2977,7 @@ impl Emitter<'_, '_> {
                             match op {
                                 StdFn::PathFileName => 0,
                                 StdFn::PathParent => 1,
+                                StdFn::PathFileStem => 3,
                                 _ => 2,
                             },
                         );
@@ -3097,7 +3101,10 @@ impl Emitter<'_, '_> {
                         self.propagate(status);
                         return Ok(());
                     }
-                    StdFn::FsCreateDir | StdFn::FsRemoveFile => {
+                    StdFn::FsCreateDir
+                    | StdFn::FsCreateDirAll
+                    | StdFn::FsRemoveDir
+                    | StdFn::FsRemoveFile => {
                         self.clear(&[dest]);
                         let scalar_addr = self.addr(dest, 0, 0);
                         let zero = self.b.ins().iconst(I64, 0);
@@ -3110,10 +3117,16 @@ impl Emitter<'_, '_> {
                         let slot = i64::from((self.placement.offset(dest, 1) - 16) / 8);
                         let index = self.b.ins().iconst(I64, slot);
                         let phdr = self.load(args[0]);
-                        let kind = self
-                            .b
-                            .ins()
-                            .iconst(I64, i64::from(matches!(op, StdFn::FsRemoveFile)));
+                        let kind = self.b.ins().iconst(
+                            I64,
+                            match op {
+                                StdFn::FsCreateDir => 0,
+                                StdFn::FsRemoveFile => 1,
+                                StdFn::FsCreateDirAll => 2,
+                                StdFn::FsRemoveDir => 3,
+                                _ => unreachable!(),
+                            },
+                        );
                         let status = self.call(
                             self.ids.fs_dir_op,
                             &[self.context, self.base, index, scalar_addr, phdr, kind, pos],
