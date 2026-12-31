@@ -36,15 +36,125 @@ Use `CommandSpec.integer`, `boolean`, `string`, `user`, `role`, `channel`, `ment
 
 Read `ctx.options.subcommand()` to select the action. The getters `ctx.options.integer("count")` and `ctx.options.boolean("quiet")` return `None` for missing or malformed input. Integer parsing accepts values from −9007199254740991 through 9007199254740991. Use `ctx.options.string("target")` for lossless IDs, decimal numbers and text. The existing `ctx.option(key)` method still returns the decoded string.
 
+For a path such as `/audit cases search`, call `cases.subcommand(search)` and then `audit.group(cases)`. Read the two levels with `ctx.options.group()` and `ctx.options.subcommand()`. A group must contain at least one subcommand. Only the root can contain groups.
+
+### Autocomplete
+
+Add the option before registering the command. Attach the autocomplete handler to the root command name. The SDK dispatches typing and submission separately.
+
+```kurumi
+let search = CommandSpec.new("search", "Find a case")
+search.autocomplete("query", "Case name", "string", true)
+client.command_with_spec(search, fn(ctx) {
+    print(unwrap_or(ctx.option("query"), ""))
+})
+client.on_autocomplete("search", fn(ctx) {
+    if ctx.focused == "query" && "billing".starts_with(ctx.value) {
+        ctx.string("Billing", "billing")
+    }
+    let sent = expect(ctx.respond(), "send suggestions")
+})
+```
+
+`ctx.value` holds the partial text, including incomplete numbers. Match `ctx.option_type` with `ctx.string(name, value)`, `ctx.integer(name, value)` or `ctx.number(name, value)`. Call `ctx.respond()` once with up to 25 choices. An empty list clears suggestions. Validate the submitted value in the command handler because users can enter their own text.
+
 ## Interaction and Message Contexts
 - `CommandContext`: `option(key)`, `reply(text)`, `reply_ephemeral(text)`, `defer(ephemeral)`, `edit_reply(text)`, `delete_reply()`, `followup(text)`, `followup_ephemeral(text)`.
 - `ComponentContext`: `reply(text)`, `reply_ephemeral(text)`, `defer(ephemeral)`, `edit_reply(text)`, `delete_reply()`, `followup(text)`, `followup_ephemeral(text)`.
 - `MessageContext`: `reply(text)`, `edit(text)`, `delete()`.
 
+## Menus and forms
+
+Import `ComponentsV2`, `SelectMenuBuilder` and `ModalBuilder` from `discord.builders`. Use `client.send_v2(channel_id, panel)` to post a panel or `ctx.reply_v2(panel, true)` for a private interaction response. Panels support text displays, buttons and string select menus. Keep text inside the panel. The bridge sets the V2 flag and disables mention parsing.
+
+```kurumi
+let menu = SelectMenuBuilder.new("topic", 1)
+menu.option("Billing", "billing")
+menu.option("Account", "account")
+let panel = ComponentsV2.new()
+panel.text("What do you need help with?")
+panel.select(menu)
+client.on_component("topic", fn(ctx) {
+    let form = ModalBuilder.new("support", "Support request")
+    form.input("details", "Describe the issue", true, true)
+    let opened = expect(ctx.show_modal(form), "open form")
+})
+client.on_modal("support", fn(ctx) {
+    let details = unwrap_or(ctx.field("details"), "")
+    let sent = expect(ctx.reply_ephemeral("Received"), "acknowledge")
+})
+let message_id = expect(client.send_v2(channel_id, panel), "send panel")
+```
+
+The second menu argument limits how many values the user can select. Read `ctx.values` in the component handler. Buttons supply an empty list. The last two arguments of `form.input` control multiline input and whether a value is required. Open a form as the initial response to a command or component. Check the submitting user's identity and permissions again before acting on a submission.
+
+## Per-key command limits
+
+Share a `discord.limits.CommandLimiter` across handlers on the SDK dispatch thread. This example allows one active request per user, waits five seconds between accepted starts and tracks up to 1,000 keys.
+
+```kurumi
+let limits = CommandLimiter.new(1, 5000, 1000)
+client.command("report", "Request a report", fn(ctx) {
+    let key = ctx.user.id
+    if limits.try_acquire(key) {
+        let result = ctx.reply_ephemeral("Report requested")
+        let released = limits.release(key)
+    } else {
+        let denied = ctx.reply_ephemeral("Please try again later")
+    }
+})
+```
+
+Release each successful acquisition once, including on errors. For work that continues after the handler returns, release the key when the work ends. A full limiter reclaims idle keys whose cooldown has expired. If all keys are busy or cooling down, it rejects new keys. Use `try_acquire_at(key, now_ms)` with a monotonic clock for deterministic tests. Limits stay local to the process.
+
+## Persistent tasks
+
+Add the SQLite package and import `sqlite.tasks.TaskQueue` for reminders or delayed moderation checks. Use SQLite 3.35 or later for `RETURNING`. Pass an open, file-backed `sqlite.db.Database` and use Unix timestamps in the same unit across workers.
+
+```kurumi
+let jobs = expect(TaskQueue.open(db), "queue")
+let added = expect(jobs.schedule("reminder:42", "review ticket", due), "schedule")
+if let Some(task) = expect(jobs.claim(now, now + 60), "claim") {
+    if deliver(task.key, task.payload) {
+        let done = expect(jobs.complete(task), "complete")
+    } else {
+        let deferred = expect(jobs.retry(task, now + 300), "retry")
+    }
+}
+```
+
+The application supplies `deliver` and polls for work. The queue rejects duplicate pending keys. An expired lease can be claimed again after a crash. Completion and retry return false for a superseded attempt. Delivery is at least once, so make side effects idempotent and check permissions again when executing moderation tasks.
+
+## Offline simulator
+
+Import `discord.simulator.Simulator` and open it with the path to the bridge.
+Register handlers on `sim.client`. Inject commands without building wire strings.
+Use distinct interaction IDs unless testing duplicate suppression.
+
+```kurumi
+let sim = expect(Simulator.open(bridge_path), "mock")
+sim.client.command("inspect", "Inspect text", fn(ctx) {
+    print(unwrap_or(ctx.options.string("text"), ""))
+})
+var options: Map<str, str> = Map()
+options.insert("text", "one | two")
+let accepted = expect(sim.command(11, "inspect", 9, 3, options), "enqueue")
+let processed = expect(sim.drain(10), "dispatch")
+print(expect(sim.diagnostics(), "diagnostics"))
+let closed = expect(sim.client.shutdown(), "shutdown")
+```
+
+`sim.message(channel, message_id, author, content)` queues a normal message.
+`drain` polls without waiting and stops at the event limit or an empty queue.
+Diagnostics report queue depth, drops, duplicate interactions and recorded
+actions without printing message bodies or interaction tokens.
+
 ## Mock and Live Boundaries
 - `Client.connect_mock(...)` + `start_mock_session(bot_name)` drive the deterministic offline event stream used by automated tests. `start_for(n)` stops on timeout or shutdown and counts only events understood by the callback dispatcher.
 - `Client.connect_live(...)` requires a valid `DISCORD_TOKEN` and uses the real Twilight Gateway/HTTP transport. The live transport implements slash commands, interaction responses, rich messages and message edits and deletes. The automated tests run offline.
-- `Client.moderate(...)` records mock actions. With a live client, `kick`, `ban` and `unban` send HTTP requests. Check the caller’s authority before invoking them. The command context exposes `can_kick` and `can_ban` when both the member and bot have the relevant permission. Discord applies role hierarchy checks. Timeout and bulk deletion remain mock-only.
+- `Client.moderate(...)` records mock actions. With a live client, `kick`, `ban` and `unban` send HTTP requests. Check the caller’s authority before invoking them. The command context exposes `can_kick`, `can_ban`, `can_timeout` and `can_bulk_delete` when both the member and bot have the relevant permission. Discord applies role hierarchy checks.
+- `client.timeout(guild_id, target_id, seconds, reason)` accepts up to 28 days (2,419,200 seconds). Pass zero to clear the timeout.
+- `client.bulk_delete(channel_id, message_ids, reason)` takes 2 to 100 distinct message IDs as strings. Check permissions in the target channel. Discord rejects messages at least two weeks old. Both methods validate mock requests and send HTTP requests on live clients.
 - The legacy `examples/essentials/discord.krm` `respond_interaction(id, text)` helper is mock-only (it carries no interaction token). On a live transport the bridge rejects it explicitly; use the `CommandContext`/`ComponentContext` methods in this SDK instead.
 
 ## Moderation and tickets

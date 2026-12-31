@@ -1,0 +1,52 @@
+// Deterministic event injection through the same queue as the gateway.
+import discord.client.Client
+import std.bridge.call_str
+
+fn encode(value: str) -> str {
+    return value.replace("%", "%25").replace("|", "%7C").replace("\r", "%0D").replace("\n", "%0A").replace(";", "%3B").replace("=", "%3D")
+}
+
+pub struct Simulator {
+    pub client: Client,
+}
+
+impl Simulator {
+    pub fn open(bridge_path: str) -> Result<Simulator, IoError> {
+        let client = Client.connect_mock(bridge_path)?
+        return Ok(Simulator(client: client))
+    }
+
+    pub fn command(self, interaction_id: int, name: str, guild: int, user: int, options: Map<str, str>) -> Result<bool, IoError> {
+        var pairs: List<str> = []
+        for key in options.keys() {
+            let value = encode(unwrap_or(options.get(key), ""))
+            let field = encode(key)
+            pairs.push(f"{field}={value}")
+        }
+        let args = pairs.join(";")
+        let cmd = encode(name)
+        let accepted = self.client.inject_mock(f"INTERACTION_CMD|{interaction_id}|mock|{cmd}|{guild}|{user}|Tester|{args}")?
+        return Ok(accepted == 1)
+    }
+
+    pub fn message(self, channel: int, message_id: int, author: int, content: str) -> Result<int, IoError> {
+        let text = encode(content)
+        return self.client.inject_mock(f"MESSAGE_CREATE|{channel}|{message_id}|{author}|{text}")
+    }
+
+    pub fn drain(self, limit: int) -> Result<int, IoError> {
+        var count = 0
+        while count < limit {
+            let processed = self.client.dispatch_once(0)?
+            if !processed { break }
+            count += 1
+        }
+        return Ok(count)
+    }
+
+    pub fn diagnostics(self) -> Result<str, IoError> {
+        let queue = self.client.queue_stats()?
+        let counts = call_str(self.client.lib, "discord_stats", self.client.handle, 0, "")?
+        return Ok(f"{queue} {counts}")
+    }
+}

@@ -159,7 +159,9 @@ packages/discord/examples/multi_file_bot/index.krm
 packages/discord/package.toml
 packages/discord/src/discord/builders.krm
 packages/discord/src/discord/client.krm
+packages/discord/src/discord/limits.krm
 packages/discord/src/discord/models.krm
+packages/discord/src/discord/simulator.krm
 packages/http/package.toml
 packages/http/src/http/client.krm
 packages/http/src/http/server.krm
@@ -167,3 +169,4 @@ packages/json/package.toml
 packages/json/src/json/value.krm
 packages/sqlite/package.toml
 packages/sqlite/src/sqlite/db.krm
+packages/sqlite/src/sqlite/tasks.krm

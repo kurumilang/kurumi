@@ -379,7 +379,11 @@ fn dispatch(
                 || arg_str.starts_with("RECONNECT|")
                 || arg_str.starts_with("DISCONNECT|")
                 || arg_str.starts_with("ERROR|");
-            if arg_str.starts_with("INTERACTION_CMD|") || arg_str.starts_with("INTERACTION_COMP|") {
+            if arg_str.starts_with("INTERACTION_CMD|")
+                || arg_str.starts_with("INTERACTION_COMP|")
+                || arg_str.starts_with("INTERACTION_AUTOCOMPLETE|")
+                || arg_str.starts_with("INTERACTION_MODAL|")
+            {
                 let mut parts = arg_str.split('|');
                 let _ = parts.next();
                 let id = parts.next().unwrap_or("");
@@ -436,8 +440,9 @@ fn dispatch(
                     Ok(BridgeOutput::Bytes(msg_id.into_bytes()))
                 }
                 TransportBackend::Mock { .. } => {
-                    let _: serde_json::Value = serde_json::from_str(arg_str)
+                    let v: serde_json::Value = serde_json::from_str(arg_str)
                         .map_err(|e| format!("invalid message JSON: {e}"))?;
+                    live::message_components(&v)?;
                     let mut st = client.queue.lock()?;
                     let id = format!("mock-msg-{}", st.sent_messages.len() + 1);
                     st.sent_messages.push(arg_str.to_string());
@@ -481,6 +486,38 @@ fn dispatch(
             if !matches!(action, "kick" | "ban" | "unban" | "timeout" | "bulk_delete") {
                 return Err(format!("unsupported moderation action: {action}"));
             }
+            let reason = v.get("reason").and_then(|s| s.as_str()).unwrap_or("");
+            if reason.len() > 512 {
+                return Err("audit log reason exceeds 512 bytes".to_string());
+            }
+            let client = discord_client(handle)?;
+            // Older mock clients recorded generic moderate(action, guild, target, reason)
+            // calls. Never interpret a missing duration as a live timeout removal.
+            let legacy_mock = !client.is_live()
+                && v.get("seconds").is_none()
+                && v.get("message_ids").is_none()
+                && v.get("channel_id").is_none();
+            if action == "bulk_delete" && !legacy_mock {
+                let (channel, ids) = live::bulk_messages(&v)?;
+                return match &client.backend {
+                    TransportBackend::Live(live) => live
+                        .bulk_delete(channel, &ids, reason)
+                        .map(BridgeOutput::Int),
+                    TransportBackend::Mock { .. } => {
+                        client
+                            .queue
+                            .lock()?
+                            .sent_messages
+                            .push(format!("MOD:bulk_delete:{channel}:{ids:?}:{reason}"));
+                        Ok(BridgeOutput::Int(1))
+                    }
+                };
+            }
+            let timeout = if action == "timeout" && !legacy_mock {
+                live::timeout_until(&v)?
+            } else {
+                None
+            };
             let guild_id = v.get("guild_id").and_then(|s| s.as_str()).unwrap_or("");
             if guild_id.parse::<u64>().unwrap_or(0) == 0 {
                 return Err("invalid guild_id snowflake for moderation action".to_string());
@@ -489,11 +526,6 @@ fn dispatch(
             if target.parse::<u64>().unwrap_or(0) == 0 {
                 return Err("invalid target_id snowflake for moderation action".into());
             }
-            let reason = v.get("reason").and_then(|s| s.as_str()).unwrap_or("");
-            if reason.len() > 512 {
-                return Err("audit log reason exceeds 512 bytes".to_string());
-            }
-            let client = discord_client(handle)?;
             match &client.backend {
                 TransportBackend::Mock { .. } => {
                     let mut st = client.queue.lock()?;
@@ -502,7 +534,7 @@ fn dispatch(
                     Ok(BridgeOutput::Int(1))
                 }
                 TransportBackend::Live(live) => live
-                    .moderate(action, guild_id, target, reason)
+                    .moderate(action, guild_id, target, reason, timeout)
                     .map(BridgeOutput::Int),
             }
         }
@@ -530,8 +562,15 @@ fn dispatch(
                     Ok(BridgeOutput::Int(n))
                 }
                 TransportBackend::Mock { .. } => {
-                    let _: serde_json::Value = serde_json::from_str(arg_str)
+                    let v: serde_json::Value = serde_json::from_str(arg_str)
                         .map_err(|e| format!("invalid interaction JSON: {e}"))?;
+                    live::message_components(&v)?;
+                    if v["kind"] == "modal" {
+                        live::modal_response(&v)?;
+                    }
+                    if v["kind"] == "autocomplete" {
+                        live::autocomplete_choices(&v)?;
+                    }
                     let mut st = client.queue.lock()?;
                     st.interaction_responses.push(arg_str.to_string());
                     Ok(BridgeOutput::Int(st.interaction_responses.len() as i64))

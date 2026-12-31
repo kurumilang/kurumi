@@ -1,0 +1,65 @@
+// Shared by handlers on the SDK dispatch thread.
+import std.time.monotonic_ms
+
+pub struct CommandWindow {
+    pub active: int,
+    pub next_ms: int,
+}
+
+pub struct CommandLimiter {
+    pub max_active: int,
+    pub cooldown_ms: int,
+    pub max_keys: int,
+    pub windows: Map<str, CommandWindow>,
+}
+
+impl CommandLimiter {
+    pub fn new(max_active: int, cooldown_ms: int, max_keys: int) -> CommandLimiter {
+        let windows: Map<str, CommandWindow> = Map()
+        return CommandLimiter(max_active: max_active, cooldown_ms: cooldown_ms, max_keys: max_keys, windows: windows)
+    }
+
+    pub fn try_acquire(self, key: str) -> bool {
+        return self.try_acquire_at(key, monotonic_ms())
+    }
+
+    pub fn try_acquire_at(self, key: str, now_ms: int) -> bool {
+        if self.max_active < 1 || self.cooldown_ms < 0 || self.max_keys < 1 || now_ms < 0 {
+            return false
+        }
+        var active = 0
+        if let Some(window) = self.windows.get(key) {
+            if window.active >= self.max_active || now_ms < window.next_ms {
+                return false
+            }
+            active = window.active
+        } else if self.windows.len() >= self.max_keys {
+            let keys = self.windows.keys()
+            for old in keys {
+                if let Some(window) = self.windows.get(old) {
+                    if window.active == 0 && now_ms >= window.next_ms {
+                        let _ = self.windows.remove(old)
+                    }
+                }
+            }
+            if self.windows.len() >= self.max_keys {
+                return false
+            }
+        }
+        self.windows.insert(key, CommandWindow(active: active + 1, next_ms: now_ms + self.cooldown_ms))
+        return true
+    }
+
+    pub fn release(self, key: str) -> bool {
+        if let Some(window) = self.windows.get(key) {
+            if window.active == 0 { return false }
+            if window.active == 1 && self.cooldown_ms == 0 {
+                let _ = self.windows.remove(key)
+            } else {
+                self.windows.insert(key, CommandWindow(active: window.active - 1, next_ms: window.next_ms))
+            }
+            return true
+        }
+        return false
+    }
+}

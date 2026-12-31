@@ -2,6 +2,8 @@
 // All Discord snowflake IDs are lossless UTF-8 strings (never f64).
 // Optional Discord fields use Option<str> rather than fake default placeholders.
 
+import discord.builders.ComponentsV2
+import discord.builders.ModalBuilder
 import std.bridge.call_int
 import std.bridge.call_str
 import std.json.escape as json_quote
@@ -84,6 +86,10 @@ impl CommandOptions {
         return None
     }
 
+    pub fn group(self) -> Option<str> {
+        return self.string("$group")
+    }
+
     pub fn subcommand(self) -> Option<str> {
         return self.string("$subcommand")
     }
@@ -117,6 +123,68 @@ impl CommandOptions {
     }
 }
 
+pub struct AutocompleteContext {
+    pub lib: int,
+    pub handle: int,
+    pub interaction_id: str,
+    pub token: str,
+    pub command_name: str,
+    pub guild_id: Option<str>,
+    pub user: User,
+    pub options: CommandOptions,
+    pub focused: str,
+    pub value: str,
+    pub option_type: str,
+    pub choices: List<str>,
+}
+
+impl AutocompleteContext {
+    pub fn string(self, name: str, value: str) {
+        let n = json_quote(name)
+        let v = json_quote(value)
+        self.choices.push(f"{{\"name\":{n},\"value\":{v}}}")
+    }
+
+    pub fn integer(self, name: str, value: int) {
+        let n = json_quote(name)
+        self.choices.push(f"{{\"name\":{n},\"value\":{value}}}")
+    }
+
+    pub fn number(self, name: str, value: f64) {
+        let n = json_quote(name)
+        self.choices.push(f"{{\"name\":{n},\"value\":{value}}}")
+    }
+
+    pub fn respond(self) -> Result<int, IoError> {
+        let id = json_quote(self.interaction_id)
+        let tok = json_quote(self.token)
+        let kind = json_quote(self.option_type)
+        let options = self.choices.join(",")
+        let payload = f"{{\"interaction_id\":{id},\"token\":{tok},\"kind\":\"autocomplete\",\"option_type\":{kind},\"choices\":[{options}]}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+}
+
+fn send_v2(lib: int, handle: int, interaction_id: str, token: str, message: ComponentsV2, ephemeral: bool) -> Result<int, IoError> {
+    let id = json_quote(interaction_id)
+    let tok = json_quote(token)
+    let items = message.to_json()
+    var eph = "false"
+    if ephemeral { eph = "true" }
+    let payload = f"{{\"interaction_id\":{id},\"token\":{tok},\"kind\":\"reply\",\"components_v2\":{items},\"ephemeral\":{eph}}}"
+    return call_int(lib, "discord_reply_interaction", handle, 0, payload)
+}
+
+fn open_modal(lib: int, handle: int, interaction_id: str, token: str, modal: ModalBuilder) -> Result<int, IoError> {
+    let id = json_quote(interaction_id)
+    let tok = json_quote(token)
+    let cid = json_quote(modal.custom_id)
+    let title = json_quote(modal.title)
+    let fields = modal.fields.join(",")
+    let payload = f"{{\"interaction_id\":{id},\"token\":{tok},\"kind\":\"modal\",\"custom_id\":{cid},\"title\":{title},\"fields\":[{fields}]}}"
+    return call_int(lib, "discord_reply_interaction", handle, 0, payload)
+}
+
 pub struct CommandContext {
     pub lib: int,
     pub handle: int,
@@ -129,9 +197,19 @@ pub struct CommandContext {
     pub options: CommandOptions,
     pub can_kick: bool,
     pub can_ban: bool,
+    pub can_timeout: bool,
+    pub can_bulk_delete: bool,
 }
 
 impl CommandContext {
+    pub fn reply_v2(self, message: ComponentsV2, ephemeral: bool) -> Result<int, IoError> {
+        return send_v2(self.lib, self.handle, self.interaction_id, self.token, message, ephemeral)
+    }
+
+    pub fn show_modal(self, modal: ModalBuilder) -> Result<int, IoError> {
+        return open_modal(self.lib, self.handle, self.interaction_id, self.token, modal)
+    }
+
     pub fn option(self, key: str) -> Option<str> {
         return self.options.string(key)
     }
@@ -195,6 +273,50 @@ impl CommandContext {
     }
 }
 
+pub struct ModalContext {
+    pub lib: int,
+    pub handle: int,
+    pub interaction_id: str,
+    pub token: str,
+    pub custom_id: str,
+    pub guild_id: Option<str>,
+    pub user: User,
+    pub fields_raw: str,
+}
+
+impl ModalContext {
+    pub fn field(self, key: str) -> Option<str> {
+        for pair in self.fields_raw.split(";") {
+            let parts = pair.split("=")
+            if parts.len() == 2 && decode_wire(parts[0]) == key {
+                return Some(decode_wire(parts[1]))
+            }
+        }
+        return None
+    }
+
+    pub fn reply_v2(self, message: ComponentsV2, ephemeral: bool) -> Result<int, IoError> {
+        return send_v2(self.lib, self.handle, self.interaction_id, self.token, message, ephemeral)
+    }
+
+    pub fn reply(self, text: str) -> Result<int, IoError> {
+        let id = json_quote(self.interaction_id)
+        let tok = json_quote(self.token)
+        let msg = json_quote(text)
+        let payload = f"{{\"interaction_id\":{id},\"token\":{tok},\"kind\":\"reply\",\"content\":{msg},\"ephemeral\":false}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+
+    pub fn reply_ephemeral(self, text: str) -> Result<int, IoError> {
+        let id = json_quote(self.interaction_id)
+        let tok = json_quote(self.token)
+        let msg = json_quote(text)
+        let payload = f"{{\"interaction_id\":{id},\"token\":{tok},\"kind\":\"reply\",\"content\":{msg},\"ephemeral\":true}}"
+        return call_int(self.lib, "discord_reply_interaction", self.handle, 0, payload)
+    }
+
+}
+
 pub struct ComponentContext {
     pub lib: int,
     pub handle: int,
@@ -203,9 +325,18 @@ pub struct ComponentContext {
     pub custom_id: str,
     pub guild_id: Option<str>,
     pub user: User,
+    pub values: List<str>,
 }
 
 impl ComponentContext {
+    pub fn reply_v2(self, message: ComponentsV2, ephemeral: bool) -> Result<int, IoError> {
+        return send_v2(self.lib, self.handle, self.interaction_id, self.token, message, ephemeral)
+    }
+
+    pub fn show_modal(self, modal: ModalBuilder) -> Result<int, IoError> {
+        return open_modal(self.lib, self.handle, self.interaction_id, self.token, modal)
+    }
+
     pub fn reply(self, text: str) -> Result<int, IoError> {
         let id = json_quote(self.interaction_id)
         let tok = json_quote(self.token)

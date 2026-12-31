@@ -170,9 +170,7 @@ fn main() {
     );
 }
 
-#[test]
-fn guild_bot_checks_permissions_and_ticket_ownership_offline() {
-    let (app, bridge) = sdk_project("guild");
+fn add_sqlite(app: &std::path::Path) {
     let ws = workspace_root();
     assert!(
         Command::new("cargo")
@@ -184,12 +182,20 @@ fn guild_bot_checks_permissions_and_ticket_ownership_offline() {
     );
     let cli = env!("CARGO_BIN_EXE_kurumi");
     let add = Command::new(cli)
-        .current_dir(&app)
+        .current_dir(app)
         .args(["add", "sqlite", "--path"])
         .arg(ws.join("packages/sqlite"))
         .output()
         .unwrap();
     assert!(add.status.success(), "{add:?}");
+}
+
+#[test]
+fn guild_bot_checks_permissions_and_ticket_ownership_offline() {
+    let (app, bridge) = sdk_project("guild");
+    add_sqlite(&app);
+    let ws = workspace_root();
+    let cli = env!("CARGO_BIN_EXE_kurumi");
     for file in ["main.krm", "moderation.krm", "tickets.krm"] {
         fs::copy(
             ws.join("packages/discord/examples/guild_bot").join(file),
@@ -214,5 +220,310 @@ fn guild_bot_checks_permissions_and_ticket_ownership_offline() {
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         "kick denied\nkick accepted\nTicket opened.\nTicket already open.\nNo open ticket.\nqueue denied\nqueue read\nTicket closed.\n"
+    );
+}
+
+#[test]
+fn autocomplete_dispatches_separately_for_grouped_commands() {
+    let (app, bridge) = sdk_project("autocomplete");
+    let source = r#"import discord.client.Client
+import discord.builders.CommandSpec
+
+fn main() {
+    let client = expect(Client.connect_mock("BRIDGE"), "connect")
+    let parent = CommandSpec.new("audit", "Inspect")
+    let cases = CommandSpec.new("cases", "Cases")
+    let search = CommandSpec.new("search", "Search")
+    search.autocomplete("query", "Query", "string", true)
+    cases.subcommand(search)
+    parent.group(cases)
+    client.command_with_spec(parent, fn(ctx) {
+        print("executed")
+    })
+    client.on_autocomplete("audit", fn(ctx) {
+        print(unwrap_or(ctx.options.group(), "missing"))
+        print(unwrap_or(ctx.options.subcommand(), "missing"))
+        print(ctx.focused)
+        print(ctx.value)
+        ctx.string("Result", "a;b=c")
+        let sent = expect(ctx.respond(), "autocomplete")
+        print(sent)
+    })
+    let n = expect(client.sync_guild_commands("111"), "sync")
+    let raw = "INTERACTION_AUTOCOMPLETE|701|tok|audit|111|5001|User|$group=cases;$subcommand=search;$focused=query;$type=string;query=a%3Bb%3Dc"
+    let a = expect(client.inject_mock(raw), "first")
+    print(expect(client.inject_mock(raw), "duplicate"))
+    let b = expect(client.inject_mock("INTERACTION_CMD|702|tok|audit|111|5001|User|$group=cases;$subcommand=search;query=result"), "submit")
+    let handled = expect(client.start_for(2), "start")
+    expect(client.shutdown(), "shutdown")
+}
+"#.replace("BRIDGE", bridge.to_str().unwrap());
+    fs::write(app.join("src/main.krm"), source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_kurumi"))
+        .current_dir(&app)
+        .args(["run", "src/main.krm"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "0\ncases\nsearch\nquery\na;b=c\n1\nexecuted\n"
+    );
+}
+
+#[test]
+fn moderation_checks_permissions_and_validates_mock_requests() {
+    let (app, bridge) = sdk_project("moderation");
+    let source = r#"import discord.client.Client
+
+fn main() {
+    let client = expect(Client.connect_mock("BRIDGE"), "connect")
+    client.command("moderate", "Check", fn(ctx) {
+        print(ctx.can_timeout)
+        print(ctx.can_bulk_delete)
+    })
+    let a = expect(client.inject_mock("INTERACTION_CMD|701|tok|moderate|111|5001|User||false|false|true|true"), "permitted")
+    let b = expect(client.inject_mock("INTERACTION_CMD|702|tok|moderate|111|5001|User|"), "legacy")
+    let handled = expect(client.start_for(2), "start")
+    let legacy_timeout = expect(client.moderate("timeout", "111", "222", "mock"), "legacy timeout")
+    let legacy_bulk = expect(client.moderate("bulk_delete", "111", "222", "mock"), "legacy bulk")
+    var ids: List<str> = ["18446744073709551614", "456"]
+    print(expect(client.timeout("111", "222", 60, "spam"), "timeout"))
+    print(expect(client.timeout("111", "222", 0, "clear"), "clear"))
+    print(expect(client.bulk_delete("333", ids, "spam"), "delete"))
+    if let Err(e) = client.timeout("111", "222", -1, "bad") { print("invalid duration") }
+    ids.push("456")
+    if let Err(e) = client.bulk_delete("333", ids, "bad") { print("duplicate") }
+    expect(client.shutdown(), "shutdown")
+}
+"#.replace("BRIDGE", bridge.to_str().unwrap());
+    fs::write(app.join("src/main.krm"), source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_kurumi"))
+        .current_dir(&app)
+        .args(["run", "src/main.krm"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "true\ntrue\nfalse\nfalse\n1\n1\n1\ninvalid duration\nduplicate\n"
+    );
+}
+
+#[test]
+fn v2_menus_and_modals_round_trip_escaped_values() {
+    let (app, bridge) = sdk_project("components-v2");
+    let source = r#"import discord.client.Client
+import discord.builders.ComponentsV2
+import discord.builders.SelectMenuBuilder
+import discord.builders.ModalBuilder
+import discord.builders.ButtonBuilder
+
+fn main() {
+    let client = expect(Client.connect_mock("BRIDGE"), "connect")
+    let menu = SelectMenuBuilder.new("topic", 2)
+    menu.option("First", "a;b=c")
+    menu.option("Second", "d|e")
+    let panel = ComponentsV2.new()
+    panel.text("Choose a topic")
+    panel.select(menu)
+    panel.button(ButtonBuilder.primary("help", "Help"))
+    print(expect(client.send_v2("333", panel), "send"))
+    client.command("panel", "Show", fn(ctx) {
+        let msg = ComponentsV2.new()
+        msg.text("Ready")
+        print(expect(ctx.reply_v2(msg, true), "reply"))
+    })
+    client.on_component("topic", fn(ctx) {
+        print(ctx.values.join(","))
+        let modal = ModalBuilder.new("review", "Review")
+        modal.input("notes", "Notes", true, true)
+        print(expect(ctx.show_modal(modal), "modal"))
+    })
+    client.on_modal("review", fn(ctx) {
+        print(unwrap_or(ctx.field("notes"), "missing"))
+        print(unwrap_or(ctx.field("a;b"), "missing"))
+        print(expect(ctx.reply_ephemeral("Saved"), "ack"))
+    })
+    let a = expect(client.inject_mock("INTERACTION_CMD|701|tok|panel|111|5001|User|"), "cmd")
+    let b = expect(client.inject_mock("INTERACTION_COMP|702|tok|topic|111|5001|User|a%3Bb%3Dc;d%7Ce"), "menu")
+    let c = expect(client.inject_mock("INTERACTION_MODAL|703|tok|review|111|5001|User|notes=x%3Dy%0Az;a%3Bb=ok"), "modal")
+    let handled = expect(client.start_for(3), "start")
+    expect(client.shutdown(), "shutdown")
+}
+"#.replace("BRIDGE", bridge.to_str().unwrap());
+    fs::write(app.join("src/main.krm"), source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_kurumi"))
+        .current_dir(&app)
+        .args(["run", "src/main.krm"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "mock-msg-1\n1\na;b=c,d|e\n2\nx=y\nz\nok\n3\n"
+    );
+}
+
+#[test]
+fn limiter_separates_keys_and_preserves_active_or_cooling_entries() {
+    let (app, _) = sdk_project("limiter");
+    let source = r#"import discord.limits.CommandLimiter
+
+fn main() {
+    let gate = CommandLimiter.new(2, 10, 2)
+    print(gate.try_acquire_at("a", 0))
+    print(gate.try_acquire_at("a", 9))
+    print(gate.try_acquire_at("b", 9))
+    print(gate.try_acquire_at("a", 10))
+    print(gate.try_acquire_at("a", 20))
+    print(gate.release("a"))
+    print(gate.try_acquire_at("a", 20))
+    print(gate.release("b"))
+    print(gate.try_acquire_at("c", 20))
+    print(gate.try_acquire_at("d", 100))
+    print(gate.release("c"))
+    print(gate.release("c"))
+    print(gate.try_acquire_at("e", 100))
+    let cooldown = CommandLimiter.new(1, 10, 1)
+    let first = cooldown.try_acquire_at("a", 0)
+    let released = cooldown.release("a")
+    print(cooldown.try_acquire_at("b", 9))
+    print(cooldown.try_acquire_at("b", 10))
+    let once = CommandLimiter.new(1, 0, 1)
+    print(once.try_acquire("a"))
+    print(once.try_acquire("a"))
+    print(once.release("a"))
+    print(once.try_acquire("b"))
+}
+"#;
+    fs::write(app.join("src/main.krm"), source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_kurumi"))
+        .current_dir(&app)
+        .args(["run", "src/main.krm"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "true\nfalse\ntrue\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\ntrue\n"
+    );
+}
+
+#[test]
+fn simulator_round_trips_options_and_reports_queue_pressure() {
+    let (app, bridge) = sdk_project("simulator");
+    let source = r#"import discord.simulator.Simulator
+
+fn main() {
+    let sim = expect(Simulator.open("BRIDGE"), "open")
+    sim.client.command("inspect", "Inspect", fn(ctx) {
+        print(unwrap_or(ctx.options.string("text"), "missing"))
+        print(ctx.can_ban)
+        let _ = expect(ctx.reply("ok"), "reply")
+    })
+    sim.client.on_message(fn(ctx) { print(ctx.content) })
+    var opts: Map<str, str> = Map()
+    opts.insert("text", "x%7C|a=b;c\ntrue")
+    let _ = expect(sim.message(1, 2, 3, "a|b"), "message")
+    print(expect(sim.command(11, "inspect", 9, 3, opts), "command"))
+    print(expect(sim.command(11, "inspect", 9, 3, opts), "duplicate"))
+    print(expect(sim.drain(1), "first"))
+    let stats = expect(sim.diagnostics(), "stats")
+    print(stats.contains("queued=1"))
+    print(stats.contains("dup_interactions=1"))
+    print(stats.contains("replies=1"))
+    print(expect(sim.drain(10), "rest"))
+    let closed = expect(sim.client.shutdown(), "close")
+}
+"#
+    .replace("BRIDGE", bridge.to_str().unwrap());
+    fs::write(app.join("src/main.krm"), source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_kurumi"))
+        .current_dir(&app)
+        .args(["run", "src/main.krm"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "true\nfalse\nx%7C|a=b;c\ntrue\nfalse\n1\ntrue\ntrue\ntrue\na|b\n1\n"
+    );
+}
+
+#[test]
+fn persistent_tasks_survive_reopen_and_fence_stale_workers() {
+    let (app, _) = sdk_project("persistent");
+    add_sqlite(&app);
+    let source = r#"import sqlite.db.Database
+import sqlite.tasks.TaskQueue
+
+fn main() {
+    let db = expect(Database.open("BRIDGE", "work.db"), "open")
+    let queue = expect(TaskQueue.open(db), "queue")
+    print(expect(queue.schedule("guild:42", "a\"b\nx", 10), "schedule"))
+    print(expect(queue.schedule("guild:42", "changed", 0), "duplicate"))
+    if let Some(early) = expect(queue.claim(9, 11), "early") { print("early") }
+    let Some(first) = expect(queue.claim(10, 20), "claim") else { return }
+    print(first.payload)
+    expect(db.close(), "close")
+    let other = expect(Database.open("BRIDGE", "work.db"), "reopen")
+    let jobs = expect(TaskQueue.open(other), "queue")
+    if let Some(busy) = expect(jobs.claim(19, 25), "busy") { print("busy") }
+    let Some(next) = expect(jobs.claim(20, 25), "reclaim") else { return }
+    print(next.attempt)
+    print(expect(jobs.complete(first), "stale"))
+    print(expect(jobs.retry(next, 30), "retry"))
+    print(expect(jobs.complete(next), "released"))
+    let Some(last) = expect(jobs.claim(30, 40), "again") else { return }
+    print(expect(jobs.complete(last), "done"))
+    print(expect(jobs.schedule("guild:42", "new", 30), "repeat"))
+    let Some(fresh) = expect(jobs.claim(30, 40), "fresh") else { return }
+    print(expect(jobs.complete(first), "stale id"))
+    print(expect(jobs.complete(fresh), "done"))
+    expect(other.close(), "close")
+}
+"#
+    .replace(
+        "BRIDGE",
+        workspace_root()
+            .join("target/debug/libkurumi_sqlite_bridge.so")
+            .to_str()
+            .unwrap(),
+    );
+    fs::write(app.join("src/main.krm"), source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_kurumi"))
+        .current_dir(&app)
+        .args(["run", "src/main.krm"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "true\nfalse\na\"b\nx\n2\nfalse\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\n"
     );
 }

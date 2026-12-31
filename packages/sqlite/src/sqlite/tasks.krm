@@ -1,0 +1,54 @@
+// Durable, at-least-once work queue. All timestamps use the same Unix time unit.
+import sqlite.db.Database
+import std.json.escape as quote
+import std.json.get_int
+import std.json.get_str
+
+pub struct LeasedTask {
+    pub id: int,
+    pub key: str,
+    pub payload: str,
+    pub attempt: int,
+}
+
+pub struct TaskQueue {
+    pub db: Database,
+}
+
+impl TaskQueue {
+    pub fn open(db: Database) -> Result<TaskQueue, IoError> {
+        let schema = db.exec("CREATE TABLE IF NOT EXISTS kurumi_tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, task_key TEXT NOT NULL UNIQUE, payload TEXT NOT NULL, available INTEGER NOT NULL, attempt INTEGER NOT NULL DEFAULT 0, leased INTEGER NOT NULL DEFAULT 0)", "[]")?
+        let index = db.exec("CREATE INDEX IF NOT EXISTS kurumi_due ON kurumi_tasks(available,id)", "[]")?
+        return Ok(TaskQueue(db: db))
+    }
+
+    pub fn schedule(self, key: str, payload: str, due: int) -> Result<bool, IoError> {
+        let k = quote(key)
+        let p = quote(payload)
+        let n = self.db.exec("INSERT INTO kurumi_tasks(task_key,payload,available) VALUES(?,?,?) ON CONFLICT(task_key) DO NOTHING", f"[{k},{p},{due}]")?
+        return Ok(n == 1)
+    }
+
+    pub fn claim(self, now: int, until: int) -> Result<Option<LeasedTask>, IoError> {
+        if until <= now { return Ok(None) }
+        // Selection and lease acquisition share a single SQLite write statement.
+        let rows = self.db.query_json("UPDATE kurumi_tasks SET available=?, leased=1, attempt=attempt+1 WHERE id=(SELECT id FROM kurumi_tasks WHERE available<=? ORDER BY available,id LIMIT 1) RETURNING id, task_key, payload, attempt", f"[{until},{now}]")?
+        if rows == "[]" { return Ok(None) }
+        let row = rows.substring(1, rows.len() - 1)
+        let id = get_int(row, "id")?
+        let key = get_str(row, "task_key")?
+        let payload = get_str(row, "payload")?
+        let attempt = get_int(row, "attempt")?
+        return Ok(Some(LeasedTask(id: id, key: key, payload: payload, attempt: attempt)))
+    }
+
+    pub fn complete(self, task: LeasedTask) -> Result<bool, IoError> {
+        let n = self.db.exec("DELETE FROM kurumi_tasks WHERE id=? AND attempt=? AND leased=1", f"[{task.id},{task.attempt}]")?
+        return Ok(n == 1)
+    }
+
+    pub fn retry(self, task: LeasedTask, due: int) -> Result<bool, IoError> {
+        let n = self.db.exec("UPDATE kurumi_tasks SET available=?, leased=0 WHERE id=? AND attempt=? AND leased=1", f"[{due},{task.id},{task.attempt}]")?
+        return Ok(n == 1)
+    }
+}
