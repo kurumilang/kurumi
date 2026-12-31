@@ -2491,7 +2491,23 @@ fn main() {
         "fn blow<T>(x: T) -> int {\n    return blow((x, x))\n}\nfn main() {\n    print(blow(1))\n}\n",
     )
     .unwrap();
-    assert!(!bad.cli(&["check", "main.krm"]).status.success());
+    let aggregate = bad.cli(&["check", "main.krm"]);
+    assert_eq!(aggregate.status.code(), Some(1), "{aggregate:?}");
+    assert!(
+        String::from_utf8_lossy(&aggregate.stderr).contains("aggregate exceeds"),
+        "{aggregate:?}"
+    );
+    fs::write(
+        bad.0.join("main.krm"),
+        "fn blow<T>(x: T) -> int { return blow([x]) }\nfn main() { print(blow(1)) }\n",
+    )
+    .unwrap();
+    let failure = bad.cli(&["check", "main.krm"]);
+    assert_eq!(failure.status.code(), Some(1), "{failure:?}");
+    assert!(
+        String::from_utf8_lossy(&failure.stderr).contains("K1101"),
+        "{failure:?}"
+    );
 }
 
 #[test]
@@ -4933,6 +4949,114 @@ fn main() {
 "#,
         0,
         b"third\n2\nthird\n",
+        "",
+    );
+}
+
+#[test]
+fn directory_tree_and_file_stems() {
+    let p = Project::new("directory-tree");
+    let source = r#"import std.fs.create_dir_all
+import std.fs.remove_dir
+import std.fs.write_text
+import std.fs.remove_file
+import std.path.file_stem
+
+fn main() {
+    print(unwrap_or(file_stem("folder.name/çay.tar.gz"), "none"))
+    print(unwrap_or(file_stem(".profile"), "none"))
+    print(unwrap_or(file_stem("folder.name/plain/"), "none"))
+    print(unwrap_or(file_stem("/"), "none"))
+    print(unwrap_or(file_stem(".."), "none"))
+    let path = "ROOT/one//two/"
+    expect(create_dir_all(path), "create")
+    expect(create_dir_all(path), "repeat")
+    expect(write_text(path + "leaf", "data"), "write")
+    if let Err(e) = create_dir_all(path + "leaf") { print("file") }
+    if let Err(e) = remove_dir(path) { print("nonempty") }
+    expect(remove_file(path + "leaf"), "unlink")
+    expect(remove_dir(path), "remove")
+    expect(remove_dir("ROOT/one"), "parent")
+}
+"#
+    .replace("ROOT", p.0.to_str().unwrap());
+    p.compare(
+        &source,
+        0,
+        "çay.tar\n.profile\nplain\nnone\nnone\nfile\nnonempty\n".as_bytes(),
+        "",
+    );
+}
+
+#[test]
+fn generic_methods_specialize_receivers_and_enforce_constraints() {
+    let p = Project::new("generic-methods");
+    let source = r#"protocol Named { fn label(self) -> str }
+struct Item { text: str }
+impl Item {
+    fn label(self) -> str { return self.text }
+    fn pair<T>(self, other: T) -> (str, T) { return (self.text, other) }
+    fn describe<T: Named>(other: T) -> str { return other.label() }
+}
+fn through<T>(item: Item, value: T) -> T {
+    let (label, result) = item.pair(value)
+    print(label)
+    return result
+}
+fn main() {
+    let a = Item(text: "tag")
+    print(through(a, 7))
+    print(through(a, "word"))
+    print(Item.describe(a))
+}
+"#;
+    p.compare(source, 0, b"tag\n7\ntag\nword\ntag\n", "");
+    for (invalid, message) in [
+        (
+            source.replace("Item.describe(a)", "Item.describe(1)"),
+            "Named",
+        ),
+        (
+            source.replace("(self.text, other)", "(missing, other)"),
+            "undefined name",
+        ),
+        (
+            source.replace("fn pair<T>(self, other: T)", "fn pair<T>(self, other: int)"),
+            "cannot infer",
+        ),
+    ] {
+        fs::write(p.0.join("bad.krm"), invalid).unwrap();
+        let out = p.cli(&["check", "bad.krm"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(message),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
+fn recursive_generic_calls_reuse_declared_parameter_types() {
+    let p = Project::new("recursive-generic");
+    p.compare(
+        r#"fn repeat<T>(value: T, n: int) -> T {
+    if n == 0 { return value }
+    return repeat(value, n - 1)
+}
+struct A { n: int }
+impl A {
+    fn count<T>(self, value: T, n: int) -> int {
+        if n == 0 { return self.n }
+        return self.count(value, n - 1)
+    }
+}
+fn main() {
+    print(A(n: 42).count("value", 4))
+    print(repeat("ok", 3))
+}
+"#,
+        0,
+        b"42\nok\n",
         "",
     );
 }

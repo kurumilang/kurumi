@@ -527,3 +527,89 @@ fn main() {
         "true\nfalse\na\"b\nx\n2\nfalse\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\n"
     );
 }
+
+#[test]
+fn concurrent_workers_claim_once_and_recover_after_process_loss() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+
+    let (app, _) = sdk_project("concurrent-lease");
+    add_sqlite(&app);
+    let source = r#"import sqlite.db.Database
+import sqlite.tasks.TaskQueue
+import std.env.args
+
+fn main() {
+    let db = expect(Database.open("BRIDGE", "race.db"), "open")
+    let jobs = expect(TaskQueue.open(db), "queue")
+    let mode = args()[1]
+    if mode == "init" {
+        print(expect(jobs.schedule("key", "body", 1), "schedule"))
+    } else if mode == "recover" {
+        if let Some(early) = expect(jobs.claim(9, 11), "early") { print("early") }
+        let Some(task) = expect(jobs.claim(10, 20), "recover") else { return }
+        print(task.attempt)
+        print(expect(jobs.complete(task), "done"))
+    } else {
+        print("ready")
+        expect(flush(), "ready")
+        let go = expect(read_line(), "start")
+        if let Some(task) = expect(jobs.claim(1, 10), "race") {
+            print(task.attempt)
+            expect(flush(), "claimed")
+            let hold = expect(read_line(), "hold")
+        } else {
+            print("busy")
+        }
+    }
+    expect(db.close(), "close")
+}
+"#
+    .replace(
+        "BRIDGE",
+        workspace_root()
+            .join("target/debug/libkurumi_sqlite_bridge.so")
+            .to_str()
+            .unwrap(),
+    );
+    fs::write(app.join("src/main.krm"), source).unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_kurumi"))
+        .current_dir(&app)
+        .args(["build", "src/main.krm"])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let run = |mode: &str| {
+        let mut cmd = Command::new(app.join("src/main"));
+        cmd.current_dir(&app).arg(mode);
+        cmd
+    };
+    assert_eq!(run("init").output().unwrap().stdout, b"true\n");
+    let mut workers = [0, 1].map(|_| {
+        let mut child = run("worker")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        assert_eq!(lines.next().unwrap().unwrap(), "ready");
+        (child, lines)
+    });
+    for (worker, _) in &mut workers {
+        writeln!(worker.stdin.as_mut().unwrap(), "go").unwrap();
+    }
+    let mut results = workers.map(|(mut worker, mut lines)| {
+        let result = lines.next().unwrap().unwrap();
+        if result == "1" {
+            worker.kill().unwrap();
+        }
+        let status = worker.wait().unwrap();
+        assert_eq!(status.success(), result == "busy");
+        result
+    });
+    results.sort();
+    assert_eq!(results, ["1", "busy"]);
+    let recovered = run("recover").output().unwrap();
+    assert!(recovered.status.success(), "{recovered:?}");
+    assert_eq!(recovered.stdout, b"2\ntrue\n");
+}

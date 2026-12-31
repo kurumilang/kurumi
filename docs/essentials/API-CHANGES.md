@@ -8,6 +8,8 @@
 - Added TTY-only ANSI diagnostic coloring respecting `NO_COLOR` and `TERM=dumb`.
 
 ## Language Syntax
+
+Methods and associated functions on concrete types can declare type parameters and protocol bounds. For example, `fn pair<T>(self, value: T) -> (str, T)` can return `(self.name, value)`. The compiler infers method type arguments at each call. Recursive calls reuse the declared parameter types for inference.
 - Interpolated strings: `f"Hello, {name}! {a + b}"` (supports `{{`, `}}`, standard escapes, and nested string literals inside `{...}`).
 - `else if` conditional chains.
 - Compound integer assignments: `-=`, `*=`, `/=`.
@@ -27,8 +29,8 @@
 - A literal such as `[1, 2]` has type `Array<int, 2>` in a fixed-array context. The compiler checks length and element types. Arrays share storage on assignment and support indexing, checked `get`, iteration and indexed mutation through `var`. Their length cannot change.
 - Virtual standard library modules (opt-in via `import std.<module>.<item>`, keeping global prelude minimal):
   - `std.env`: `args() -> List<str>`, `get(name: str) -> Option<str>`, `set(name, val) -> Result<unit, IoError>`, `remove(name) -> Result<unit, IoError>`, `current_dir() -> Result<str, IoError>`, `home_dir() -> Option<str>`, `exit(code: int) -> unit`.
-  - `std.path`: `join(a, b) -> str`, `file_name(p) -> Option<str>`, `parent(p) -> Option<str>`, `extension(p) -> Option<str>`, `is_absolute(p) -> bool`, `normalize(p) -> str` (lexical), `canonicalize(p) -> Result<str, IoError>` (filesystem `realpath`).
-  - `std.fs`: `read_text(p) -> Result<str, IoError>`, `write_text(p, s) -> Result<unit, IoError>`, `append_text(p, s) -> Result<unit, IoError>`, `exists(p) -> bool`, `is_file(p) -> bool`, `is_dir(p) -> bool`, `list_dir(p) -> Result<List<str>, IoError>`, `create_dir(p) -> Result<unit, IoError>`, `remove_file(p) -> Result<unit, IoError>`, `rename(from, to) -> Result<unit, IoError>`, `copy(from, to) -> Result<unit, IoError>`.
+  - `std.path`: `join(a, b) -> str`, `file_name(p) -> Option<str>`, `file_stem(p) -> Option<str>` (removes the last suffix and preserves leading dots), `parent(p) -> Option<str>`, `extension(p) -> Option<str>`, `is_absolute(p) -> bool`, `normalize(p) -> str` (lexical), `canonicalize(p) -> Result<str, IoError>` (filesystem `realpath`).
+  - `std.fs`: `read_text(p) -> Result<str, IoError>`, `write_text(p, s) -> Result<unit, IoError>`, `append_text(p, s) -> Result<unit, IoError>`, `exists(p) -> bool`, `is_file(p) -> bool`, `is_dir(p) -> bool`, `list_dir(p) -> Result<List<str>, IoError>`, `create_dir(p) -> Result<unit, IoError>`, `create_dir_all(p) -> Result<unit, IoError>` (creates missing parents and accepts existing directories), `remove_dir(p) -> Result<unit, IoError>` (empty directories only), `remove_file(p) -> Result<unit, IoError>`, `rename(from, to) -> Result<unit, IoError>`, `copy(from, to) -> Result<unit, IoError>`.
   - `std.time`: `sleep_ms(ms: int) -> unit`, `now_unix() -> int`, `now_ms() -> int`, `monotonic_ms() -> int`, `monotonic_ns() -> int`, `format_utc(secs: int) -> str`.
   - `std.rand`: `next_int() -> int`, `int_range(min, max) -> int`, `float01() -> f64`, `seed(s: int) -> unit`, `seeded_int_range(min, max) -> int`.
   - `std.process`: `run(program, args) -> Result<int, IoError>`, `output(program, args) -> Result<(int, str), IoError>`, `output_full(program, args) -> Result<(int, str, str), IoError>` (`poll()`-based simultaneous stdout+stderr capture, argv-based `fork`+`execvp`, zero shell invocation).
