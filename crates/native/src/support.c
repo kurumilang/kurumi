@@ -4443,7 +4443,9 @@ int32_t kr_task_sleep_v1(struct Context *ctx, struct Frame *frame, uint64_t slot
     trefs[5] = NULL;
 
     kr_frame_slots(frame)[slot] = ls[0];
+    st = kr_task_register_active(ctx, ls[0], at);
     int32_t cl = kr_leave_v1(ctx, &lf.hdr);
+    if (st != 0) return st;
     return cl == 0 ? 0 : kr_fatal_v1(ctx);
 }
 
@@ -4481,7 +4483,9 @@ int32_t kr_task_yield_v1(struct Context *ctx, struct Frame *frame, uint64_t slot
     trefs[5] = NULL;
 
     kr_frame_slots(frame)[slot] = ls[0];
+    st = kr_task_register_active(ctx, ls[0], at);
     int32_t cl = kr_leave_v1(ctx, &lf.hdr);
+    if (st != 0) return st;
     return cl == 0 ? 0 : kr_fatal_v1(ctx);
 }
 

@@ -4541,6 +4541,32 @@ async fn main() {
 }
 
 #[test]
+fn native_async_leaf_tasks_progress_and_complete_when_unawaited() {
+    let p = Project::new("async-leaf");
+    p.compare(
+        r#"import std.task.sleep
+import std.task.yield_now
+
+async fn main() {
+    let timer = sleep(10)
+    let yielder = yield_now()
+    print(f"{timer.is_done()}:{yielder.is_done()}")
+    await sleep(40)
+    print(f"{timer.is_done()}:{yielder.is_done()}")
+    await timer
+    await yielder
+    let cancelled = sleep(1000)
+    print(f"{cancelled.cancel()}:{cancelled.is_done()}")
+    print("awaited")
+}
+"#,
+        0,
+        b"false:false\ntrue:true\ntrue:true\nawaited\n",
+        "",
+    );
+}
+
+#[test]
 fn generic_async_preserves_specialized_frames_and_caller_context() {
     let p = Project::new("generic-async");
     p.compare(
