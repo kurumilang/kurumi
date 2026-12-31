@@ -307,6 +307,7 @@ struct Checker<'a> {
     locals: Vec<&'a str>,
     type_param_env: Vec<(&'a str, Type)>,
     constraints: BTreeMap<NodeId, Vec<(usize, NodeId)>>,
+    generic_params: BTreeMap<NodeId, Type>,
     mono_cache: BTreeMap<(NodeId, Vec<Type>), usize>,
     mono_depth: usize,
     active_mono: Option<usize>,
@@ -380,6 +381,7 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
         locals: Vec::new(),
         type_param_env: Vec::new(),
         constraints: BTreeMap::new(),
+        generic_params: BTreeMap::new(),
         mono_cache: BTreeMap::new(),
         mono_depth: 0,
         active_mono: None,
@@ -577,6 +579,8 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
                 for &mid in methods {
                     let Syntax::Function {
                         is_async,
+                        type_params,
+                        bounds,
                         name,
                         params,
                         result,
@@ -594,6 +598,7 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
                     } else {
                         c.facts.impl_methods.insert((layout_idx, mname), mid);
                     }
+                    c.prepare_generics(mid, type_params, bounds);
                     let raw_mty = result.map_or(Type::Unit, |t| c.annotation(t));
                     let mty = if *is_async {
                         c.task_type(raw_mty, *name)
@@ -601,7 +606,7 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
                         raw_mty
                     };
                     c.facts.types[mid] = Some(mty);
-                    let public = ast.public.contains(&name.start);
+                    let public = type_params.is_empty() && ast.public.contains(&name.start);
                     if public && let Some(t) = result {
                         exported.push((mty, ast.nodes[*t].span));
                     }
@@ -629,6 +634,7 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
                         };
                         c.facts.types[param] = Some(pty);
                     }
+                    c.type_param_env.clear();
                     c.facts.method_has_self.insert(mid, has_self);
                 }
             } else if let Syntax::Const { ty, value, .. } = &ast.nodes[id].syntax {
@@ -650,21 +656,7 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
             }
             continue;
         };
-        for &(index, bound) in bounds {
-            match c.visible[c.module].get(c.slice(bound)).copied() {
-                Some(Symbol::Declaration(protocol))
-                    if matches!(ast.nodes[protocol].syntax, Syntax::Protocol { .. }) =>
-                {
-                    c.constraints.entry(id).or_default().push((index, protocol));
-                }
-                _ => c.error("K1003", bound, "expected a trait or protocol name"),
-            }
-        }
-        c.type_param_env = type_params
-            .iter()
-            .enumerate()
-            .map(|(i, sp)| (c.slice(*sp), Type::Param(i)))
-            .collect();
+        c.prepare_generics(id, type_params, bounds);
         let raw_ty = result.map_or(Type::Unit, |t| c.annotation(t));
         let ty = if *is_async {
             c.task_type(raw_ty, *name)
@@ -2794,6 +2786,28 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn prepare_generics(&mut self, id: NodeId, type_params: &[Span], bounds: &[(usize, Span)]) {
+        let ast = self.ast;
+        for &(index, bound) in bounds {
+            match self.visible[self.module].get(self.slice(bound)).copied() {
+                Some(Symbol::Declaration(protocol))
+                    if matches!(ast.nodes[protocol].syntax, Syntax::Protocol { .. }) =>
+                {
+                    self.constraints
+                        .entry(id)
+                        .or_default()
+                        .push((index, protocol));
+                }
+                _ => self.error("K1003", bound, "expected a trait or protocol name"),
+            }
+        }
+        self.type_param_env = type_params
+            .iter()
+            .enumerate()
+            .map(|(i, sp)| (self.slice(*sp), Type::Param(i)))
+            .collect();
+    }
+
     fn check_constraints(&mut self, function: NodeId, concrete: &[Type], site: Span) -> bool {
         let ast = self.ast;
         for &(i, protocol) in self.constraints.get(&function).into_iter().flatten() {
@@ -2819,6 +2833,7 @@ impl<'a> Checker<'a> {
                 let valid = found.is_some_and(|&mid| {
                     let Syntax::Function {
                         params: actual,
+                        type_params,
                         name: label,
                         ..
                     } = &ast.nodes[mid].syntax
@@ -2829,6 +2844,7 @@ impl<'a> Checker<'a> {
                         == ast.module(ast.nodes[function].span.start)
                         || ast.public.contains(&label.start);
                     visible
+                        && type_params.is_empty()
                         && self.facts.method_has_self.get(&mid) == Some(&true)
                         && self.facts.types[req] == self.facts.types[mid]
                         && params.len() == actual.len()
@@ -2923,26 +2939,34 @@ impl<'a> Checker<'a> {
                 subst = inferred;
             }
         }
+        // A recursive call sees concrete types in the active body. Infer from
+        // the original declaration even when the same function is on the stack.
+        let templates: Vec<_> = params
+            .iter()
+            .map(|&p| {
+                *self
+                    .generic_params
+                    .entry(p)
+                    .or_insert(self.facts.types[p].unwrap_or(Type::Unit))
+            })
+            .collect();
         let mut arg_types = Vec::with_capacity(args.len());
-        for (i, &arg) in args.iter().enumerate() {
-            let param_tmpl = self.facts.types[params[i]];
-            let exp = param_tmpl.and_then(|pt| {
-                if subst.iter().all(Option::is_some) {
-                    let concrete: Vec<Type> = subst.iter().map(|x| x.unwrap()).collect();
-                    Some(self.subst_type(pt, &concrete, ast.nodes[arg].span))
-                } else if let Type::Array(i, _) = pt
-                    && matches!(ast.nodes[arg].syntax, Syntax::List(_))
-                    && let Type::Param(index) = self.facts.layouts[i].fields[0].ty
-                    && subst[index].is_none()
-                {
-                    Some(pt)
-                } else {
-                    None
-                }
-            });
+        for (&arg, &pt) in args.iter().zip(&templates) {
+            let exp = if subst.iter().all(Option::is_some) {
+                let concrete: Vec<Type> = subst.iter().map(|x| x.unwrap()).collect();
+                Some(self.subst_type(pt, &concrete, ast.nodes[arg].span))
+            } else if let Type::Array(i, _) = pt
+                && matches!(ast.nodes[arg].syntax, Syntax::List(_))
+                && let Type::Param(index) = self.facts.layouts[i].fields[0].ty
+                && subst[index].is_none()
+            {
+                Some(pt)
+            } else {
+                None
+            };
             let got = self.expr(arg, exp, Position::Ordinary);
             arg_types.push(got);
-            if let (Some(pt), Some(actual)) = (param_tmpl, got)
+            if let Some(actual) = got
                 && !self.unify_type(pt, actual, &mut subst)
             {
                 self.error(
@@ -2964,12 +2988,9 @@ impl<'a> Checker<'a> {
         }
 
         // Re-verify all arguments against concrete substituted parameter types.
-        let param_concrete: Vec<Type> = params
-            .iter()
-            .map(|&p| {
-                let pt = self.facts.types[p].unwrap_or(Type::Unit);
-                self.subst_type(pt, &concrete, name)
-            })
+        let param_concrete: Vec<Type> = templates
+            .into_iter()
+            .map(|pt| self.subst_type(pt, &concrete, name))
             .collect();
         for ((&arg, &got), &want) in args.iter().zip(&arg_types).zip(&param_concrete) {
             self.require(ast.nodes[arg].span, want, got);
@@ -3051,12 +3072,21 @@ impl<'a> Checker<'a> {
 
         let Syntax::Function {
             name: fn_name,
+            params: all_params,
             body,
             ..
         } = &ast.nodes[function].syntax
         else {
             unreachable!()
         };
+        // The receiver was checked before inference and is absent from the explicit arguments.
+        if self.facts.method_has_self.get(&function) == Some(&true) {
+            let receiver = all_params[0];
+            let Syntax::Parameter { name, .. } = ast.nodes[receiver].syntax else {
+                unreachable!()
+            };
+            self.declare(name, receiver, true);
+        }
         for (&p, &pty) in params.iter().zip(&param_concrete) {
             self.facts.types[p] = Some(pty);
             let Syntax::Parameter { name: pname, .. } = ast.nodes[p].syntax else {
@@ -3827,6 +3857,7 @@ impl<'a> Checker<'a> {
         {
             self.facts.resolutions[receiver] = Some(Symbol::Declaration(target));
             let Syntax::Function {
+                type_params,
                 name: mname,
                 params,
                 ..
@@ -3838,6 +3869,19 @@ impl<'a> Checker<'a> {
                 && !ast.public.contains(&mname.start)
             {
                 self.error("K1107", name, "method is private");
+            }
+            if !type_params.is_empty() {
+                self.facts.method_calls.insert(id, mid);
+                return self.check_generic_call(
+                    id,
+                    name,
+                    mid,
+                    type_params,
+                    params,
+                    &[],
+                    args,
+                    expected,
+                );
             }
             if args.len() != params.len() {
                 self.reports.push(Diagnostic::error(
@@ -4461,6 +4505,7 @@ impl<'a> Checker<'a> {
                         return None;
                     }
                     let Syntax::Function {
+                        type_params,
                         name: mname,
                         params,
                         ..
@@ -4474,6 +4519,19 @@ impl<'a> Checker<'a> {
                         self.error("K1107", name, "method is private");
                     }
                     let rest = &params[1..];
+                    if !type_params.is_empty() {
+                        self.facts.method_calls.insert(id, mid);
+                        return self.check_generic_call(
+                            id,
+                            name,
+                            mid,
+                            type_params,
+                            rest,
+                            &[],
+                            args,
+                            expected,
+                        );
+                    }
                     require_arity(self, rest.len());
                     for (idx, &arg) in args.iter().enumerate() {
                         let exp = rest.get(idx).and_then(|&p| self.facts.types[p]);

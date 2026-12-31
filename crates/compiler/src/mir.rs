@@ -234,7 +234,10 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
             }
             Syntax::Impl { methods, .. } => {
                 for &mid in methods {
-                    declarations.push((mid, false));
+                    if matches!(&ast.nodes[mid].syntax, Syntax::Function { type_params, .. } if type_params.is_empty())
+                    {
+                        declarations.push((mid, false));
+                    }
                 }
             }
             _ => {}
@@ -725,6 +728,16 @@ impl Builder<'_> {
             return Some(p);
         }
         self.facts.projections.get(&id).copied()
+    }
+    fn mono_target(&self, id: NodeId) -> Option<usize> {
+        if let Some(spec) = self.mono_spec {
+            self.facts.mono_instances[spec]
+                .call_targets
+                .get(&id)
+                .copied()
+        } else {
+            self.facts.mono_calls.get(&id).copied()
+        }
     }
     fn method_call(&self, id: NodeId) -> Option<NodeId> {
         if let Some(spec) = self.mono_spec
@@ -1720,7 +1733,11 @@ impl Builder<'_> {
                         self.retain(v);
                         values.push(v);
                     }
-                    let fn_idx = self.indices[mid].ok_or("unresolved method")?;
+                    let fn_idx = self
+                        .mono_target(id)
+                        .map(|spec| self.mono_base + spec)
+                        .or(self.indices[mid])
+                        .ok_or("unresolved method")?;
                     Op::Call(fn_idx, values)
                 } else if let Some(vtag) = self.enum_tag(id) {
                     let mut values = Vec::with_capacity(args.len());
@@ -2073,14 +2090,7 @@ impl Builder<'_> {
                     self.retain(value);
                     values.push(value);
                 }
-                let mono_target = if let Some(spec) = self.mono_spec {
-                    self.facts.mono_instances[spec]
-                        .call_targets
-                        .get(&id)
-                        .copied()
-                } else {
-                    self.facts.mono_calls.get(&id).copied()
-                };
+                let mono_target = self.mono_target(id);
                 if let Some(spec_idx) = mono_target {
                     Op::Call(self.mono_base + spec_idx, values)
                 } else {

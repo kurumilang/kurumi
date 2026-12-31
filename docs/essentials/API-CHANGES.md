@@ -8,6 +8,8 @@
 - Added TTY-only ANSI diagnostic coloring respecting `NO_COLOR` and `TERM=dumb`.
 
 ## Language Syntax
+
+Methods and associated functions on concrete types can declare type parameters and protocol bounds. For example, `fn pair<T>(self, value: T) -> (str, T)` can return `(self.name, value)`. The compiler infers method type arguments at each call. Recursive calls reuse the declared parameter types for inference.
 - Interpolated strings: `f"Hello, {name}! {a + b}"` (supports `{{`, `}}`, standard escapes, and nested string literals inside `{...}`).
 - `else if` conditional chains.
 - Compound integer assignments: `-=`, `*=`, `/=`.
