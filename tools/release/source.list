@@ -12,6 +12,8 @@ crates/cli/src/format.rs
 crates/cli/src/lsp.rs
 crates/cli/src/main.rs
 crates/cli/src/manifest.rs
+crates/cli/src/manifest/resolve.rs
+crates/cli/src/manifest/snapshot.rs
 crates/cli/src/repl.rs
 crates/cli/src/sources.rs
 crates/cli/src/staging.rs
@@ -83,6 +85,7 @@ docs/LICENSE-INVENTORY.md
 docs/LICENSE-LGPL-2.1.txt
 docs/LICENSE-compiler-rt.txt
 docs/MEMORY-MODEL.md
+docs/PACKAGES.md
 docs/RUNTIME.md
 docs/SECURITY.md
 docs/SPEC.md
@@ -142,6 +145,11 @@ examples/essentials/discord/client.krm
 examples/essentials/discord/events.krm
 examples/essentials/discord/types.krm
 examples/factorial.krm
+examples/package_app/kurumi.lock
+examples/package_app/kurumi.toml
+examples/package_app/pricing/package.toml
+examples/package_app/pricing/src/pricing/tax.krm
+examples/package_app/src/main.krm
 experiments/e03/graph.rs
 experiments/e03/native.krm
 experiments/e03/stress.c

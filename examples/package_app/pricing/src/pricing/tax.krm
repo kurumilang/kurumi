@@ -1,0 +1,3 @@
+pub fn total_cents(net: int, percent: int) -> int {
+    return net + (net * percent + 50) / 100
+}

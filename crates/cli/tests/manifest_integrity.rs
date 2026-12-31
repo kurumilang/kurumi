@@ -282,3 +282,216 @@ fn library_scaffold_and_semver_update_are_deterministic() {
     let out = invoke(&app, &["run", "--offline"]);
     assert_eq!(out.stdout, b"42\n", "{out:?}");
 }
+
+fn ok(dir: &Path, args: &[&str]) -> String {
+    let out = invoke(dir, args);
+    assert!(out.status.success(), "{args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn registry_backtracks_verifies_and_restores_offline() {
+    let root = tmp("local-registry");
+    let app = root.join("app");
+    init_app(&app);
+    let pack = |name: &str, version: &str, edges: &str| {
+        let dir = root.join(name);
+        make_package(&dir, name, version, "");
+        fs::create_dir_all(dir.join("src").join(name)).unwrap();
+        fs::write(
+            dir.join(format!("src/{name}/lib.krm")),
+            "pub fn answer() -> int { return 42 }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("package.toml"),
+            format!(
+                "[package]\nname = \"{name}\"\nversion = \"{version}\"\n[dependencies]\n{edges}\n"
+            ),
+        )
+        .unwrap();
+        ok(&dir, &["pack", "../registry"]);
+    };
+    pack("leaf", "1.1.0", "");
+    pack("leaf", "1.2.0", "");
+    pack("top", "1.0.0", r#"leaf = { version = "=1.1.0" }"#);
+    ok(
+        &app,
+        &["add", "top", "--registry", "../registry", "--version", "1"],
+    );
+    fs::write(
+        app.join("src/main.krm"),
+        "import leaf.lib.answer\nfn main() { print(answer()) }\n",
+    )
+    .unwrap();
+    let file = app.join("kurumi.toml");
+    let mut text = fs::read_to_string(&file).unwrap();
+    text.push_str("leaf = { registry = \"../registry\", version = \"^1\" }\n");
+    fs::write(&file, &text).unwrap();
+    ok(&app, &["update"]);
+    let tree = ok(&app, &["tree"]);
+    assert!(tree.contains("    ├── leaf v1.1.0"), "{tree}");
+    let lock = app.join("kurumi.lock");
+    let original = fs::read(&lock).unwrap();
+    pack("top", "1.1.0", r#"leaf = { version = "^1.2" }"#);
+    fs::rename(root.join("registry"), root.join("gone")).unwrap();
+    assert_eq!(ok(&app, &["run", "--offline"]), "42\n");
+    assert_eq!(fs::read(&lock).unwrap(), original);
+    fs::rename(root.join("gone"), root.join("registry")).unwrap();
+    fs::remove_dir_all(app.join(".kurumi-cache")).unwrap();
+    assert!(!invoke(&app, &["check"]).status.success());
+    ok(&app, &["fetch"]);
+    assert_eq!(fs::read(&lock).unwrap(), original);
+    ok(&app, &["update"]);
+    assert!(ok(&app, &["tree"]).contains("leaf v1.2.0"));
+    let current = fs::read(&lock).unwrap();
+    fs::write(
+        &file,
+        text.replace(
+            "leaf = { registry = \"../registry\"",
+            "leaf = { path = \"../leaf\"",
+        ),
+    )
+    .unwrap();
+    assert!(!invoke(&app, &["update"]).status.success());
+    assert_eq!(fs::read(lock).unwrap(), current);
+}
+
+#[test]
+fn registry_rejects_traversal_corruption_and_cache_symlinks() {
+    use sha2::{Digest, Sha256};
+    let root = tmp("bad-archive");
+    let app = root.join("app");
+    init_app(&app);
+    let dir = root.join("registry/example");
+    fs::create_dir_all(&dir).unwrap();
+    let args = [
+        "add",
+        "example",
+        "--registry",
+        "../registry",
+        "--version",
+        "1",
+    ];
+    let archive = dir.join("1.0.0.json");
+    let checksum = dir.join("1.0.0.sha256");
+    for path in [
+        "../escaped.krm",
+        "/escape.krm",
+        "src/../../escape.krm",
+        "src/link\\file.krm",
+        "install.sh",
+        "src/ok.krm",
+    ] {
+        let data = serde_json::to_vec(&[
+            (
+                "package.toml",
+                "[package]\nname = \"example\"\nversion = \"1.0.0\"\n",
+            ),
+            (path, ""),
+        ])
+        .unwrap();
+        fs::write(&archive, &data).unwrap();
+        fs::write(
+            &checksum,
+            Sha256::digest(&data)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>(),
+        )
+        .unwrap();
+        if path == "src/ok.krm" {
+            fs::write(&archive, "[]").unwrap();
+        }
+        let out = invoke(&app, &args);
+        assert!(!out.status.success(), "{out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains(if path == "src/ok.krm" {
+                "checksum"
+            } else {
+                "archive path"
+            }),
+            "{err}"
+        );
+        assert!(!app.join("kurumi.lock").exists());
+    }
+    fs::remove_dir_all(app.join(".kurumi-cache")).unwrap();
+    std::os::unix::fs::symlink(&dir, app.join(".kurumi-cache")).unwrap();
+    let out = invoke(&app, &args);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("unsafe package cache"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn git_uses_pinned_blobs_without_checkout_scripts() {
+    let root = tmp("git");
+    let app = root.join("app");
+    let pkg = root.join("gitlib");
+    init_app(&app);
+    make_package(&pkg, "gitlib", "1.0.0", "");
+    fs::write(pkg.join("install.sh"), "exit 1\n").unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&pkg)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "--quiet", "--template="]);
+    git(&["add", "."]);
+    let tree = git(&["write-tree"]);
+    let output = Command::new("git")
+        .current_dir(&pkg)
+        .env("GIT_AUTHOR_NAME", "Fixture")
+        .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Fixture")
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+        .args(["commit-tree", &tree, "-m", "fixture"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let rev = String::from_utf8(output.stdout).unwrap();
+    git(&["update-ref", "HEAD", rev.trim()]);
+    assert!(
+        !invoke(
+            &app,
+            &["add", "gitlib", "--git", "../gitlib", "--rev", "HEAD"]
+        )
+        .status
+        .success()
+    );
+    ok(
+        &app,
+        &["add", "gitlib", "--git", "../gitlib", "--rev", rev.trim()],
+    );
+    let cache = fs::read_dir(app.join(".kurumi-cache"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(!cache.join("install.sh").exists());
+    fs::rename(&pkg, root.join("gone")).unwrap();
+    ok(&app, &["build", "--offline"]);
+    fs::write(cache.join("package.toml"), "bad").unwrap();
+    assert!(!invoke(&app, &["build"]).status.success());
+}
+
+#[test]
+fn test_discovery_excludes_dependency_cache_and_symlinks() {
+    let dir = tmp("cache-discovery");
+    let cache = dir.join(".kurumi-cache/pkg/src");
+    fs::create_dir_all(&cache).unwrap();
+    fs::write(
+        cache.join("unexpected_test.krm"),
+        "fn main() { print(123) }",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&cache, dir.join("other")).unwrap();
+    assert_eq!(ok(&dir, &["test"]), "running 0 tests\n");
+}
