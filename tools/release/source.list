@@ -38,6 +38,12 @@ crates/compiler/src/modules.rs
 crates/compiler/src/parser.rs
 crates/compiler/src/semantic.rs
 crates/compiler/src/tests.rs
+crates/compiler/stdlib/csv.krm
+crates/compiler/stdlib/deque.krm
+crates/compiler/stdlib/duration.krm
+crates/compiler/stdlib/queue.krm
+crates/compiler/stdlib/text.krm
+crates/compiler/stdlib/walk.krm
 crates/compiler/tests/mir.rs
 crates/compiler/tests/modules.rs
 crates/compiler/tests/options.rs
@@ -73,6 +79,7 @@ crates/runtime/Cargo.toml
 crates/runtime/src/abi.rs
 crates/runtime/src/heap.rs
 crates/runtime/src/lib.rs
+crates/runtime/src/standard.rs
 crates/runtime/src/trace.rs
 crates/sqlite-bridge/Cargo.toml
 crates/sqlite-bridge/src/lib.rs
@@ -89,6 +96,7 @@ docs/PACKAGES.md
 docs/RUNTIME.md
 docs/SECURITY.md
 docs/SPEC.md
+docs/STANDARD-MODULES.md
 docs/TESTING.md
 docs/TYPE-SYSTEM.md
 docs/essentials/API-CHANGES.md
@@ -145,6 +153,7 @@ examples/essentials/discord/client.krm
 examples/essentials/discord/events.krm
 examples/essentials/discord/types.krm
 examples/factorial.krm
+examples/file_tool.krm
 examples/package_app/kurumi.lock
 examples/package_app/kurumi.toml
 examples/package_app/pricing/package.toml
@@ -163,6 +172,10 @@ licenses/Ubuntu-gcc-11-base.txt
 licenses/Ubuntu-libc6.txt
 licenses/Ubuntu-libgcc-s1.txt
 licenses/libm-0.2.16.txt
+licenses/runtime/aho-corasick-1.1.5.txt
+licenses/runtime/memchr-2.8.4.txt
+licenses/runtime/regex-unicode.txt
+licenses/runtime/subtle-2.6.1.txt
 packages/async/src/task.krm
 packages/collections/src/iter.krm
 packages/data/README.md

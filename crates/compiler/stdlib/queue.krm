@@ -1,0 +1,21 @@
+import std.deque.Deque
+import std.deque.deque
+import std.deque.push_back
+import std.deque.pop_front
+
+pub struct Queue<T> {
+    items: Deque<T>,
+}
+
+pub fn queue<T>() -> Queue<T> {
+    let contents: Deque<T> = deque<T>()
+    return Queue(items: contents)
+}
+
+pub fn enqueue<T>(queue_value: Queue<T>, value: T) {
+    push_back(queue_value.items, value)
+}
+
+pub fn dequeue<T>(queue_value: Queue<T>) -> Option<T> {
+    return pop_front(queue_value.items)
+}

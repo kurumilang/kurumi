@@ -2912,7 +2912,34 @@ impl Function {
                             {
                                 Type::Bool
                             }
-                            StdFn::EnvRemove
+                            StdFn::Sha256 if args.len() == 1 && ty(args[0])? == Type::Bytes => {
+                                Type::Bytes
+                            }
+                            StdFn::HmacSha256 | StdFn::SecureEq
+                                if args.len() == 2
+                                    && ty(args[0])? == Type::Bytes
+                                    && ty(args[1])? == Type::Bytes =>
+                            {
+                                if *op == StdFn::SecureEq {
+                                    Type::Bool
+                                } else {
+                                    Type::Bytes
+                                }
+                            }
+                            StdFn::TimeFormat
+                                if args.len() == 2
+                                    && ty(args[0])? == Type::Int
+                                    && ty(args[1])? == Type::Int
+                                    && matches!(dest_ty, Type::Result(_)) =>
+                            {
+                                dest_ty
+                            }
+                            StdFn::FileSize
+                            | StdFn::FileModified
+                            | StdFn::FileSymlink
+                            | StdFn::TempFile
+                            | StdFn::TimeParse
+                            | StdFn::EnvRemove
                             | StdFn::PathCanonicalize
                             | StdFn::FsReadText
                             | StdFn::FsListDir
@@ -2960,6 +2987,15 @@ impl Function {
                                 Type::Int
                             }
                             StdFn::RandFloat01 if args.is_empty() => Type::Float,
+                            StdFn::ProcessOutputTimeout
+                                if args.len() == 3
+                                    && ty(args[0])? == Type::Str
+                                    && matches!(ty(args[1])?, Type::List(_))
+                                    && ty(args[2])? == Type::Int
+                                    && matches!(dest_ty, Type::Result(_)) =>
+                            {
+                                dest_ty
+                            }
                             StdFn::ProcessRun | StdFn::ProcessOutput | StdFn::ProcessOutputFull
                                 if args.len() == 2
                                     && ty(args[0])? == Type::Str
@@ -3004,7 +3040,10 @@ impl Function {
                             {
                                 Type::Str
                             }
-                            StdFn::JsonGetStr | StdFn::JsonGetInt | StdFn::JsonGetBool
+                            StdFn::RegexMatch
+                            | StdFn::JsonGetStr
+                            | StdFn::JsonGetInt
+                            | StdFn::JsonGetBool
                                 if args.len() == 2
                                     && ty(args[0])? == Type::Str
                                     && ty(args[1])? == Type::Str

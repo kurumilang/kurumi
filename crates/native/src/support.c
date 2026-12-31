@@ -892,61 +892,12 @@ static uint32_t kr_utf8_decode(const unsigned char *p, uint64_t n, uint64_t *ste
     return 0xFFFD;
 }
 
-static uint64_t kr_utf8_encode(uint32_t cp, unsigned char out[4]) {
-    if (cp < 0x80) {
-        out[0] = (unsigned char)cp;
-        return 1;
-    }
-    if (cp < 0x800) {
-        out[0] = (unsigned char)(0xC0 | (cp >> 6));
-        out[1] = (unsigned char)(0x80 | (cp & 0x3F));
-        return 2;
-    }
-    if (cp < 0x10000) {
-        out[0] = (unsigned char)(0xE0 | (cp >> 12));
-        out[1] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
-        out[2] = (unsigned char)(0x80 | (cp & 0x3F));
-        return 3;
-    }
-    out[0] = (unsigned char)(0xF0 | (cp >> 18));
-    out[1] = (unsigned char)(0x80 | ((cp >> 12) & 0x3F));
-    out[2] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
-    out[3] = (unsigned char)(0x80 | (cp & 0x3F));
-    return 4;
-}
-
 static int kr_is_unicode_space(uint32_t cp) {
     if (cp == 0x20 || (cp >= 0x09 && cp <= 0x0D)) return 1;
     if (cp == 0x85 || cp == 0xA0 || cp == 0x1680) return 1;
     if (cp >= 0x2000 && cp <= 0x200A) return 1;
     if (cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000) return 1;
     return 0;
-}
-
-static uint32_t kr_unicode_to_upper(uint32_t cp) {
-    if (cp >= 'a' && cp <= 'z') return cp - 32;
-    if ((cp >= 0x00E0 && cp <= 0x00F6) || (cp >= 0x00F8 && cp <= 0x00FE)) return cp - 32;
-    if (cp == 0x00FF) return 0x0178;
-    if (cp == 0x0131) return 'I';
-    if (cp >= 0x0101 && cp <= 0x012F && (cp & 1) == 1) return cp - 1;
-    if (cp >= 0x0133 && cp <= 0x0137 && (cp & 1) == 1) return cp - 1;
-    if (cp >= 0x013A && cp <= 0x0148 && (cp & 1) == 0) return cp - 1;
-    if (cp >= 0x014B && cp <= 0x0177 && (cp & 1) == 1) return cp - 1;
-    if (cp >= 0x017A && cp <= 0x017E && (cp & 1) == 0) return cp - 1;
-    return cp;
-}
-
-static uint32_t kr_unicode_to_lower(uint32_t cp) {
-    if (cp >= 'A' && cp <= 'Z') return cp + 32;
-    if ((cp >= 0x00C0 && cp <= 0x00D6) || (cp >= 0x00D8 && cp <= 0x00DE)) return cp + 32;
-    if (cp == 0x0178) return 0x00FF;
-    if (cp == 0x0130) return 'i';
-    if (cp >= 0x0100 && cp <= 0x012E && (cp & 1) == 0) return cp + 1;
-    if (cp >= 0x0132 && cp <= 0x0136 && (cp & 1) == 0) return cp + 1;
-    if (cp >= 0x0139 && cp <= 0x0147 && (cp & 1) == 1) return cp + 1;
-    if (cp >= 0x014A && cp <= 0x0176 && (cp & 1) == 0) return cp + 1;
-    if (cp >= 0x0179 && cp <= 0x017D && (cp & 1) == 1) return cp + 1;
-    return cp;
 }
 
 int64_t kr_str_len_v1(const unsigned char *p, uint64_t n) {
@@ -1091,43 +1042,6 @@ int32_t kr_str_substring_v1(struct Context *ctx, struct Frame *frame, uint64_t s
     int32_t st = kr_alloc_v1(ctx, frame, slot, out_len, 1);
     if (st != 0) return st == 70 ? kr_fail_v1(ctx, 4, at) : kr_fatal_v1(ctx);
     if (out_len > 0) memcpy((unsigned char *)kr_frame_slots(frame)[slot] + 16, p + s_byte, out_len);
-    return 0;
-}
-
-int32_t kr_str_case_v1(struct Context *ctx, struct Frame *frame, uint64_t slot,
-                       const unsigned char *shdr, int64_t upper, uint64_t at) {
-    if (!shdr) return kr_fatal_v1(ctx);
-    uint64_t n = 0;
-    memcpy(&n, shdr + 8, sizeof(uint64_t));
-    const unsigned char *p = shdr + 16;
-    uint64_t out_len = 0;
-    uint64_t pos = 0;
-    unsigned char tmp[4];
-    while (pos < n) {
-        uint64_t step = 0;
-        uint32_t cp = kr_utf8_decode(p + pos, n - pos, &step);
-        pos += step;
-        uint32_t mapped = upper ? kr_unicode_to_upper(cp) : kr_unicode_to_lower(cp);
-        uint64_t enc = kr_utf8_encode(mapped, tmp);
-        if (out_len > UINT64_MAX - enc) {
-            return kr_fail_v1(ctx, 4, at);
-        }
-        out_len += enc;
-    }
-    int32_t st = kr_alloc_v1(ctx, frame, slot, out_len, 1);
-    if (st != 0) return st == 70 ? kr_fail_v1(ctx, 4, at) : kr_fatal_v1(ctx);
-    unsigned char *out_bytes = (unsigned char *)kr_frame_slots(frame)[slot] + 16;
-    uint64_t w = 0;
-    pos = 0;
-    while (pos < n) {
-        uint64_t step = 0;
-        uint32_t cp = kr_utf8_decode(p + pos, n - pos, &step);
-        pos += step;
-        uint32_t mapped = upper ? kr_unicode_to_upper(cp) : kr_unicode_to_lower(cp);
-        uint64_t enc = kr_utf8_encode(mapped, tmp);
-        memcpy(out_bytes + w, tmp, enc);
-        w += enc;
-    }
     return 0;
 }
 
@@ -2293,10 +2207,14 @@ int32_t kr_fs_two_path_op_v1(struct Context *ctx, struct Frame *frame, uint64_t 
     return 0;
 }
 
-int32_t kr_process_output_full_v1(struct Context *ctx, struct Frame *frame,
+int32_t kr_process_capture_v1(struct Context *ctx, struct Frame *frame,
                                   uint64_t slot_out, uint64_t slot_err,
                                   int64_t *scalar_out, const unsigned char *prog_hdr,
-                                  void *args_list, uint64_t at) {
+                                  void *args_list, int64_t timeout_ms, int64_t timed, uint64_t at) {
+    if (timed && (timeout_ms <= 0 || timeout_ms > INT_MAX))
+        return kr_set_io_err(ctx, frame, slot_out, scalar_out, 6, "invalid process timeout", at);
+    int64_t deadline = timed ? kr_time_now_v1(2) + timeout_ms : 0;
+    int expired = 0;
     if (!prog_hdr || !args_list || !scalar_out) return kr_fatal_v1(ctx);
     char *prog = kr_cstr_path(prog_hdr);
     if (!prog) return kr_set_io_err(ctx, frame, slot_out, scalar_out, 6, "invalid program name", at);
@@ -2357,6 +2275,7 @@ int32_t kr_process_output_full_v1(struct Context *ctx, struct Frame *frame,
         return kr_set_io_err(ctx, frame, slot_out, scalar_out, 3, "fork failed", at);
     }
     if (pid == 0) {
+        if (timed && setpgid(0, 0) != 0) _exit(126);
         close(out_pipe[0]);
         close(err_pipe[0]);
         if (dup2(out_pipe[1], STDOUT_FILENO) < 0) _exit(126);
@@ -2367,6 +2286,7 @@ int32_t kr_process_output_full_v1(struct Context *ctx, struct Frame *frame,
         _exit(127);
     }
 
+    if (timed) (void)setpgid(pid, pid);
     for (uint64_t j = 0; j <= argc; j++) free(argv[j]);
     free(argv);
     close(out_pipe[1]);
@@ -2394,7 +2314,10 @@ int32_t kr_process_output_full_v1(struct Context *ctx, struct Frame *frame,
                 n++;
             }
         }
-        int pr = poll(pfds, (nfds_t)n, -1);
+        int64_t remaining = timed ? deadline - kr_time_now_v1(2) : -1;
+        if (timed && remaining <= 0) { expired = 1; break; }
+        int pr = poll(pfds, (nfds_t)n, (int)remaining);
+        if (pr == 0) { expired = 1; break; }
         if (pr < 0) {
             if (errno == EINTR) continue;
             read_err = 1;
@@ -2436,13 +2359,30 @@ int32_t kr_process_output_full_v1(struct Context *ctx, struct Frame *frame,
     if (fds[0] >= 0) close(fds[0]);
     if (fds[1] >= 0) close(fds[1]);
 
+    // A process may close both streams long before it exits.
     int wstatus = 0;
-    while (waitpid(pid, &wstatus, 0) < 0) {
-        if (errno != EINTR) {
+    for (;;) {
+        if (expired) {
+            (void)kill(-pid, SIGKILL);
+            (void)kill(pid, SIGKILL);
+        }
+        pid_t result = waitpid(pid, &wstatus, timed && !expired ? WNOHANG : 0);
+        if (result == pid) break;
+        if (result < 0 && errno != EINTR) {
             free(bufs[0]);
             free(bufs[1]);
             return kr_set_io_err(ctx, frame, slot_out, scalar_out, 3, "waitpid failed", at);
         }
+        if (timed && !expired) {
+            int64_t left = deadline - kr_time_now_v1(2);
+            if (left <= 0) expired = 1;
+            else (void)poll(NULL, 0, left > 5 ? 5 : (int)left);
+        }
+    }
+    if (expired) {
+        free(bufs[0]);
+        free(bufs[1]);
+        return kr_set_io_err(ctx, frame, slot_out, scalar_out, 3, "process timed out", at);
     }
     int64_t code = WIFEXITED(wstatus) ? (int64_t)WEXITSTATUS(wstatus)
                    : WIFSIGNALED(wstatus) ? (int64_t)(128 + WTERMSIG(wstatus))

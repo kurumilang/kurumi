@@ -35,6 +35,20 @@ impl Ast {
     }
 }
 
+// Embedded sources go through the same parser and visibility checks as project modules.
+fn standard_source(path: &str) -> Option<&'static [u8]> {
+    Some(match path {
+        "std/iter.krm" => include_bytes!("../../../packages/collections/src/iter.krm"),
+        "std/queue.krm" => include_bytes!("../stdlib/queue.krm"),
+        "std/deque.krm" => include_bytes!("../stdlib/deque.krm"),
+        "std/text.krm" => include_bytes!("../stdlib/text.krm"),
+        "std/csv.krm" => include_bytes!("../stdlib/csv.krm"),
+        "std/walk.krm" => include_bytes!("../stdlib/walk.krm"),
+        "std/duration.krm" => include_bytes!("../stdlib/duration.krm"),
+        _ => return None,
+    })
+}
+
 /// Check an entry snapshot and its reachable imports. The reader supplies
 /// bounded snapshots by normalized relative path, with the entry requested first.
 pub fn check_project<'a>(
@@ -58,7 +72,12 @@ pub fn check_project<'a>(
         let first = seen.is_empty();
         seen.insert(path.clone());
         let limit = remaining.min(MAX_BYTES);
-        let bytes = match read(&path, limit + 1) {
+        let snapshot = if !first && let Some(source) = standard_source(&path) {
+            Ok(source.to_vec())
+        } else {
+            read(&path, limit + 1)
+        };
+        let bytes = match snapshot {
             Err(e) if !first && e.kind() == io::ErrorKind::NotFound => {
                 reports.push(Diagnostic::error(
                     "K1107",
@@ -213,6 +232,8 @@ fn is_virtual_std(path: &str) -> bool {
             | "std/time.krm"
             | "std/rand.krm"
             | "std/process.krm"
+            | "std/crypto.krm"
+            | "std/regex.krm"
             | "std/crypto/random.krm"
             | "std/bridge.krm"
             | "std/json.krm"

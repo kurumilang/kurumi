@@ -127,6 +127,9 @@ struct Symbols {
     bytes_at: FuncId,
     bytes_get_opt: FuncId,
     bytes_slice: FuncId,
+    digest: FuncId,
+    secure_eq: FuncId,
+    standard: FuncId,
     enc_encode: FuncId,
     enc_decode: FuncId,
     crypto_bytes: FuncId,
@@ -361,7 +364,7 @@ fn emit(program: &Program, release: bool) -> Result<Vec<u8>> {
         rand_float01,
         rand_seed: import("kr_rand_seed_v1", 1)?,
         process_exec: import("kr_process_exec_v1", 8)?,
-        process_output_full: import("kr_process_output_full_v1", 8)?,
+        process_output_full: import("kr_process_capture_v1", 10)?,
         crypto_bytes_hex: import("kr_crypto_bytes_hex_v1", 6)?,
         crypto_int_range: import("kr_crypto_int_range_v1", 7)?,
         bridge_open: import("kr_bridge_open_v1", 6)?,
@@ -382,6 +385,9 @@ fn emit(program: &Program, release: bool) -> Result<Vec<u8>> {
         bytes_at: import("kr_bytes_at_v1", 4)?,
         bytes_get_opt: import("kr_bytes_get_opt_v1", 3)?,
         bytes_slice: import("kr_bytes_slice_v1", 7)?,
+        digest: import("kr_digest_v1", 5)?,
+        secure_eq: import("kr_secure_eq_v1", 2)?,
+        standard: import("kr_standard_v1", 7)?,
         enc_encode: import("kr_enc_encode_v1", 6)?,
         enc_decode: import("kr_enc_decode_v1", 7)?,
         crypto_bytes: import("kr_crypto_bytes_v1", 6)?,
@@ -2839,6 +2845,70 @@ impl Emitter<'_, '_> {
             Op::StdCall(op, args) => {
                 let pos = self.b.ins().iconst(I64, at as i64);
                 match op {
+                    StdFn::Sha256 | StdFn::HmacSha256 => {
+                        let slot = i64::from((self.offset(dest) - 16) / 8);
+                        let index = self.b.ins().iconst(I64, slot);
+                        let data = self.load(*args.last().unwrap());
+                        let key = if args.len() == 2 {
+                            self.load(args[0])
+                        } else {
+                            self.b.ins().iconst(I64, 0)
+                        };
+                        let status = self.call(
+                            self.ids.digest,
+                            &[self.context, self.base, index, data, key],
+                        );
+                        self.propagate(status);
+                        return Ok(());
+                    }
+                    StdFn::SecureEq => {
+                        let a = self.load(args[0]);
+                        let b = self.load(args[1]);
+                        let r = self.call(self.ids.secure_eq, &[a, b]);
+                        let equal = self.b.ins().icmp_imm_s(IntCC::NotEqual, r, 0);
+                        self.store(dest, equal);
+                        return Ok(());
+                    }
+                    StdFn::RegexMatch
+                    | StdFn::TimeParse
+                    | StdFn::TimeFormat
+                    | StdFn::FileSize
+                    | StdFn::FileModified
+                    | StdFn::FileSymlink
+                    | StdFn::TempFile => {
+                        self.clear(&[dest]);
+                        let scalar = self.addr(dest, 0, 0);
+                        let zero = self.b.ins().iconst(I64, 0);
+                        self.b.ins().store(MemFlagsData::trusted(), zero, scalar, 0);
+                        self.b.ins().store(MemFlagsData::trusted(), zero, scalar, 8);
+                        let slot = i64::from((self.placement.offset(dest, 1) - 16) / 8);
+                        let index = self.b.ins().iconst(I64, slot);
+                        let a = self.load(args[0]);
+                        let b = if args.len() == 2 {
+                            self.load(args[1])
+                        } else {
+                            zero
+                        };
+                        let kind = self.b.ins().iconst(
+                            I64,
+                            match op {
+                                StdFn::RegexMatch => 0,
+                                StdFn::TimeParse => 1,
+                                StdFn::TimeFormat => 2,
+                                StdFn::FileSize => 3,
+                                StdFn::FileModified => 4,
+                                StdFn::FileSymlink => 5,
+                                StdFn::TempFile => 6,
+                                _ => unreachable!(),
+                            },
+                        );
+                        let status = self.call(
+                            self.ids.standard,
+                            &[self.context, self.base, index, scalar, kind, a, b],
+                        );
+                        self.propagate(status);
+                        return Ok(());
+                    }
                     StdFn::EnvArgs => {
                         self.clear(&[dest]);
                         let offset = self.offset(dest);
@@ -3273,7 +3343,7 @@ impl Emitter<'_, '_> {
                         self.propagate(status);
                         return Ok(());
                     }
-                    StdFn::ProcessOutputFull => {
+                    StdFn::ProcessOutputFull | StdFn::ProcessOutputTimeout => {
                         self.clear(&[dest]);
                         let scalar_addr = self.addr(dest, 0, 0);
                         let zero = self.b.ins().iconst(I64, 0);
@@ -3288,6 +3358,12 @@ impl Emitter<'_, '_> {
                         let slot1 = self.b.ins().iconst(I64, slot_base + 1);
                         let prog = self.load(args[0]);
                         let argv_list = self.load(args[1]);
+                        let timeout = if args.len() == 3 {
+                            self.load(args[2])
+                        } else {
+                            zero
+                        };
+                        let timed = self.b.ins().iconst(I64, i64::from(args.len() == 3));
                         let status = self.call(
                             self.ids.process_output_full,
                             &[
@@ -3298,6 +3374,8 @@ impl Emitter<'_, '_> {
                                 scalar_addr,
                                 prog,
                                 argv_list,
+                                timeout,
+                                timed,
                                 pos,
                             ],
                         );

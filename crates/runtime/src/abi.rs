@@ -7,7 +7,7 @@ const INVALID: i32 = 71;
 const EXHAUSTED: i32 = 70;
 const MAX_SLOTS: usize = 16384;
 
-struct RuntimeContext {
+pub(crate) struct RuntimeContext {
     poisoned: bool,
     heap: Heap,
     top: *mut Frame,
@@ -21,7 +21,7 @@ impl Drop for RuntimeContext {
 }
 
 #[repr(C)]
-struct Frame {
+pub(crate) struct Frame {
     previous: *mut Frame,
     count: usize,
     // Followed in the same allocation by count pointer-sized slots.
@@ -188,7 +188,7 @@ extern "C" fn kr_collect_v1(ctx: *mut RuntimeContext) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn kr_alloc_v1(
+pub(crate) extern "C" fn kr_alloc_v1(
     ctx: *mut RuntimeContext,
     frame: *mut Frame,
     index: usize,

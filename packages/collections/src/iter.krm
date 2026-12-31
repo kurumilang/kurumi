@@ -97,3 +97,37 @@ pub fn reverse<T>(items: List<T>) -> List<T> {
     }
     return out
 }
+
+// Stable bottom-up merge sort. Equal items retain their input order.
+pub fn sorted_by<T>(items: List<T>, less: fn(T, T) -> bool) -> List<T> {
+    var src: List<T> = []
+    for value in items { src.push(value) }
+    var width = 1
+    while width < src.len() {
+        var dst: List<T> = []
+        var start = 0
+        while start < src.len() {
+            var i = start
+            var j = start + width
+            let mid = j
+            let end = j + width
+            while i < mid && i < src.len() {
+                if j < end && j < src.len() && less(src[j], src[i]) {
+                    dst.push(src[j])
+                    j += 1
+                } else {
+                    dst.push(src[i])
+                    i += 1
+                }
+            }
+            while j < end && j < src.len() {
+                dst.push(src[j])
+                j += 1
+            }
+            start = end
+        }
+        src = dst
+        width = width * 2
+    }
+    return src
+}
