@@ -1,5 +1,6 @@
 // Full-document synchronization. Editor buffers are never executed or written to disk.
-use kurumi_compiler::{MAX_BYTES, Span, Syntax, check_project, parse};
+mod navigation;
+use kurumi_compiler::{Analysis, MAX_BYTES, Span, Syntax, check_project, parse};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -77,17 +78,18 @@ impl Document {
     fn range(&self, span: Span) -> Value {
         json!({"start":self.position(span.start),"end":self.position(span.end)})
     }
-    fn diagnostics(&self, uri: &str, docs: &BTreeMap<String, Document>) -> Vec<Value> {
+    fn analyze<'a>(
+        &self,
+        uri: &str,
+        docs: &BTreeMap<String, Document>,
+        entry: &'a str,
+        text: &'a mut String,
+    ) -> io::Result<Analysis<'a>> {
         let path = url::Url::parse(uri)
             .ok()
             .and_then(|u| u.to_file_path().ok());
-        let entry = path
-            .as_deref()
-            .and_then(|p| p.file_name()?.to_str())
-            .unwrap_or("buffer.krm");
-        let mut text = String::new();
         let mut sources = None;
-        let checked = check_project(entry, &mut text, |key, limit| {
+        check_project(entry, text, |key, limit| {
             if key == entry {
                 return Ok(self.text.as_bytes().to_vec());
             }
@@ -101,7 +103,13 @@ impl Document {
                 sources = Some(crate::sources::Sources::new(path)?);
             }
             sources.as_mut().unwrap().read(key.as_ref(), limit)
-        });
+        })
+    }
+
+    fn diagnostics(&self, uri: &str, docs: &BTreeMap<String, Document>) -> Vec<Value> {
+        let entry = entry_name(uri);
+        let mut text = String::new();
+        let checked = self.analyze(uri, docs, &entry, &mut text);
         let Ok(analysis) = checked else {
             return vec![
                 json!({"range":self.range(Span::default()),"severity":1,"source":"kurumi","message":"Cannot read project imports. Check the manifest, lockfile and module paths."}),
@@ -152,6 +160,14 @@ impl Document {
     }
 }
 
+fn entry_name(uri: &str) -> String {
+    url::Url::parse(uri)
+        .ok()
+        .and_then(|u| u.to_file_path().ok())
+        .and_then(|p| p.file_name()?.to_str().map(str::to_owned))
+        .unwrap_or_else(|| "buffer.krm".to_string())
+}
+
 fn error(id: &Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
@@ -181,7 +197,11 @@ pub fn run() -> io::Result<u8> {
         let result = match method {
             "initialize" if !initialized && msg.get("id").is_some() => {
                 initialized = true;
-                json!({"capabilities":{"positionEncoding":"utf-16","textDocumentSync":1,"documentFormattingProvider":true,"documentSymbolProvider":true}})
+                json!({"capabilities":{"positionEncoding":"utf-16","textDocumentSync":1,"documentFormattingProvider":true,"documentSymbolProvider":true,
+                "definitionProvider":true,"referencesProvider":true,"hoverProvider":true,"workspaceSymbolProvider":true,
+                "renameProvider":{"prepareProvider":true},"signatureHelpProvider":{"triggerCharacters":["(",","]},
+                "completionProvider":{"triggerCharacters":["."]},
+                "semanticTokensProvider":{"full":true,"legend":{"tokenTypes":["function","parameter","variable","type"],"tokenModifiers":[]}}}})
             }
             _ if !initialized || shutdown || method == "initialize" => {
                 if msg.get("id").is_some() {
@@ -257,6 +277,46 @@ pub fn run() -> io::Result<u8> {
                     json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":report}),
                 )?;
                 continue;
+            }
+            "workspace/symbol" => {
+                let query = params["query"].as_str().unwrap_or("").to_lowercase();
+                let mut result = Vec::new();
+                'files: for (path, buffer) in &docs {
+                    if let Value::Array(symbols) = buffer.symbols() {
+                        for symbol in symbols {
+                            if symbol["name"]
+                                .as_str()
+                                .is_some_and(|name| name.to_lowercase().contains(&query))
+                            {
+                                result.push(json!({"name":symbol["name"],"kind":symbol["kind"],"location":{"uri":path,"range":symbol["selectionRange"]}}));
+                                if result.len() >= 512 {
+                                    break 'files;
+                                }
+                            }
+                        }
+                    }
+                }
+                Value::Array(result)
+            }
+            "textDocument/definition"
+            | "textDocument/references"
+            | "textDocument/hover"
+            | "textDocument/prepareRename"
+            | "textDocument/rename"
+            | "textDocument/signatureHelp"
+            | "textDocument/completion"
+            | "textDocument/semanticTokens/full" => {
+                let Some(buffer) = docs.get(uri) else {
+                    send(&mut out, error(id, -32602, "Document is not open"))?;
+                    continue;
+                };
+                match buffer.navigate(method, params, uri, &docs) {
+                    Ok(result) => result,
+                    Err(message) => {
+                        send(&mut out, error(id, -32602, message))?;
+                        continue;
+                    }
+                }
             }
             "textDocument/formatting" | "textDocument/documentSymbol" => {
                 let Some(buffer) = docs.get(uri) else {

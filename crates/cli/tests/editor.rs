@@ -135,7 +135,13 @@ fn module_reads_open_sibling_before_disk() {
         json!({"id":1,"method":"initialize"}),
         json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///sample%20project/helper.krm","version":1,"text":"pub fn value() -> int { return 7 }"}}}),
         json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///sample%20project/main.krm","version":1,"text":"import helper.value\nfn main() { print(value()) }"}}}),
+        json!({"id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":"file:///sample%20project/main.krm"},"position":{"line":1,"character":19}}}),
     ]);
+    assert_eq!(
+        replies[3]["result"]["uri"], "file:///sample%20project/helper.krm",
+        "{replies:?}"
+    );
+    assert_eq!(replies[3]["result"]["range"]["start"]["character"], 7);
     assert_eq!(
         replies[2]["params"]["diagnostics"],
         json!([]),
@@ -150,4 +156,64 @@ fn repl_cancels_incomplete_blocks_and_recovers_from_large_input() {
     let out = run("repl", &input);
     assert_eq!(out.stdout, b"3\n");
     assert!(String::from_utf8_lossy(&out.stderr).contains("4 MiB"));
+}
+
+#[test]
+fn navigation_respects_binding_identity_and_utf16_offsets() {
+    let uri = "untitled:example";
+    let source = "fn add(x: int, y: int) -> int { return x + y }\nfn main() {\n    let item = 3\n    print(\"🌍\")\n    print(add(item, item))\n}\nfn other(item: int) { print(item) }\n";
+    let request = |id, method: &str, line, character| json!({"id":id,"method":format!("textDocument/{method}"),"params":{"textDocument":{"uri":uri},"position":{"line":line,"character":character},"context":{"includeDeclaration":true},"newName":"count"}});
+    let mut collision = request(9, "rename", 4, 15);
+    collision["params"]["newName"] = json!("add");
+    let replies = exchange(vec![
+        json!({"id":0,"method":"initialize"}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":8,"text":source}}}),
+        request(1, "definition", 4, 15),
+        request(2, "references", 4, 15),
+        request(3, "hover", 4, 11),
+        request(4, "signatureHelp", 4, 21),
+        request(5, "rename", 4, 15),
+        request(6, "completion", 4, 15),
+        request(7, "semanticTokens/full", 0, 0),
+        json!({"id":8,"method":"workspace/symbol","params":{"query":"oth"}}),
+        collision,
+        request(10, "rename", 4, 11),
+        request(11, "definition", 3, 12),
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":9},"contentChanges":[{"text":"import std.iter.ma"}]}}),
+        request(12, "completion", 0, 18),
+        json!({"id":13,"method":"shutdown"}),
+        json!({"method":"exit"}),
+    ]);
+    let response = |id: i32| replies.iter().find(|m| m["id"] == id).unwrap();
+    assert_eq!(replies[1]["params"]["diagnostics"], json!([]));
+    assert_eq!(
+        response(1)["result"]["range"]["start"],
+        json!({"line":2,"character":8})
+    );
+    assert_eq!(response(2)["result"].as_array().unwrap().len(), 3);
+    assert!(
+        response(3)["result"]["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("add(x: int")
+    );
+    assert_eq!(response(4)["result"]["activeParameter"], 1);
+    let change = &response(5)["result"]["documentChanges"][0];
+    assert_eq!(change["textDocument"]["version"], 8, "{}", response(5));
+    assert_eq!(change["edits"].as_array().unwrap().len(), 3);
+    assert!(
+        response(6)["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["label"] == "item" && v["detail"] == "int"),
+        "{}",
+        response(6)
+    );
+    assert!(!response(7)["result"]["data"].as_array().unwrap().is_empty());
+    assert_eq!(response(8)["result"][0]["name"], "other");
+    assert_eq!(response(9)["error"]["code"], -32602);
+    assert_eq!(response(10)["error"]["code"], -32602);
+    assert!(response(11)["result"].is_null());
+    assert_eq!(response(12)["result"][0]["label"], "std.iter.map");
 }

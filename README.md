@@ -194,6 +194,7 @@ Hello, Kurumi!
 |---|---|
 | `kurumi version` | Print compiler version and native target. |
 | `kurumi repl` | Evaluate expressions and keep validated declarations between inputs. |
+| `kurumi mcp` | Start the [read-only source tools](docs/AI.md) over stdio. |
 | `kurumi lsp` | Start the language server over standard input and output. |
 | `kurumi check FILE.krm` | Validate syntax, modules, and types without generating code. |
 | `kurumi fmt [--check] FILE.krm` | Format a single `.krm` file in place (or exit `1` if changes are needed). |
@@ -254,6 +255,9 @@ twice(21)
 Use `:run` for statements, `:cancel` to discard an unfinished block, `:reset` to clear declarations and `:quit` to exit. Each evaluation compiles and runs a fresh native program. Statements run once. Local variables and open connections expire when that program exits. Input and the generated program must each fit within 4 MiB.
 
 Configure your editor to run `kurumi lsp` over stdio with full document synchronization. It reports syntax and type errors, formats documents and lists declarations and methods. Positions use UTF-16. File URLs resolve imports relative to the source file using the CLI project resolver. Open sibling buffers take precedence over disk when checking an entry. Edit the entry to refresh its diagnostics after changing an import. Documents over 4 MiB resume analysis on the next full update within the limit.
+
+Hover and definition requests use compiler bindings. References cover the current document. Workspace symbol search covers open documents. Rename is limited to local variables and parameters in checked code. Edits are versioned and rechecked for changes to name resolution. Completion includes visible locals, declarations and import suggestions from the bundled SDK index. Signature help covers direct calls to functions in the same file. Semantic tokens identify functions, parameters, variables and types.
+
 
 ### Local databases and WebSockets
 
