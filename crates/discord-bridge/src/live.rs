@@ -18,7 +18,6 @@ use twilight_gateway::{
     error::ReceiveMessageErrorType,
 };
 use twilight_http::{Client as HttpClient, request::AuditLogReason};
-use twilight_model::guild::Permissions;
 use twilight_model::{
     application::{
         command::{
@@ -26,8 +25,9 @@ use twilight_model::{
             CommandOptionType, CommandType,
         },
         interaction::{
-            InteractionData,
+            InteractionData, InteractionType,
             application_command::{CommandDataOption, CommandOptionValue},
+            modal::ModalInteractionComponent,
         },
     },
     channel::message::{
@@ -44,6 +44,7 @@ use twilight_model::{
         },
     },
 };
+use twilight_model::{guild::Permissions, util::Timestamp};
 
 use crate::queue::{
     BoundedEventQueue, ConnectionState, EventPriority, encode_option_part, encode_wire_field,
@@ -94,6 +95,19 @@ pub fn validate_bot_token(raw: &str) -> Result<String, String> {
     Ok(cleaned.to_string())
 }
 
+/// Build a client with an empty default `AllowedMentions` so every message,
+/// followup, interaction edit and message edit disables ping parsing unless
+/// a request explicitly overrides it.
+fn build_http_client(token: String, proxy_host: Option<String>) -> HttpClient {
+    let mut builder = HttpClient::builder()
+        .token(token)
+        .default_allowed_mentions(AllowedMentions::default());
+    if let Some(proxy_host) = proxy_host {
+        builder = builder.proxy(proxy_host, true);
+    }
+    builder.build()
+}
+
 pub struct LiveTransport {
     pub runtime: Runtime,
     pub http: Arc<HttpClient>,
@@ -118,7 +132,7 @@ impl LiveTransport {
             .map_err(|e| format!("failed to build Tokio runtime: {e}"))?;
         let http = {
             let _guard = runtime.enter();
-            Arc::new(HttpClient::new(token.clone()))
+            Arc::new(build_http_client(token.clone(), None))
         };
         Ok(Self {
             runtime,
@@ -281,17 +295,45 @@ impl LiveTransport {
         Ok(count)
     }
 
+    pub fn bulk_delete(
+        &self,
+        channel: Id<ChannelMarker>,
+        ids: &[Id<MessageMarker>],
+        reason: &str,
+    ) -> Result<i64, String> {
+        self.runtime.block_on(async {
+            self.http
+                .delete_messages(channel, ids)
+                .reason(reason)
+                .await
+                .map_err(|_| "Discord rejected bulk deletion or the request failed".to_string())?;
+            Ok(1)
+        })
+    }
+
     pub fn moderate(
         &self,
         action: &str,
         guild: &str,
         target: &str,
         reason: &str,
+        timeout_until: Option<Timestamp>,
     ) -> Result<i64, String> {
         let guild = parse_snowflake::<GuildMarker>(guild, "guild_id")?;
         let user = parse_snowflake::<UserMarker>(target, "target_id")?;
         self.runtime.block_on(async {
             match action {
+                "timeout" => {
+                    self.http
+                        .update_guild_member(guild, user)
+                        .communication_disabled_until(timeout_until)
+                        .reason(reason)
+                        .await
+                        .map_err(|_| {
+                            "Discord rejected timeout or the request failed".to_string()
+                        })?;
+                    return Ok(1);
+                }
                 "kick" => {
                     self.http
                         .remove_guild_member(guild, user)
@@ -336,13 +378,33 @@ impl LiveTransport {
             .and_then(|b| b.as_bool())
             .unwrap_or(false);
         let embeds = parse_embeds(&v);
-        let components = parse_button_components(&v);
+        let components = message_components(&v)?;
         let app_id = self.resolve_application_id(queue)?;
 
         let http = Arc::clone(&self.http);
-        self.runtime.block_on(async move {
+        self.runtime.block_on(async {
             let client = http.interaction(app_id);
             match kind_str {
+                "modal" => {
+                    let resp = modal_response(&v)?;
+                    client
+                        .create_response(interaction_id, &interaction_token, &resp)
+                        .await
+                        .map_err(|_| "failed to open modal".to_string())?;
+                }
+                "autocomplete" => {
+                    let resp = InteractionResponse {
+                        kind: InteractionResponseType::ApplicationCommandAutocompleteResult,
+                        data: Some(InteractionResponseData {
+                            choices: Some(autocomplete_choices(&v)?),
+                            ..Default::default()
+                        }),
+                    };
+                    client
+                        .create_response(interaction_id, &interaction_token, &resp)
+                        .await
+                        .map_err(|_| "failed to send autocomplete choices".to_string())?;
+                }
                 "defer" => {
                     let flags = if ephemeral {
                         Some(MessageFlags::EPHEMERAL)
@@ -404,6 +466,14 @@ impl LiveTransport {
                     } else {
                         None
                     };
+                    let flags = if v.get("components_v2").is_some() {
+                        Some(
+                            flags.unwrap_or_else(MessageFlags::empty)
+                                | MessageFlags::IS_COMPONENTS_V2,
+                        )
+                    } else {
+                        flags
+                    };
                     let data = InteractionResponseData {
                         allowed_mentions: Some(AllowedMentions::default()),
                         components: (!components.is_empty()).then_some(components),
@@ -439,7 +509,7 @@ impl LiveTransport {
             .and_then(|s| s.as_str())
             .map(ToString::to_string);
         let embeds = parse_embeds(&v);
-        let components = parse_button_components(&v);
+        let components = message_components(&v)?;
         // Safe default: empty AllowedMentions prevents accidental @everyone/@here/role pings.
         let allowed_mentions = AllowedMentions::default();
 
@@ -448,6 +518,9 @@ impl LiveTransport {
             let mut req = http
                 .create_message(channel_id)
                 .allowed_mentions(Some(&allowed_mentions));
+            if v.get("components_v2").is_some() {
+                req = req.flags(MessageFlags::IS_COMPONENTS_V2);
+            }
             if let Some(ref c) = content {
                 req = req.content(c);
             }
@@ -519,6 +592,41 @@ impl LiveTransport {
     }
 }
 
+pub(crate) fn timeout_until(v: &serde_json::Value) -> Result<Option<Timestamp>, String> {
+    let seconds = v["seconds"]
+        .as_u64()
+        .filter(|s| *s <= 28 * 86400)
+        .ok_or("timeout seconds must be between 0 and 2419200")?;
+    if seconds == 0 {
+        return Ok(None);
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "invalid system clock")?;
+    Timestamp::from_secs((now.as_secs() + seconds) as i64)
+        .map(Some)
+        .map_err(|_| "invalid timeout timestamp".into())
+}
+
+pub(crate) fn bulk_messages(
+    v: &serde_json::Value,
+) -> Result<(Id<ChannelMarker>, Vec<Id<MessageMarker>>), String> {
+    let channel = parse_snowflake(v["channel_id"].as_str().unwrap_or(""), "channel_id")?;
+    let entries = v["message_ids"]
+        .as_array()
+        .filter(|ids| (2..=100).contains(&ids.len()))
+        .ok_or("bulk deletion requires 2 to 100 message IDs")?;
+    let mut ids = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let id = parse_snowflake(entry.as_str().unwrap_or(""), "message_id")?;
+        if ids.contains(&id) {
+            return Err("duplicate message ID".into());
+        }
+        ids.push(id);
+    }
+    Ok((channel, ids))
+}
+
 fn parse_snowflake<T>(raw: &str, field: &str) -> Result<Id<T>, String> {
     let parsed: u64 = raw
         .trim()
@@ -568,6 +676,107 @@ fn parse_embeds(v: &serde_json::Value) -> Vec<Embed> {
         });
     }
     out
+}
+
+fn valid_text(text: &str, limit: usize) -> bool {
+    !text.is_empty() && text.chars().count() <= limit
+}
+
+pub(crate) fn modal_response(v: &serde_json::Value) -> Result<InteractionResponse, String> {
+    let custom_id = v["custom_id"]
+        .as_str()
+        .filter(|s| valid_text(s, 100))
+        .ok_or("invalid modal ID")?;
+    let title = v["title"]
+        .as_str()
+        .filter(|s| valid_text(s, 45))
+        .ok_or("invalid modal title")?;
+    let components: Vec<Component> =
+        serde_json::from_value(v["fields"].clone()).map_err(|_| "invalid modal fields")?;
+    if !(1..=5).contains(&components.len()) {
+        return Err("modals require 1 to 5 fields".into());
+    }
+    let mut ids = std::collections::HashSet::new();
+    for field in &components {
+        let Component::Label(label) = field else {
+            return Err("expected modal label".into());
+        };
+        let Component::TextInput(input) = label.component.as_ref() else {
+            return Err("expected text input".into());
+        };
+        if !valid_text(&label.label, 45)
+            || !valid_text(&input.custom_id, 100)
+            || !ids.insert(&input.custom_id)
+        {
+            return Err("invalid or duplicate modal field".into());
+        }
+    }
+    Ok(InteractionResponse {
+        kind: InteractionResponseType::Modal,
+        data: Some(InteractionResponseData {
+            custom_id: Some(custom_id.to_owned()),
+            title: Some(title.to_owned()),
+            components: Some(components),
+            ..Default::default()
+        }),
+    })
+}
+
+pub(crate) fn message_components(v: &serde_json::Value) -> Result<Vec<Component>, String> {
+    let Some(raw) = v.get("components_v2") else {
+        return Ok(parse_button_components(v));
+    };
+    if ["content", "embeds", "buttons"]
+        .iter()
+        .any(|k| v.get(k).is_some())
+        || v.get("kind").is_some_and(|kind| kind != "reply")
+    {
+        return Err("incompatible Components V2 payload".into());
+    }
+    let components: Vec<Component> =
+        serde_json::from_value(raw.clone()).map_err(|_| "invalid Components V2 payload")?;
+    let mut count = components.len();
+    let mut ids = std::collections::HashSet::new();
+    for component in &components {
+        match component {
+            Component::TextDisplay(text) if valid_text(&text.content, 4000) => (),
+            Component::ActionRow(row) => {
+                count += row.components.len();
+                let id = match row.components.as_slice() {
+                    [Component::Button(button)]
+                        if button.label.as_deref().is_some_and(|s| valid_text(s, 80)) =>
+                    {
+                        button.custom_id.as_deref().unwrap_or("")
+                    }
+                    [Component::SelectMenu(menu)] => {
+                        let options = menu.options.as_deref().unwrap_or_default();
+                        let max = usize::from(menu.max_values.unwrap_or(1));
+                        let mut values = std::collections::HashSet::new();
+                        if !(1..=25).contains(&options.len())
+                            || !(1..=options.len()).contains(&max)
+                            || options.iter().any(|o| {
+                                !valid_text(&o.label, 100)
+                                    || !valid_text(&o.value, 100)
+                                    || !values.insert(&o.value)
+                            })
+                        {
+                            return Err("invalid select menu options".into());
+                        }
+                        &menu.custom_id
+                    }
+                    _ => return Err("expected a button or select menu".into()),
+                };
+                if !valid_text(id, 100) || !ids.insert(id) {
+                    return Err("invalid or duplicate component ID".into());
+                }
+            }
+            _ => return Err("unsupported Components V2 element".into()),
+        }
+    }
+    if !(1..=40).contains(&count) {
+        return Err("expected 1 to 40 components".into());
+    }
+    Ok(components)
 }
 
 fn parse_button_components(v: &serde_json::Value) -> Vec<Component> {
@@ -650,7 +859,55 @@ fn same_options(a: &[CommandOption], b: &[CommandOption]) -> bool {
         })
 }
 
-fn parse_options(spec: &serde_json::Value, nested: bool) -> Result<Vec<CommandOption>, String> {
+pub(crate) fn autocomplete_choices(
+    v: &serde_json::Value,
+) -> Result<Vec<CommandOptionChoice>, String> {
+    let choices = v["choices"]
+        .as_array()
+        .ok_or("expected autocomplete choices")?;
+    if choices.len() > 25 {
+        return Err("too many autocomplete choices".into());
+    }
+    choices
+        .iter()
+        .map(|choice| {
+            let name = choice["name"]
+                .as_str()
+                .filter(|s| (1..=100).contains(&s.chars().count()))
+                .ok_or("invalid choice name")?;
+            let raw = &choice["value"];
+            let value = match v["option_type"].as_str() {
+                Some("string") => CommandOptionChoiceValue::String(
+                    raw.as_str()
+                        .filter(|s| s.chars().count() <= 100)
+                        .ok_or("invalid string choice")?
+                        .to_owned(),
+                ),
+                Some("integer") => CommandOptionChoiceValue::Integer(
+                    raw.as_i64()
+                        .filter(|i| i.unsigned_abs() <= 9_007_199_254_740_991)
+                        .ok_or("invalid integer choice")?,
+                ),
+                Some("number") => CommandOptionChoiceValue::Number(
+                    raw.as_f64()
+                        .filter(|n| n.abs() <= 9_007_199_254_740_991.0)
+                        .ok_or("invalid number choice")?,
+                ),
+                _ => return Err("invalid autocomplete option type".into()),
+            };
+            Ok(CommandOptionChoice {
+                name: name.to_owned(),
+                name_localizations: None,
+                value,
+            })
+        })
+        .collect()
+}
+
+fn parse_options(
+    spec: &serde_json::Value,
+    parent: Option<CommandOptionType>,
+) -> Result<Vec<CommandOption>, String> {
     let mut options = Vec::new();
     if let Some(raw) = spec.get("options") {
         let opt_arr = raw.as_array().ok_or("expected an options array")?;
@@ -683,9 +940,41 @@ fn parse_options(spec: &serde_json::Value, nested: bool) -> Result<Vec<CommandOp
                 "attachment" => CommandOptionType::Attachment,
                 "number" => CommandOptionType::Number,
                 "string" => CommandOptionType::String,
-                "subcommand" if !nested => CommandOptionType::SubCommand,
+                "subcommand" if parent != Some(CommandOptionType::SubCommand) => {
+                    CommandOptionType::SubCommand
+                }
+                "group" if parent.is_none() => CommandOptionType::SubCommandGroup,
                 _ => return Err(format!("unsupported option type for {opt_name}")),
             };
+            let container = matches!(
+                kind,
+                CommandOptionType::SubCommand | CommandOptionType::SubCommandGroup
+            );
+            if parent == Some(CommandOptionType::SubCommandGroup)
+                && kind != CommandOptionType::SubCommand
+            {
+                return Err("groups can only contain subcommands".into());
+            }
+            if options.iter().any(|o: &CommandOption| o.name == opt_name) {
+                return Err(format!("duplicate option {opt_name}"));
+            }
+            let autocomplete = opt
+                .get("autocomplete")
+                .map(|v| v.as_bool().ok_or("invalid autocomplete flag"))
+                .transpose()?;
+            if autocomplete == Some(true)
+                && (opt.get("choices").is_some()
+                    || !matches!(
+                        kind,
+                        CommandOptionType::String
+                            | CommandOptionType::Integer
+                            | CommandOptionType::Number
+                    ))
+            {
+                return Err(
+                    "autocomplete requires a string, integer or number without choices".into(),
+                );
+            }
             let choices = opt.get("choices").and_then(|c| c.as_array()).map(|list| {
                 list.iter()
                     .filter_map(|entry| {
@@ -705,7 +994,7 @@ fn parse_options(spec: &serde_json::Value, nested: bool) -> Result<Vec<CommandOp
                     .collect::<Vec<_>>()
             });
             options.push(CommandOption {
-                autocomplete: None,
+                autocomplete,
                 channel_types: None,
                 choices,
                 description: opt_desc,
@@ -718,22 +1007,31 @@ fn parse_options(spec: &serde_json::Value, nested: bool) -> Result<Vec<CommandOp
                 min_value: None,
                 name: opt_name,
                 name_localizations: None,
-                options: if kind == CommandOptionType::SubCommand {
-                    Some(parse_options(opt, true)?)
+                options: if container {
+                    let children = parse_options(opt, Some(kind))?;
+                    if kind == CommandOptionType::SubCommandGroup && children.is_empty() {
+                        return Err("empty subcommand group".into());
+                    }
+                    Some(children)
                 } else {
                     if opt.get("options").is_some() {
                         return Err("only subcommands can contain options".into());
                     }
                     None
                 },
-                required: (kind != CommandOptionType::SubCommand).then_some(required),
+                required: (!container).then_some(required),
             });
         }
     }
 
     let subcommands = options
         .iter()
-        .filter(|o| o.kind == CommandOptionType::SubCommand)
+        .filter(|o| {
+            matches!(
+                o.kind,
+                CommandOptionType::SubCommand | CommandOptionType::SubCommandGroup
+            )
+        })
         .count();
     if subcommands != 0 && subcommands != options.len() {
         return Err("cannot mix subcommands and value options".into());
@@ -760,7 +1058,7 @@ pub fn parse_command_specs(commands_json: &str) -> Result<Vec<Command>, String> 
             .and_then(|s| s.as_str())
             .unwrap_or("Kurumi slash command")
             .to_string();
-        let options = parse_options(&spec, false)?;
+        let options = parse_options(&spec, None)?;
         #[allow(deprecated)]
         commands.push(Command {
             application_id: None,
@@ -864,9 +1162,13 @@ fn forward_twilight_event(queue: &BoundedEventQueue, event: Event) {
             match inter.data.as_ref() {
                 Some(InteractionData::ApplicationCommand(cmd)) => {
                     // Autocomplete requests must never execute the command.
-                    if inter.kind != twilight_model::application::interaction::InteractionType::ApplicationCommand {
-                        return;
-                    }
+                    let tag = match inter.kind {
+                        InteractionType::ApplicationCommand => "INTERACTION_CMD",
+                        InteractionType::ApplicationCommandAutocomplete => {
+                            "INTERACTION_AUTOCOMPLETE"
+                        }
+                        _ => return,
+                    };
                     let member = inter
                         .member
                         .as_ref()
@@ -875,19 +1177,37 @@ fn forward_twilight_event(queue: &BoundedEventQueue, event: Event) {
                     let app = inter.app_permissions.unwrap_or_else(Permissions::empty);
                     let kick = can_moderate(member, app, Permissions::KICK_MEMBERS);
                     let ban = can_moderate(member, app, Permissions::BAN_MEMBERS);
+                    let timeout = can_moderate(member, app, Permissions::MODERATE_MEMBERS);
+                    let bulk = can_moderate(member, app, Permissions::MANAGE_MESSAGES);
                     let mut pairs = Vec::new();
                     encode_options(&cmd.options, &mut pairs);
                     let opts = pairs.join(";");
                     let rec = format!(
-                        "INTERACTION_CMD|{id_str}|{token}|{}|{guild_id}|{user_id}|{username}|{opts}|{kick}|{ban}",
+                        "{tag}|{id_str}|{token}|{}|{guild_id}|{user_id}|{username}|{opts}|{kick}|{ban}|{timeout}|{bulk}",
                         encode_wire_field(&cmd.name)
                     );
                     let _ = queue.push_interaction(&id_str, rec);
                 }
                 Some(InteractionData::MessageComponent(comp)) => {
+                    let values = comp
+                        .values
+                        .iter()
+                        .map(|s| encode_option_part(s))
+                        .collect::<Vec<_>>()
+                        .join(";");
                     let rec = format!(
-                        "INTERACTION_COMP|{id_str}|{token}|{}|{guild_id}|{user_id}|{username}",
+                        "INTERACTION_COMP|{id_str}|{token}|{}|{guild_id}|{user_id}|{username}|{values}",
                         encode_wire_field(&comp.custom_id)
+                    );
+                    let _ = queue.push_interaction(&id_str, rec);
+                }
+                Some(InteractionData::ModalSubmit(modal)) => {
+                    let mut fields = Vec::new();
+                    encode_modal_fields(&modal.components, &mut fields);
+                    let rec = format!(
+                        "INTERACTION_MODAL|{id_str}|{token}|{}|{guild_id}|{user_id}|{username}|{}",
+                        encode_wire_field(&modal.custom_id),
+                        fields.join(";")
                     );
                     let _ = queue.push_interaction(&id_str, rec);
                 }
@@ -950,6 +1270,25 @@ fn can_moderate(member: Permissions, app: Permissions, permission: Permissions) 
         .all(|p| p.intersects(Permissions::ADMINISTRATOR | permission))
 }
 
+fn encode_modal_fields(components: &[ModalInteractionComponent], pairs: &mut Vec<String>) {
+    for component in components {
+        match component {
+            ModalInteractionComponent::ActionRow(row) => {
+                encode_modal_fields(&row.components, pairs)
+            }
+            ModalInteractionComponent::Label(label) => {
+                encode_modal_fields(std::slice::from_ref(&label.component), pairs)
+            }
+            ModalInteractionComponent::TextInput(input) => pairs.push(format!(
+                "{}={}",
+                encode_option_part(&input.custom_id),
+                encode_option_part(&input.value)
+            )),
+            _ => {}
+        }
+    }
+}
+
 fn encode_options(options: &[CommandDataOption], pairs: &mut Vec<String>) {
     for option in options {
         let value = match &option.value {
@@ -964,7 +1303,18 @@ fn encode_options(options: &[CommandDataOption], pairs: &mut Vec<String>) {
                 encode_options(children, pairs);
                 continue;
             }
-            CommandOptionValue::String(s) | CommandOptionValue::Focused(s, _) => {
+            CommandOptionValue::String(s) => encode_option_part(s),
+            CommandOptionValue::Focused(s, kind) => {
+                let ty = match kind {
+                    CommandOptionType::Integer => "integer",
+                    CommandOptionType::Number => "number",
+                    CommandOptionType::String => "string",
+                    _ => continue,
+                };
+                pairs.push(format!(
+                    "$focused={};$type={ty}",
+                    encode_option_part(&option.name)
+                ));
                 encode_option_part(s)
             }
             CommandOptionValue::Integer(i) => i.to_string(),
@@ -1029,6 +1379,328 @@ mod command_tests {
             r#"[{"name":"x","options":[{"name":"a","type":"subcommand"},{"name":"b"}]}]"#,
         ] {
             assert!(parse_command_specs(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn grouped_autocomplete_retains_focus_and_validates_types() {
+        let commands = parse_command_specs(r#"[{"name":"audit","options":[{"type":"group","name":"cases","options":[{"name":"search","type":"subcommand","options":[{"name":"query","autocomplete":true}]}]}]}]"#).unwrap();
+        let group = &commands[0].options[0];
+        assert_eq!(group.kind, CommandOptionType::SubCommandGroup);
+        assert_eq!(
+            group.options.as_ref().unwrap()[0].options.as_ref().unwrap()[0].autocomplete,
+            Some(true)
+        );
+        let incoming: Vec<CommandDataOption> = serde_json::from_str(r#"[{"name":"cases","type":2,"options":[{"name":"search","type":1,"options":[{"name":"query","type":3,"value":"a;b=c","focused":true}]}]}]"#).unwrap();
+        let mut pairs = vec![];
+        encode_options(&incoming, &mut pairs);
+        assert_eq!(
+            pairs.join(";"),
+            "$group=cases;$subcommand=search;$focused=query;$type=string;query=a%3Bb%3Dc"
+        );
+        for option in [
+            r#"{"name":"x","type":"group"}"#,
+            r#"{"name":"x","type":"group","options":[{"name":"a"}]}"#,
+            r#"{"name":"x","type":"subcommand","options":[{"name":"y","type":"group"}]}"#,
+            r#"{"name":"x","type":"user","autocomplete":true}"#,
+            r#"{"name":"x","choices":[],"autocomplete":true}"#,
+        ] {
+            assert!(
+                parse_command_specs(&format!(r#"[{{"name":"audit","options":[{option}]}}]"#))
+                    .is_err()
+            );
+        }
+        let choice = serde_json::json!({"name":"A","value":1});
+        for kind in ["integer", "number"] {
+            assert!(
+                autocomplete_choices(&serde_json::json!({"option_type":kind,"choices":[choice]}))
+                    .is_ok()
+            );
+        }
+        assert!(
+            autocomplete_choices(&serde_json::json!({"option_type":"string","choices":[choice]}))
+                .is_err()
+        );
+        assert!(
+            autocomplete_choices(
+                &serde_json::json!({"option_type":"integer","choices":vec![choice;26]})
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn moderation_rejects_invalid_durations_and_message_batches() {
+        for seconds in [-1, 2419201] {
+            assert!(timeout_until(&serde_json::json!({"seconds":seconds})).is_err());
+        }
+        assert!(
+            timeout_until(&serde_json::json!({"seconds":2419200}))
+                .unwrap()
+                .is_some()
+        );
+        for ids in [vec!["1"], vec!["1", "01"], vec!["1", "0"], vec!["1"; 101]] {
+            assert!(
+                bulk_messages(&serde_json::json!({"channel_id":"123","message_ids":ids})).is_err()
+            );
+        }
+    }
+
+    struct CaptureServer {
+        bodies: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+        port: u16,
+    }
+
+    impl CaptureServer {
+        fn start(expected: usize) -> Self {
+            use std::io::{Read, Write};
+            use std::net::TcpListener;
+            use std::sync::{
+                Arc, Mutex,
+                atomic::{AtomicBool, Ordering},
+            };
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let bodies = Arc::new(Mutex::new(Vec::new()));
+            let stop = Arc::new(AtomicBool::new(false));
+            let thread_bodies = Arc::clone(&bodies);
+            let thread_stop = Arc::clone(&stop);
+            let thread = std::thread::spawn(move || {
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                while thread_bodies.lock().unwrap().len() < expected
+                    && !thread_stop.load(Ordering::SeqCst)
+                    && std::time::Instant::now() < deadline
+                {
+                    let (mut stream, _) = match listener.accept() {
+                        Ok(pair) => pair,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(5));
+                            continue;
+                        }
+                        Err(_) => break,
+                    };
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 4096];
+                    let mut header_end = None;
+                    let mut body = None;
+                    while body.is_none() {
+                        let n = match stream.read(&mut tmp) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => n,
+                        };
+                        buf.extend_from_slice(&tmp[..n]);
+                        if header_end.is_none()
+                            && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+                        {
+                            header_end = Some(pos);
+                        }
+                        if let Some(pos) = header_end {
+                            let headers = String::from_utf8_lossy(&buf[..pos]).to_ascii_lowercase();
+                            let len = headers
+                                .lines()
+                                .find_map(|line| {
+                                    let (k, v) = line.split_once(':')?;
+                                    (k.trim() == "content-length")
+                                        .then(|| v.trim().parse::<usize>().ok())
+                                        .flatten()
+                                })
+                                .unwrap_or(0);
+                            if buf.len() >= pos + 4 + len {
+                                body = Some(
+                                    String::from_utf8_lossy(&buf[pos + 4..pos + 4 + len])
+                                        .to_string(),
+                                );
+                            }
+                        }
+                    }
+                    thread_bodies.lock().unwrap().push(body.unwrap_or_default());
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
+                    );
+                    let _ = stream.flush();
+                }
+            });
+            Self {
+                bodies,
+                stop,
+                thread: Some(thread),
+                port,
+            }
+        }
+    }
+
+    impl Drop for CaptureServer {
+        fn drop(&mut self) {
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    fn test_transport(server: &CaptureServer) -> LiveTransport {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let http = {
+            let _guard = runtime.enter();
+            Arc::new(build_http_client(
+                "test-token".to_string(),
+                Some(format!("127.0.0.1:{}", server.port)),
+            ))
+        };
+        LiveTransport {
+            runtime,
+            http,
+            token: "test-token".to_string(),
+            intents: build_intents(0),
+            shutdown_tx: std::sync::Mutex::new(None),
+            gateway_task: std::sync::Mutex::new(None),
+        }
+    }
+
+    #[test]
+    fn v2_and_modal_callbacks_use_typed_components() {
+        let server = CaptureServer::start(2);
+        let live = test_transport(&server);
+        let queue = BoundedEventQueue::new(4, ConnectionState::MockConnected);
+        queue.set_application_id(123);
+        let panel = serde_json::json!({
+            "interaction_id":"701","token":"tok","kind":"reply","ephemeral":true,
+            "components_v2":[{"type":10,"content":"@everyone choose"},
+              {"type":1,"components":[{"type":3,"custom_id":"topic","options":[{"label":"One","value":"a;b"}]}]}]
+        });
+        live.reply_interaction(&queue, &panel.to_string()).unwrap();
+        let modal = serde_json::json!({"interaction_id":"702","token":"tok","kind":"modal","custom_id":"review","title":"Review",
+            "fields":[{"type":18,"label":"Notes","component":{"type":4,"style":2,"custom_id":"notes","required":true}}]});
+        live.reply_interaction(&queue, &modal.to_string()).unwrap();
+        let bodies: Vec<serde_json::Value> = server
+            .bodies
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect();
+        assert_eq!(bodies[0]["type"], 4);
+        let data = &bodies[0]["data"];
+        assert_eq!(data["flags"], 32768 + 64);
+        assert_eq!(data["allowed_mentions"]["parse"], serde_json::json!([]));
+        assert!(data.get("content").is_none() && data.get("embeds").is_none());
+        assert_eq!(
+            data["components"][1]["components"][0]["options"][0]["value"],
+            "a;b"
+        );
+        assert_eq!(bodies[1]["type"], 9);
+        assert_eq!(bodies[1]["data"]["custom_id"], "review");
+        assert_eq!(bodies[1]["data"]["components"][0]["component"]["style"], 2);
+        let mut invalid = panel;
+        invalid["content"] = serde_json::json!("incompatible");
+        assert!(message_components(&invalid).is_err());
+        invalid.as_object_mut().unwrap().remove("content");
+        invalid["components_v2"][1]["components"][0]["max_values"] = serde_json::json!(2);
+        assert!(message_components(&invalid).is_err());
+        let mut duplicate = modal;
+        duplicate["fields"] = serde_json::json!([duplicate["fields"][0], duplicate["fields"][0]]);
+        assert!(modal_response(&duplicate).is_err());
+    }
+
+    #[test]
+    fn submitted_modal_fields_accept_labels_and_legacy_rows() {
+        let fields: Vec<ModalInteractionComponent> = serde_json::from_value(serde_json::json!([
+            {"type":18,"id":1,"component":{"type":4,"id":2,"custom_id":"a;b","value":"x=y\nz"}},
+            {"type":1,"id":3,"components":[{"type":4,"id":4,"custom_id":"note","value":"|%"}]}
+        ]))
+        .unwrap();
+        let mut pairs = vec![];
+        encode_modal_fields(&fields, &mut pairs);
+        assert_eq!(pairs.join(";"), "a%3Bb=x%3Dy%0Az;note=%7C%25");
+    }
+
+    #[test]
+    fn autocomplete_and_moderation_use_discord_payloads() {
+        let server = CaptureServer::start(4);
+        let live = test_transport(&server);
+        let queue = BoundedEventQueue::new(4, ConnectionState::MockConnected);
+        queue.set_application_id(123);
+        live.reply_interaction(&queue, r#"{"interaction_id":"701","token":"tok","kind":"autocomplete","option_type":"string","choices":[{"name":"Result","value":"a;b=c"}]}"#).unwrap();
+        let until = timeout_until(&serde_json::json!({"seconds":300})).unwrap();
+        live.moderate("timeout", "111", "222", "spam", until)
+            .unwrap();
+        live.moderate("timeout", "111", "222", "clear", None)
+            .unwrap();
+        live.bulk_delete(Id::new(333), &[Id::new(123), Id::new(456)], "spam")
+            .unwrap();
+        let bodies: Vec<serde_json::Value> = server
+            .bodies
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect();
+        assert_eq!(bodies[0]["type"], 8);
+        assert_eq!(
+            bodies[0]["data"]["choices"],
+            serde_json::json!([{"name":"Result","value":"a;b=c"}])
+        );
+        assert_eq!(
+            bodies[1]["communication_disabled_until"],
+            serde_json::json!(until)
+        );
+        assert_eq!(
+            bodies[2].get("communication_disabled_until"),
+            Some(&serde_json::Value::Null)
+        );
+        assert_eq!(bodies[3]["messages"], serde_json::json!(["123", "456"]));
+    }
+
+    #[test]
+    fn live_message_and_interaction_paths_disable_mentions() {
+        let server = CaptureServer::start(4);
+        let live = test_transport(&server);
+        let queue = BoundedEventQueue::new(4, ConnectionState::MockConnected);
+        queue.set_application_id(123);
+        live.reply_interaction(
+            &queue,
+            r#"{"interaction_id":"701","token":"tok","kind":"reply","content":"hi @everyone"}"#,
+        )
+        .unwrap();
+        live.reply_interaction(
+            &queue,
+            r#"{"interaction_id":"701","token":"tok","kind":"followup","content":"hi @everyone"}"#,
+        )
+        .unwrap();
+        live.reply_interaction(
+            &queue,
+            r#"{"interaction_id":"701","token":"tok","kind":"edit","content":"hi @everyone"}"#,
+        )
+        .unwrap();
+        live.edit_message(r#"{"channel_id":"222","message_id":"333","content":"hi @everyone"}"#)
+            .unwrap();
+        let bodies = server.bodies.lock().unwrap().clone();
+        assert_eq!(bodies.len(), 4, "{bodies:?}");
+        for body in bodies {
+            let value: serde_json::Value = serde_json::from_str(&body).unwrap();
+            let mentions = value
+                .get("allowed_mentions")
+                .or_else(|| value.get("data").and_then(|d| d.get("allowed_mentions")))
+                .and_then(|m| m.as_object())
+                .expect("safe allowed_mentions must be sent");
+            assert_eq!(
+                mentions
+                    .get("parse")
+                    .and_then(|p| p.as_array())
+                    .map(Vec::len),
+                Some(0),
+                "{value}"
+            );
+            assert!(mentions.get("users").is_none());
+            assert!(mentions.get("roles").is_none());
         }
     }
 }

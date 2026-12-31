@@ -59,6 +59,7 @@ impl Type {
             Self::Str
             | Self::Bytes
             | Self::List(_)
+            | Self::Array(_, _)
             | Self::Map(_)
             | Self::Set(_)
             | Self::Task(_) => [0, 1],

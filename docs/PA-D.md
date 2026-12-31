@@ -4,12 +4,12 @@
 
 ## D1 and D2 evidence
 
-On 2026-12-20 the owner authorized the separate PA-C closure commit and D1–D2. Local evidence is in `$EVIDENCE/pa-d.tW98hgxp/`. Verify SHA256SUMS (7 entries, digest `0032eff0fde70d3b4a0b3e9eb4d2eccb8eb5a04f7150b6db3b12284e85d41c46`) then inputs.sha256 (25 entries, digest `b5990f64983de5922e10be05969f696faab5d4fda981d0789c36789fa9259c43`). These are local checksums only.
+On 2026-12-20 the owner authorized the separate PA-C closure commit and D1–D2. Local evidence is in `pa-d`. Verify SHA256SUMS (7 entries, digest `0032eff0fde70d3b4a0b3e9eb4d2eccb8eb5a04f7150b6db3b12284e85d41c46`) then inputs.sha256 (25 entries, digest `b5990f64983de5922e10be05969f696faab5d4fda981d0789c36789fa9259c43`). These are local checksums only.
 
 ### D1 inputs
 
 - Revision `c736c1113d176274bb27d09cc74c2c2393ccfb3c`, tree `e1168ca43280938cf6f5d14a94385c141474dca7`. Only five documentation files differ from PA-C. Internal git archive SHA-256 `c3be199b0305dbac2c731f30d98dbbb372c1a64149971bd4127ff276b1967633`. Cargo.lock remains `1d9a322f8d1386c0ac289ae9aed97a0efa10e26edd13c79f53ff6525538e2265`.
-- Use only explicit lists. Never ship input.tar. The 50 build files include E03/E04 test inputs. Draft source and binary lists have 68 and 19 entries including shared documentation, licenses and examples. Internal provenance contains a workstation path. It and internal handoffs are excluded. Resolve links to excluded records in distribution documentation before packaging. Reconcile contents and legal requirements at D3, record any revised inputs separately and retain the original freeze.
+- Use only explicit lists. Never ship input.tar. The 50 build files include E03/E04 test inputs. Draft source and binary lists have 68 and 19 entries including shared documentation, licenses and examples. Resolve links to excluded records in distribution documentation before packaging. Reconcile contents and legal requirements at D3, record any revised inputs separately and retain the original freeze.
 - Proposed unsigned names are `kurumi-0.1.0-alpha.1-source.tar.gz` and `kurumi-0.1.0-alpha.1-x86_64-unknown-linux-gnu.tar.gz`. No release tag.
 
 ### D2 recipe and scope of verification
@@ -24,7 +24,7 @@ Local checks used the pinned Rust tools from the image filesystem on the host, a
 
 Niri (@0xniri) accepted D1 and D2 and authorized D3 on 2026-12-20. See the [license inventory](LICENSE-INVENTORY.md), [notice index](../THIRD-PARTY-NOTICES.md) and [license choice](../LICENSE). No new compiler or release archive was built. Read-only analysis of PA-C inputs and samples is preliminary evidence for D1, which changed only documentation.
 
-Evidence in `$EVIDENCE/pa-d3.I8WpRwTZ/` includes reproduction notes, two offline graphs, 45 package rows, 112 package metadata and license hashes, object comparisons and draft contents. SHA256SUMS (17 entries) has digest `7b2c7365290ed0b91cf5bc774cfc6c16eea0a0b378becc593e9fb47b67caebd9`. Check distribution.sha256 (16 files) from the repository. Keep the D1 freeze intact. The D3 overlay replaces docs/DEPENDENCIES.md and adds eleven paths for 79 proposed source and 30 proposed binary entries. Both lists passed license link checks and four missing-file controls each. Resolve remaining non-license documentation links before staging.
+Evidence in `pa-d3` includes reproduction notes, two offline graphs, 45 package rows, 112 package metadata and license hashes, object comparisons and draft contents. SHA256SUMS (17 entries) has digest `7b2c7365290ed0b91cf5bc774cfc6c16eea0a0b378becc593e9fb47b67caebd9`. Check distribution.sha256 (16 files) from the repository. Keep the D1 freeze intact. The D3 overlay replaces docs/DEPENDENCIES.md and adds eleven paths for 79 proposed source and 30 proposed binary entries. Both lists passed license link checks and four missing-file controls each. Resolve remaining non-license documentation links before staging.
 
 The Jammy compiler contains a 23,626,700-byte archive at offset 384170, SHA-256 `a9886526e0ed9b7a65b227b5d45a8bbd3afd300db4d643178123e009c3f59e7f`. Of 337 objects, 335 match 19 Rust rlibs and two are named libkurumi. All 14 Jammy program samples define unwind symbols without a dynamic GCC requirement. All eight recorded Jammy startup and library input hashes matched. This does not provide an exact link map.
 
@@ -32,7 +32,7 @@ Before release, obtain qualified review of [outstanding conditions](LICENSE-INVE
 
 ## D4 unsigned builds
 
-Niri (@0xniri) accepted the technical D3 inventory without legal acceptance and authorized D4. Local evidence under `$EVIDENCE/pa-d4.4EcdN7P9/`. SHA256SUMS digest `c63208668cc2b376e350f2f5bdd522ffe3351ee3a75b82911a7ff1e62a7a08bf` (64 entries). Follow README.md for the nested manifests. Preserve the failed isolation probe, preflight corrections and superseded partial index. Neither release build required a retry.
+Niri (@0xniri) accepted the technical D3 inventory without legal acceptance and authorized D4. Local evidence under `pa-d4`. SHA256SUMS digest `c63208668cc2b376e350f2f5bdd522ffe3351ee3a75b82911a7ff1e62a7a08bf` (64 entries). Follow README.md for the nested manifests. Preserve the failed isolation probe, preflight corrections and superseded partial index. Neither release build required a retry.
 
 Two sequential Jammy rootless namespace builds used the pinned image filesystem read-only, network namespaces without routes, separate writable roots and private copies of the 45 locked packages. Used unshare and bubblewrap because the sandbox denied bubblewrap loopback setup. Both processes ran as 10001:10001 without capabilities and with no-new-privileges. No developer cache or shared generated files. The shared host kernel and pinned toolchain do not constitute independent physical hosts.
 
@@ -57,7 +57,7 @@ The first compiler map filter missed the unsuffixed output name. The second invo
 
 ## D5 archive review
 
-Niri (@0xniri) accepted D4 technically and authorized D5. Review locally in $EVIDENCE/pa-d5.M70JcXet/ using REVIEW.md. SHA256SUMS digest is `35ba54b7c94bc9974367c1b54a3dee2c19154b570fc8e8e5d592f8ae16db1738`. manifests.log records 228 successful entries across nine manifests including overlaps. These unsigned checks do not authenticate a release.
+Niri (@0xniri) accepted D4 technically and authorized D5. SHA256SUMS digest is `35ba54b7c94bc9974367c1b54a3dee2c19154b570fc8e8e5d592f8ae16db1738`. manifests.log records 228 successful entries across nine manifests including overlaps. These unsigned checks do not authenticate a release.
 
 inventory.log covers 79 files and 20 directories in source, 30 files and five directories in binary. Both match the D4 table and both build rows. Checked gzip header and stream boundaries, sorted ustar under one versioned root, zero padding, numeric 0/0, epoch 1797759911, 0755 directories and bin/kurumi, 0644 other files. Exact allowlists and content comparisons covered frozen inputs, 70 documentation conversions and 16 D3 license and notice files in each package. No traversal, duplicate entries, links, special files, extra files or matches for the tested path and credential patterns. Twenty synthetic rejection controls passed. Scanning cannot rule out every secret.
 

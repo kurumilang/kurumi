@@ -115,6 +115,7 @@ pub enum Op {
     FloatToInt(Local),
     MathUnary(MathFn, Local),
     MathBinary(MathFn, Local, Local),
+    ArrayNew(Vec<Local>),
     ListNew,
     ListLen(Local),
     ListGet(Local, Local),
@@ -245,9 +246,6 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
     for (i, &(id, _)) in declarations.iter().enumerate() {
         indices[id] = Some(i);
     }
-    for (i, &lid) in facts.lambdas.iter().enumerate() {
-        indices[lid] = Some(lambda_base + i);
-    }
     let mut entry = None;
     let mut async_entry = false;
     let mut extra_poll_fns: Vec<Function> = Vec::new();
@@ -263,25 +261,50 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
                 .iter()
                 .enumerate()
                 .map(|(i, spec)| (spec.fn_id, false, Some(i))),
-        );
+        )
+        .chain(facts.lambdas.iter().map(|&(id, spec)| (id, false, spec)));
     for (index, (id, top_level, mono_spec)) in instances.enumerate() {
-        let Syntax::Function {
-            is_async,
-            name,
-            params,
-            body,
-            ..
-        } = &ast.nodes[id].syntax
-        else {
-            return Err(invalid("expected function"));
+        let node = &ast.nodes[id];
+        let (is_async, name, params, body, is_closure) = match &node.syntax {
+            Syntax::Function {
+                is_async,
+                name,
+                params,
+                body,
+                ..
+            } => (is_async, name, params, body, false),
+            Syntax::Lambda {
+                is_async,
+                params,
+                body,
+                ..
+            } => (is_async, &node.span, params, body, true),
+            _ => return Err(invalid("expected function")),
         };
+        let arity = params.len() + usize::from(is_closure);
+        let captures = facts
+            .lambda_captures
+            .get(&id)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let old_indices: Vec<_> = captures.iter().map(|&cap| (cap, indices[cap])).collect();
         if top_level && &text[name.start..name.end] == "main" {
             entry = Some(index);
             async_entry = *is_async;
         }
-        let result = match mono_spec {
-            Some(i) => facts.mono_instances[i].result_type,
-            None => facts.types[id].ok_or_else(|| invalid("missing function type"))?,
+        let result = if is_closure {
+            let ty = mono_spec
+                .and_then(|i| facts.mono_instances[i].body_types[id])
+                .or(facts.types[id]);
+            let Some(Type::Fn(sig)) = ty else {
+                return Err(invalid("missing closure signature"));
+            };
+            facts.layouts[sig].fields[0].ty
+        } else {
+            match mono_spec {
+                Some(i) => facts.mono_instances[i].result_type,
+                None => facts.types[id].ok_or_else(|| invalid("missing function type"))?,
+            }
         };
         if *is_async {
             let Type::Task(task_layout_idx) = result else {
@@ -317,7 +340,11 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
             };
             let task_local = pb.local(result); // local 0: Task<R>
             let mut param_tys = Vec::with_capacity(params.len());
-            let mut param_locals = Vec::with_capacity(params.len());
+            let mut param_locals = Vec::with_capacity(arity);
+            if is_closure {
+                param_tys.push(Type::Str);
+                param_locals.push((pb.local(Type::Str), Type::Str));
+            }
             for &param in params {
                 let pty = pb.ty(param).map_err(invalid)?;
                 param_tys.push(pty);
@@ -349,7 +376,13 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
                 p_s_off += w[0];
                 p_m_off += w[1];
             }
+            if is_closure {
+                pb.load_captures(captures, 1, *name).map_err(invalid)?;
+            }
             let fallthrough = pb.statements(*body);
+            for (cap, old) in old_indices {
+                pb.indices[cap] = old;
+            }
             if pb.cleanup_words > MAX_BRANCH_CLEARS {
                 return Err(CLEAR_LIMIT);
             }
@@ -484,7 +517,7 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
 
             // Build the constructor function `f(params...) -> Task<R>`.
             let mut ctor_locals = param_tys;
-            let ctor_args: Vec<Local> = (0..params.len()).collect();
+            let ctor_args: Vec<Local> = (0..arity).collect();
             let ctor_dest = ctor_locals.len();
             ctor_locals.push(result);
             let mut ctor_block = Block::default();
@@ -502,9 +535,9 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
             });
             ctor_block.exit = Some(Exit::Return(Some(ctor_dest)));
             functions.push(Function {
-                is_closure: false,
+                is_closure,
                 is_async_poll: false,
-                arity: params.len(),
+                arity,
                 result,
                 locals: ctor_locals,
                 blocks: vec![ctor_block],
@@ -526,14 +559,17 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
             async_propagate_slot: None,
             async_resumes: Vec::new(),
             function: Function {
-                is_closure: false,
+                is_closure,
                 is_async_poll: false,
-                arity: params.len(),
+                arity,
                 result,
                 locals: Vec::new(),
                 blocks: vec![Block::default()],
             },
         };
+        if is_closure {
+            b.local(Type::Str);
+        }
         for &param in params {
             let slot = b.local(b.ty(param).map_err(invalid)?);
             b.indices[param] = Some(slot);
@@ -543,84 +579,12 @@ fn build(analysis: &Analysis<'_>) -> Result<Program, CompileError> {
         if matches!(result, Type::Result(_)) {
             b.local(result);
         }
-        let fallthrough = b.statements(*body);
-        if b.cleanup_words > MAX_BRANCH_CLEARS {
-            return Err(CLEAR_LIMIT);
-        }
-        if fallthrough.map_err(invalid)? {
-            b.end(Exit::Return(None));
-        }
-        functions.push(b.function);
-    }
-    for &lid in &facts.lambdas {
-        let Syntax::Lambda { params, body, .. } = &ast.nodes[lid].syntax else {
-            return Err(invalid("expected lambda"));
-        };
-        let Some(Type::Fn(sig_idx)) = facts.types[lid] else {
-            return Err(invalid("missing lambda function type"));
-        };
-        let result = facts.layouts[sig_idx].fields[0].ty;
-        let captures = facts
-            .lambda_captures
-            .get(&lid)
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-        let saved_cap_indices: Vec<(NodeId, Option<usize>)> =
-            captures.iter().map(|&c| (c, indices[c])).collect();
-        let mut b = Builder {
-            text,
-            ast,
-            facts,
-            indices: &mut indices,
-            pending: Vec::new(),
-            loops: Vec::new(),
-            cleanup_words: 0,
-            current: 0,
-            mono_base,
-            mono_spec: None,
-            async_result: None,
-            async_propagate_slot: None,
-            async_resumes: Vec::new(),
-            function: Function {
-                is_closure: true,
-                is_async_poll: false,
-                arity: params.len() + 1,
-                result,
-                locals: Vec::new(),
-                blocks: vec![Block::default()],
-            },
-        };
-        // Local 0 is the GC-managed closure environment pointer (null for non-capturing lambdas).
-        let env_local = b.local(Type::Str);
-        for &param in params {
-            let slot = b.local(b.ty(param).map_err(invalid)?);
-            b.indices[param] = Some(slot);
-        }
-        if matches!(result, Type::Result(_)) {
-            b.local(result);
-        }
-        let mut scalar_off = 0usize;
-        let mut managed_off = 0usize;
-        for &cap_decl in captures {
-            let cap_ty = b.ty(cap_decl).map_err(invalid)?;
-            let cap_slot = b.local(cap_ty);
-            b.indices[cap_decl] = Some(cap_slot);
-            b.emit(
-                cap_slot,
-                Op::ClosureLoad {
-                    env: env_local,
-                    scalar_off,
-                    managed_off,
-                },
-                ast.nodes[lid].span,
-            );
-            let w = cap_ty.width(&facts.layouts);
-            scalar_off += w[0];
-            managed_off += w[1];
+        if is_closure {
+            b.load_captures(captures, 0, *name).map_err(invalid)?;
         }
         let fallthrough = b.statements(*body);
-        for (c, old) in saved_cap_indices {
-            b.indices[c] = old;
+        for (cap, old) in old_indices {
+            b.indices[cap] = old;
         }
         if b.cleanup_words > MAX_BRANCH_CLEARS {
             return Err(CLEAR_LIMIT);
@@ -669,6 +633,75 @@ struct Builder<'a> {
 }
 
 impl Builder<'_> {
+    fn cell_type(&self, decl: NodeId) -> Option<Type> {
+        self.facts
+            .capture_cells
+            .get(&(decl, self.mono_spec))
+            .copied()
+    }
+
+    fn load_captures(
+        &mut self,
+        captures: &[NodeId],
+        env: Local,
+        span: Span,
+    ) -> Result<(), &'static str> {
+        let mut scalar_off = 0;
+        let mut managed_off = 0;
+        for &decl in captures {
+            let ty = self.cell_type(decl).unwrap_or(self.ty(decl)?);
+            let slot = self.local(ty);
+            self.indices[decl] = Some(slot);
+            self.emit(
+                slot,
+                Op::ClosureLoad {
+                    env,
+                    scalar_off,
+                    managed_off,
+                },
+                span,
+            );
+            let [s, m] = ty.width(&self.facts.layouts);
+            scalar_off += s;
+            managed_off += m;
+        }
+        Ok(())
+    }
+
+    fn bind_local(&mut self, decl: NodeId, value: Local) {
+        self.indices[decl] = Some(if let Some(ty) = self.cell_type(decl) {
+            let cell = self.local(ty);
+            self.emit(cell, Op::ArrayNew(vec![value]), self.ast.nodes[decl].span);
+            cell
+        } else {
+            value
+        });
+    }
+
+    fn cell_for_use(&self, id: NodeId) -> Option<Local> {
+        let Symbol::Declaration(decl) = self.facts.resolutions[id]? else {
+            return None;
+        };
+        self.cell_type(decl)?;
+        self.indices[decl]
+    }
+
+    fn read_binding(&mut self, id: NodeId) -> Result<Local, &'static str> {
+        let slot = self.resolve(id)?;
+        if let Some(cell) = self.cell_for_use(id) {
+            let Type::Array(layout, 1) = self.function.locals[cell] else {
+                return Err("invalid capture cell");
+            };
+            let span = self.ast.nodes[id].span;
+            let zero = self.local(Type::Int);
+            self.emit(zero, Op::Int(0), span);
+            let value = self.local(self.facts.layouts[layout].fields[0].ty);
+            self.emit(value, Op::ListGet(cell, zero), span);
+            return Ok(value);
+        }
+        Ok(self.snapshot(id, slot))
+    }
+
     fn ty(&self, id: NodeId) -> Result<Type, &'static str> {
         if let Some(spec) = self.mono_spec
             && let Some(&Some(t)) = self.facts.mono_instances[spec].body_types.get(id)
@@ -783,7 +816,7 @@ impl Builder<'_> {
                     };
                     let slot = self.local(self.ty(s)?);
                     self.emit(slot, Op::Copy(src), node.span);
-                    self.indices[s] = Some(slot);
+                    self.bind_local(s, slot);
                 }
                 Syntax::TupleDestructure {
                     bindings, value, ..
@@ -794,11 +827,15 @@ impl Builder<'_> {
                     for (idx, &bid) in bindings.iter().enumerate() {
                         let slot = self.local(self.ty(bid)?);
                         self.emit(slot, Op::Project(src, idx), ast.nodes[bid].span);
-                        self.indices[bid] = Some(slot);
+                        self.bind_local(bid, slot);
                     }
                 }
                 Syntax::Assignment { op, value, .. } => {
-                    let dest = self.resolve(s)?;
+                    let dest = if self.cell_for_use(s).is_some() {
+                        self.read_binding(s)?
+                    } else {
+                        self.resolve(s)?
+                    };
                     let lhs = if op.kind != Kind::Assign {
                         self.snapshot(s, dest)
                     } else {
@@ -829,6 +866,12 @@ impl Builder<'_> {
                         }
                     };
                     self.emit(dest, operation, op.span);
+                    if let Some(cell) = self.cell_for_use(s) {
+                        let zero = self.local(Type::Int);
+                        self.emit(zero, Op::Int(0), op.span);
+                        let unit = self.local(Type::Unit);
+                        self.emit(unit, Op::ListSet(cell, zero, dest), op.span);
+                    }
                 }
                 Syntax::UnitStatement(call) => {
                     if self.expr(*call)?.is_none() {
@@ -1042,7 +1085,7 @@ impl Builder<'_> {
                     self.current = exit;
                 }
                 Syntax::IndexAssign { index, value, .. } => {
-                    let list_local = self.resolve(s)?;
+                    let list_local = self.read_binding(s)?;
                     let mark = self.pending.len();
                     self.retain(list_local);
                     let Some(idx_val) = self.expr(*index)? else {
@@ -1375,7 +1418,87 @@ impl Builder<'_> {
     }
 
     // None means that all paths already returned. Do not allocate a dummy local.
+    fn lower_await(
+        &mut self,
+        id: NodeId,
+        child: Local,
+        span: Span,
+        mark: usize,
+    ) -> Result<Option<Local>, &'static str> {
+        let child_ty = self.function.locals[child];
+        let inner_ty = self.ty(id)?;
+        let dest = self.local(inner_ty);
+        let state_id = self.async_resumes.len() + 1;
+
+        // Fast path: poll child once inline.
+        let st = self.local(Type::Int);
+        self.emit(st, Op::TaskPollChild(child), span);
+        let one = self.local(Type::Int);
+        self.emit(one, Op::Int(1), span);
+        let is_ready = self.local(Type::Bool);
+        self.emit(is_ready, Op::Binary(Kind::Eq, st, one), span);
+        let bb_ready = self.new_block();
+        let bb_not_ready = self.new_block();
+        let bb_after = self.new_block();
+        self.end(Exit::Branch(is_ready, bb_ready, bb_not_ready));
+
+        self.current = bb_ready;
+        self.emit(dest, Op::TaskTakeResult(child), span);
+        self.end(Exit::Jump(bb_after));
+
+        self.current = bb_not_ready;
+        let two = self.local(Type::Int);
+        self.emit(two, Op::Int(2), span);
+        let is_cancel = self.local(Type::Bool);
+        self.emit(is_cancel, Op::Binary(Kind::Eq, st, two), span);
+        let bb_cancel = self.new_block();
+        let bb_suspend = self.new_block();
+        self.end(Exit::Branch(is_cancel, bb_cancel, bb_suspend));
+
+        self.current = bb_cancel;
+        let cmsg = self.local(Type::Str);
+        self.emit(
+            cmsg,
+            Op::Str("awaited task was cancelled".to_string()),
+            span,
+        );
+        self.end(Exit::Fail(cmsg, span));
+
+        self.current = bb_suspend;
+        let u = self.local(Type::Unit);
+        self.emit(
+            u,
+            Op::TaskSave {
+                task: 0,
+                state: state_id,
+                child,
+                locals: Vec::new(),
+            },
+            span,
+        );
+        let zero = self.local(Type::Int);
+        self.emit(zero, Op::Int(0), span);
+        self.end(Exit::Return(Some(zero)));
+
+        let bb_resume = self.new_block();
+        self.async_resumes
+            .push((state_id, bb_resume, dest, child_ty, bb_after, span));
+        self.current = bb_after;
+        self.pending.truncate(mark);
+        Ok(Some(dest))
+    }
+
     fn expr(&mut self, id: NodeId) -> Result<Option<Local>, &'static str> {
+        // Recursive control flow must not retain a full value-lowering frame
+        // for every arm on the path to a leaf expression.
+        match &self.ast.nodes[id].syntax {
+            Syntax::Match { input, arms } => self.match_expr(id, *input, arms),
+            Syntax::Group(inner) => self.expr(*inner),
+            _ => self.value_expr(id),
+        }
+    }
+
+    fn value_expr(&mut self, id: NodeId) -> Result<Option<Local>, &'static str> {
         let mark = self.pending.len();
         macro_rules! operand {
             ($child:expr) => {
@@ -1445,67 +1568,7 @@ impl Builder<'_> {
             }
             Syntax::Await(operand) => {
                 let child = operand!(*operand);
-                let child_ty = self.function.locals[child];
-                let inner_ty = self.ty(id)?;
-                let dest = self.local(inner_ty);
-                let state_id = self.async_resumes.len() + 1;
-
-                // Fast path: poll child once inline.
-                let st = self.local(Type::Int);
-                self.emit(st, Op::TaskPollChild(child), span);
-                let one = self.local(Type::Int);
-                self.emit(one, Op::Int(1), span);
-                let is_ready = self.local(Type::Bool);
-                self.emit(is_ready, Op::Binary(Kind::Eq, st, one), span);
-                let bb_ready = self.new_block();
-                let bb_not_ready = self.new_block();
-                let bb_after = self.new_block();
-                self.end(Exit::Branch(is_ready, bb_ready, bb_not_ready));
-
-                self.current = bb_ready;
-                self.emit(dest, Op::TaskTakeResult(child), span);
-                self.end(Exit::Jump(bb_after));
-
-                self.current = bb_not_ready;
-                let two = self.local(Type::Int);
-                self.emit(two, Op::Int(2), span);
-                let is_cancel = self.local(Type::Bool);
-                self.emit(is_cancel, Op::Binary(Kind::Eq, st, two), span);
-                let bb_cancel = self.new_block();
-                let bb_suspend = self.new_block();
-                self.end(Exit::Branch(is_cancel, bb_cancel, bb_suspend));
-
-                self.current = bb_cancel;
-                let cmsg = self.local(Type::Str);
-                self.emit(
-                    cmsg,
-                    Op::Str("awaited task was cancelled".to_string()),
-                    span,
-                );
-                self.end(Exit::Fail(cmsg, span));
-
-                self.current = bb_suspend;
-                let u = self.local(Type::Unit);
-                self.emit(
-                    u,
-                    Op::TaskSave {
-                        task: 0,
-                        state: state_id,
-                        child,
-                        locals: Vec::new(),
-                    },
-                    span,
-                );
-                let zero = self.local(Type::Int);
-                self.emit(zero, Op::Int(0), span);
-                self.end(Exit::Return(Some(zero)));
-
-                let bb_resume = self.new_block();
-                self.async_resumes
-                    .push((state_id, bb_resume, dest, child_ty, bb_after, span));
-                self.current = bb_after;
-                self.pending.truncate(mark);
-                return Ok(Some(dest));
+                return self.lower_await(id, child, span, mark);
             }
             Syntax::Call { args, .. }
                 if matches!(
@@ -1518,7 +1581,6 @@ impl Builder<'_> {
                     payload: operand!(args[0]),
                 }
             }
-            Syntax::Match { input, arms } => return self.match_expr(id, *input, arms),
             Syntax::Name if self.facts.resolutions[id] == Some(Symbol::NoneConstructor) => {
                 Op::Option(None)
             }
@@ -1551,12 +1613,17 @@ impl Builder<'_> {
                         crate::semantic::ConstValue::Str(s) => Op::Str(s.clone()),
                     }
                 } else {
-                    return Ok(Some(self.snapshot(id, self.resolve(id)?)));
+                    return Ok(Some(self.read_binding(id)?));
                 }
             }
-            Syntax::Group(inner) => return self.expr(*inner),
             Syntax::Lambda { .. } => {
-                let fn_idx = self.indices[id].ok_or("missing lambda function index")?;
+                let fn_idx = self.mono_base
+                    + self.facts.mono_instances.len()
+                    + self
+                        .facts
+                        .lambda_indices
+                        .get(&(id, self.mono_spec))
+                        .ok_or("missing lambda function index")?;
                 let captures = self
                     .facts
                     .lambda_captures
@@ -1609,6 +1676,10 @@ impl Builder<'_> {
                 }
                 self.pending.truncate(mark);
                 let list_local = self.local(list_ty);
+                if matches!(list_ty, Type::Array(..)) {
+                    self.emit(list_local, Op::ArrayNew(values), span);
+                    return Ok(Some(list_local));
+                }
                 self.emit(list_local, Op::ListNew, span);
                 for v in values {
                     let u = self.local(Type::Unit);
@@ -1686,7 +1757,7 @@ impl Builder<'_> {
                             "is_done" => Op::TaskIsDone(recv),
                             _ => return Err("unknown Task method"),
                         },
-                        Type::List(_) => match method {
+                        Type::List(_) | Type::Array(..) => match method {
                             "push" => Op::ListPush(recv, values[0]),
                             "pop" => Op::ListPop(recv),
                             "insert" => Op::ListInsert(recv, values[0], values[1]),
@@ -2053,7 +2124,7 @@ impl Builder<'_> {
                                 Syntax::Function { .. }
                             ) =>
                         {
-                            let callee = self.snapshot(id, self.resolve(id)?);
+                            let callee = self.read_binding(id)?;
                             self.retain(callee);
                             Op::CallIndirect(callee, values)
                         }
@@ -2585,6 +2656,17 @@ impl Function {
                     {
                         Type::Float
                     }
+                    Op::ArrayNew(values) => {
+                        let Some(&Type::Array(i, n)) = self.locals.get(inst.dest) else {
+                            return Err("invalid Array destination");
+                        };
+                        if n != values.len()
+                            || values.iter().any(|&v| ty(v) != Ok(layouts[i].fields[0].ty))
+                        {
+                            return Err("invalid Array initializer");
+                        }
+                        Type::Array(i, n)
+                    }
                     Op::ListNew => {
                         let Some(&Type::List(i)) = self.locals.get(inst.dest) else {
                             return Err("invalid ListNew destination");
@@ -2641,16 +2723,23 @@ impl Function {
                         }
                         _ => return Err("invalid MapKeys operand"),
                     },
-                    Op::ListLen(x) if matches!(ty(*x)?, Type::List(_)) => Type::Int,
+                    Op::ListLen(x) if matches!(ty(*x)?, Type::List(_) | Type::Array(..)) => {
+                        Type::Int
+                    }
                     Op::ListClear(x) if matches!(ty(*x)?, Type::List(_)) => Type::Unit,
+                    Op::ListRemove(x, _) | Op::ListInsert(x, _, _)
+                        if matches!(ty(*x)?, Type::Array(..)) =>
+                    {
+                        return Err("cannot resize Array");
+                    }
                     Op::ListGet(x, idx) | Op::ListRemove(x, idx) if ty(*idx)? == Type::Int => {
-                        let Type::List(i) = ty(*x)? else {
+                        let (Type::List(i) | Type::Array(i, _)) = ty(*x)? else {
                             return Err("invalid List operand");
                         };
                         layouts[i].fields[0].ty
                     }
                     Op::ListGetOpt(x, idx) if ty(*idx)? == Type::Int => {
-                        let Type::List(i) = ty(*x)? else {
+                        let (Type::List(i) | Type::Array(i, _)) = ty(*x)? else {
                             return Err("invalid List operand");
                         };
                         let Some(&Type::Option(opt)) = self.locals.get(inst.dest) else {
@@ -2676,7 +2765,7 @@ impl Function {
                     Op::ListSet(x, idx, val) | Op::ListInsert(x, idx, val)
                         if ty(*idx)? == Type::Int =>
                     {
-                        let Type::List(i) = ty(*x)? else {
+                        let (Type::List(i) | Type::Array(i, _)) = ty(*x)? else {
                             return Err("invalid List operand");
                         };
                         if ty(*val)? != layouts[i].fields[0].ty {
@@ -2694,7 +2783,7 @@ impl Function {
                         Type::Unit
                     }
                     Op::ListContains(x, val) => {
-                        let Type::List(i) = ty(*x)? else {
+                        let (Type::List(i) | Type::Array(i, _)) = ty(*x)? else {
                             return Err("invalid List operand");
                         };
                         if ty(*val)? != layouts[i].fields[0].ty {
@@ -2703,7 +2792,7 @@ impl Function {
                         Type::Bool
                     }
                     Op::ListJoin(x, sep) if ty(*sep)? == Type::Str => {
-                        let Type::List(i) = ty(*x)? else {
+                        let (Type::List(i) | Type::Array(i, _)) = ty(*x)? else {
                             return Err("invalid List operand");
                         };
                         if layouts[i].fields[0].ty != Type::Str {
@@ -3321,7 +3410,7 @@ impl Instruction {
                 visit(*x);
                 visit(self.dest);
             }
-            Op::Construct(values) => values.iter().copied().for_each(visit),
+            Op::Construct(values) | Op::ArrayNew(values) => values.iter().copied().for_each(visit),
             Op::TaskNew { args, .. } => args.iter().copied().for_each(visit),
             Op::TaskState(x)
             | Op::TaskLoadLocal { task: x, .. }
@@ -3429,6 +3518,7 @@ impl Instruction {
             | Op::ParseFloat(_)
             | Op::FloatToInt(_)
             | Op::ListNew
+            | Op::ArrayNew(_)
             | Op::ListPush(_, _)
             | Op::ListInsert(_, _, _)
             | Op::ListJoin(_, _)

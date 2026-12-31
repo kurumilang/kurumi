@@ -122,3 +122,71 @@ int32_t kr_main_v1(struct Context *ctx, void *out) {
     assert!(run.status.success(), "{run:?}");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn async_leaf_tasks_register_and_complete_on_scheduler_turns() {
+    let dir =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("async-leaf-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("support.c"), kurumi_native::SUPPORT).unwrap();
+    fs::write(dir.join("libkurumi.a"), kurumi_native::RUNTIME).unwrap();
+    fs::write(
+        dir.join("test.c"),
+        r#"
+#include "support.c"
+#include <assert.h>
+
+static struct { struct Frame hdr; void *roots[3]; } f;
+static const uint64_t empty[7] = {0};
+static void *leaf_timer, *leaf_yield;
+static int root_started;
+
+static int32_t root_poll(struct Context *ctx, void *task, int64_t *status) {
+    if (!root_started) {
+        root_started = 1;
+        assert(!kr_task_sleep_v1(ctx, &f.hdr, 1, 5, 0));
+        leaf_timer = f.roots[1];
+        assert(!kr_task_yield_v1(ctx, &f.hdr, 2, 0));
+        leaf_yield = f.roots[2];
+        assert(kr_task_state_v1(leaf_timer) == 0);
+        assert(kr_task_state_v1(leaf_yield) == 0);
+        assert(kr_active_sched_len == 2);
+        void **items = kr_obj_ptrs(kr_frame_slots(kr_active_sched_frame)[1]);
+        assert(items[0] == leaf_timer && items[1] == leaf_yield);
+        *status = 0;
+        return 0;
+    }
+    if (kr_task_state_v1(leaf_timer) == -2 && kr_task_state_v1(leaf_yield) == -2) {
+        *status = 1;
+        return kr_task_complete_v1(task, NULL, 0, NULL, 0);
+    }
+    *status = 0;
+    return 0;
+}
+
+int32_t kr_main_v1(struct Context *ctx, void *out) {
+    (void)out;
+    alarm(10);
+    assert(!kr_enter_v1(ctx, &f.hdr, 3));
+    assert(!kr_task_new_v1(ctx, &f.hdr, 0, (uintptr_t)root_poll, empty, NULL, NULL));
+    assert(!kr_task_block_on_v1(ctx, f.roots[0]));
+    assert(kr_task_state_v1(f.roots[0]) == -2);
+    assert(kr_task_state_v1(leaf_timer) == -2);
+    assert(kr_task_state_v1(leaf_yield) == -2);
+    assert(!kr_active_sched_frame && kr_active_sched_len == 0 &&
+           kr_active_sched_cursor == 0);
+    return kr_leave_v1(ctx, &f.hdr);
+}
+"#,
+    )
+    .unwrap();
+    let build = Command::new("/usr/bin/cc")
+        .args(["-O2", "test.c", "libkurumi.a", "-lm", "-o", "app"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let run = Command::new(dir.join("app")).env_clear().output().unwrap();
+    assert!(run.status.success(), "{run:?}");
+    fs::remove_dir_all(dir).unwrap();
+}

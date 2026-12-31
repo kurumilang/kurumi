@@ -49,6 +49,15 @@ pub enum Syntax {
         type_params: Vec<Span>,
         variants: Vec<(Span, Vec<NodeId>)>,
     },
+    Protocol {
+        name: Span,
+        requirements: Vec<NodeId>,
+    },
+    Requirement {
+        name: Span,
+        params: Vec<NodeId>,
+        result: Option<NodeId>,
+    },
     Impl {
         target: Span,
         methods: Vec<NodeId>,
@@ -89,6 +98,7 @@ pub enum Syntax {
         ty: Option<NodeId>,
     },
     Lambda {
+        is_async: bool,
         params: Vec<NodeId>,
         result: Option<NodeId>,
         body: NodeId,
@@ -122,6 +132,7 @@ pub enum Syntax {
         is_async: bool,
         name: Span,
         type_params: Vec<Span>,
+        bounds: Vec<(usize, Span)>,
         params: Vec<NodeId>,
         result: Option<NodeId>,
         body: NodeId,
@@ -268,7 +279,10 @@ pub(crate) fn parse(text: &str, tokens: &mut [Token], ast: &mut Ast, reports: &m
     while !p.at(Eof) && !p.reports.stopped() {
         let start = p.token().span.start;
         let public = p.eat(Pub);
-        let item = if matches!(p.token().kind, Async | Fn | Struct | Enum | Impl | Const) {
+        let item = if matches!(
+            p.token().kind,
+            Async | Fn | Struct | Enum | Impl | Protocol | Const
+        ) {
             let is_async = p.eat(Async);
             if is_async {
                 if !p.at(Fn) {
@@ -287,6 +301,8 @@ pub(crate) fn parse(text: &str, tokens: &mut [Token], ast: &mut Ast, reports: &m
                 }
                 if kind == Fn {
                     p.function(start, false)
+                } else if kind == Protocol {
+                    p.protocol(start)
                 } else if kind == Struct {
                     p.structure(start)
                 } else if kind == Enum {
@@ -397,7 +413,7 @@ impl Parser<'_> {
         };
         if matches!(
             self.token().kind,
-            RBrace | Struct | Enum | Impl | Const | Pub | Eof
+            RBrace | Struct | Enum | Impl | Protocol | Const | Pub | Eof
         ) || is_fn_decl(self.pos)
         {
             return true;
@@ -407,7 +423,9 @@ impl Parser<'_> {
         }
         let i = self.after_lines();
         match self.tokens[i].kind {
-            Let | Var | If | Return | Struct | Enum | Impl | Const | RBrace | Eof => true,
+            Let | Var | If | Return | Struct | Enum | Impl | Protocol | Const | RBrace | Eof => {
+                true
+            }
             Fn => is_fn_decl(i),
             Ident => matches!(self.tokens[i.saturating_add(1)].kind, Assign | AddAssign),
             _ => false,
@@ -501,13 +519,57 @@ impl Parser<'_> {
         self.node(start, Syntax::Const { name, ty, value }, h)
     }
 
+    fn protocol(&mut self, start: usize) -> Parsed<NodeId> {
+        let name = self.need(Ident, "expected protocol name")?;
+        self.need(LBrace, "expected '{' after protocol name")?;
+        let mut requirements = Vec::new();
+        self.lines();
+        while !self.eat(RBrace) {
+            let at = self.need(Fn, "expected method signature")?.start;
+            let name = self.need(Ident, "expected method name")?;
+            let params = self.list(Context::Params, 0)?;
+            let result = if self.eat(Arrow) {
+                self.continuation();
+                Some(self.ty()?)
+            } else {
+                None
+            };
+            requirements.push(self.node(
+                at,
+                Syntax::Requirement {
+                    name,
+                    params,
+                    result,
+                },
+                0,
+            )?);
+            if !self.at(Nl) && !self.at(RBrace) {
+                return self.unexpected("expected newline after method signature");
+            }
+            self.lines();
+        }
+        self.node(start, Syntax::Protocol { name, requirements }, 0)
+    }
+
     fn function(&mut self, start: usize, is_async: bool) -> Parsed<NodeId> {
         let name = self.need(Ident, "expected function name")?;
         let mut type_params = Vec::new();
+        let mut bounds = Vec::new();
         if self.eat(Lt) {
             self.lines();
             while !self.at(Gt) && !self.at(Eof) {
                 type_params.push(self.need(Ident, "expected type parameter name")?);
+                if self.eat(Colon) {
+                    loop {
+                        bounds.push((
+                            type_params.len() - 1,
+                            self.need(Ident, "expected protocol after bound")?,
+                        ));
+                        if !self.eat(Plus) {
+                            break;
+                        }
+                    }
+                }
                 self.lines();
                 if !self.eat(Comma) {
                     break;
@@ -530,6 +592,7 @@ impl Parser<'_> {
                 is_async,
                 name,
                 type_params,
+                bounds,
                 params,
                 result,
                 body,
@@ -764,7 +827,15 @@ impl Parser<'_> {
             let mut args = Vec::new();
             if !matches!(self.token().kind, Gt | Ge) {
                 loop {
-                    let arg = self.type_at(nested)?;
+                    let arg = if self.at(Integer)
+                        && &self.text[span.start..span.end] == "Array"
+                        && args.len() == 1
+                    {
+                        let n = self.bump().span;
+                        self.node(n.start, Syntax::Integer, 0)?
+                    } else {
+                        self.type_at(nested)?
+                    };
                     height = height.max(self.ast.nodes[arg].height);
                     args.push(arg);
                     if !self.eat(Comma) {
@@ -1319,7 +1390,7 @@ impl Parser<'_> {
                     }
                     paren -= 1;
                 }
-                Ident | Type | Comma | Question => {}
+                Ident | Type | Integer | Comma | Question => {}
                 _ => return false,
             }
             i += 1;
@@ -1370,7 +1441,9 @@ impl Parser<'_> {
         )
     }
     fn lambda_expr(&mut self, depth: usize) -> Parsed<NodeId> {
-        let start = self.bump().span.start;
+        let start = self.token().span.start;
+        let is_async = self.eat(Async);
+        self.need(Fn, "expected 'fn' in anonymous function")?;
         let nested = self.deeper(depth)?;
         self.need(LParen, "expected '(' after 'fn' in anonymous function")?;
         let mut params = Vec::new();
@@ -1416,6 +1489,7 @@ impl Parser<'_> {
         self.node(
             start,
             Syntax::Lambda {
+                is_async,
                 params,
                 result,
                 body,
@@ -1704,6 +1778,7 @@ impl Parser<'_> {
         let mut left = match t.kind {
             Match => self.match_expr(depth)?,
             If => self.if_expr(depth)?,
+            Async => self.lambda_expr(depth)?,
             Fn if self
                 .tokens
                 .get(self.pos + 1)

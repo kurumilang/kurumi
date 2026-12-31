@@ -3136,7 +3136,7 @@ fn discord_sdk_package_callbacks_builders_and_stateful_components() {
 }
 
 #[test]
-fn capturing_closures_escaping_nested_gc_and_mutable_rejection() {
+fn capturing_closures_escaping_nested_gc_and_immutable_rejection() {
     let p = Project::new("capturing-closures");
     let source = r#"fn plain_handler(arg: str) -> str {
     return f"plain:{arg}"
@@ -3205,10 +3205,11 @@ fn main() {
     );
     p.compare(source, 0, expected.as_bytes(), "");
 
-    // Negative test: capturing mutable `var` variable must be rejected with K1005.
+    // Captures cannot turn immutable bindings into mutable ones.
     let bad = r#"fn main() {
-    var count = 0
+    let count = 0
     let f = fn() -> int {
+        count += 1
         return count
     }
     print(f())
@@ -3216,7 +3217,10 @@ fn main() {
 "#;
     fs::write(p.0.join("bad_mut_cap.krm"), bad).unwrap();
     let check = p.cli(&["check", "bad_mut_cap.krm"]);
-    assert!(!check.status.success(), "expected mutable capture error");
+    assert!(
+        !check.status.success(),
+        "expected immutable assignment error"
+    );
     assert!(
         String::from_utf8_lossy(&check.stderr).contains("K1005"),
         "{check:?}"
@@ -4541,6 +4545,32 @@ async fn main() {
 }
 
 #[test]
+fn native_async_leaf_tasks_progress_and_complete_when_unawaited() {
+    let p = Project::new("async-leaf");
+    p.compare(
+        r#"import std.task.sleep
+import std.task.yield_now
+
+async fn main() {
+    let timer = sleep(10)
+    let yielder = yield_now()
+    print(f"{timer.is_done()}:{yielder.is_done()}")
+    await sleep(40)
+    print(f"{timer.is_done()}:{yielder.is_done()}")
+    await timer
+    await yielder
+    let cancelled = sleep(1000)
+    print(f"{cancelled.cancel()}:{cancelled.is_done()}")
+    print("awaited")
+}
+"#,
+        0,
+        b"false:false\ntrue:true\ntrue:true\nawaited\n",
+        "",
+    );
+}
+
+#[test]
 fn generic_async_preserves_specialized_frames_and_caller_context() {
     let p = Project::new("generic-async");
     p.compare(
@@ -4665,4 +4695,216 @@ fn main() {
             "{out:?}"
         );
     }
+}
+
+#[test]
+fn generic_nominal_results_inference_and_interpolation() {
+    let p = Project::new("generic-nominal");
+    p.compare(
+        r#"struct Envelope<T> { payload: Box<T> }
+struct Box<T> { value: T }
+enum Outcome<T> { Value(T), Missing }
+
+fn wrap<T>(v: T) -> Box<T> {
+    return Box(value: v)
+}
+
+fn label<T>(box: Box<T>, pair: (T, str)) -> str {
+    let (first, suffix) = pair
+    return f"{box.value}:{first}:{suffix}"
+}
+
+fn unwrap<T>(box: Envelope<T>) -> T {
+    return box.payload.value
+}
+
+fn absent<T>() -> Option<T> {
+    return None
+}
+
+fn extract<T>(x: Outcome<T>, fallback: T) -> T {
+    return match x {
+        Outcome.Value(value) => value,
+        Outcome.Missing => fallback,
+    }
+}
+
+fn main() {
+    let n = wrap(42)
+    let s = wrap("text")
+    print(label(n, (7, "int")))
+    print(label(s, ("value", "str")))
+    let nested: Envelope<str> = Envelope(payload: s)
+    print(unwrap(nested))
+    let empty: Option<int> = absent()
+    print(unwrap_or(empty, 8))
+    let e: Outcome<str> = Outcome.Value("yes")
+    print(extract(e, "no"))
+}
+"#,
+        0,
+        b"42:7:int\ntext:value:str\ntext\n8\nyes\n",
+        "",
+    );
+}
+
+#[test]
+fn structural_protocols_check_even_unused_requirements() {
+    let p = Project::new("protocols");
+    let src = r#"trait Named {
+    fn label(self, prefix: str) -> str
+}
+protocol Rated {
+    fn score(self) -> int
+}
+struct Item { name: str }
+impl Item {
+    fn label(self, prefix: str) -> str { return f"{prefix}:{self.name}" }
+    fn score(self) -> int { return 7 }
+}
+fn describe<T: Named + Rated>(item: T) -> str {
+    return item.label("item")
+}
+fn main() {
+    print(describe(Item(name: "tea")))
+}
+"#;
+    p.compare(src, 0, b"item:tea\n", "");
+    fs::write(p.0.join("protocol.krm"), src).unwrap();
+    assert!(p.cli(&["fmt", "protocol.krm"]).status.success());
+    assert!(p.cli(&["check", "protocol.krm"]).status.success());
+    for bad in [
+        "fn other(self) -> int { return 7 }",
+        "fn score(self) -> str { return \"7\" }",
+        "fn score() -> int { return 7 }",
+    ] {
+        fs::write(
+            p.0.join("invalid.krm"),
+            src.replace("fn score(self) -> int { return 7 }", bad),
+        )
+        .unwrap();
+        let out = p.cli(&["check", "invalid.krm"]);
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("Rated"),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
+fn fixed_arrays_check_length_preserve_gc_and_reject_resize() {
+    let p = Project::new("fixed-arrays");
+    let source = r#"fn first<T>(items: Array<T, 2>) -> T {
+    return items[0]
+}
+
+fn words() -> Array<str, 2> {
+    return ["a", "b"]
+}
+
+fn main() {
+    var items = words()
+    items[0] = "hello"
+    print(first([4, 5]))
+    print(first(items))
+    print(items.join(":"))
+    print(unwrap_or(items.get(2), "missing"))
+    let empty: Array<int, 0> = []
+    print(empty.is_empty())
+    let pairs: Array<(int, str), 2> = [(1, "x"), (2, "y")]
+    for pair in pairs {
+        let (n, text) = pair
+        print(f"{n}:{text}")
+    }
+    let matrix: Array<Array<int, 2>, 2> = [[1, 2], [3, 4]]
+    print(matrix[1][0])
+}
+"#;
+    p.compare(
+        source,
+        0,
+        b"4\nhello\nhello:b\nmissing\ntrue\n1:x\n2:y\n3\n",
+        "",
+    );
+    for stmt in [
+        "let a: Array<int, 1> = [1, 2]",
+        "var a: Array<int, 1> = [1]\n    a.push(2)",
+        "let a: Array<int, 1> = [1]\n    let b: List<int> = a",
+        "let a: Array<int, -1> = []",
+    ] {
+        fs::write(
+            p.0.join("invalid.krm"),
+            format!("fn main() {{\n    {stmt}\n}}\n"),
+        )
+        .unwrap();
+        let out = p.cli(&["check", "invalid.krm"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+    }
+}
+
+#[test]
+fn async_lambda_captures_survive_suspension_and_specialization() {
+    let p = Project::new("async-lambda");
+    p.compare(
+        r#"import std.task.yield_now
+
+fn factory<T>(init: T) -> fn() -> Task<T> {
+    return async fn() -> T {
+        await yield_now()
+        return init
+    }
+}
+
+async fn main() {
+    var total = 2
+    let plus: fn(int) -> Task<int> = async fn(n) {
+        await yield_now()
+        total += n
+        return total
+    }
+    let a = factory("kept")
+    let b = factory(9)
+    let pending = plus(4)
+    total = 7
+    print(await pending)
+    print(total)
+    print(await a())
+    print(await b())
+}
+"#,
+        0,
+        b"11\n11\nkept\n9\n",
+        "",
+    );
+}
+
+#[test]
+fn mutable_closures_share_cells_and_escape() {
+    let p = Project::new("shared-closures");
+    p.compare(
+        r#"fn make(seed: int) -> fn() -> int {
+    var n = seed
+    return fn() -> int {
+        n += 1
+        return n
+    }
+}
+
+fn main() {
+    let next = make(2)
+    print(next())
+    print(next())
+    var label = "old"
+    let read = fn() -> str { return label }
+    let write_label = fn(text: str) { label = text }
+    write_label("new")
+    print(read())
+    label = "again"
+    print(read())
+}
+"#,
+        0,
+        b"3\n4\nnew\nagain\n",
+        "",
+    );
 }

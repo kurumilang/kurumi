@@ -91,7 +91,7 @@ Niri (@0xniri) approved only the two direct crates and eleven listed transitive 
 
 See the [binary profile](../tools/kurumiup/SECURITY.md#e3-extraction-boundary). Five focused tests, 19/19 debug and 19/19 release, rustfmt and Clippy passed. A separate synthetic verifier replay checked 30/30 real D4 binary files and the original compiler hash in a private test store. Preserve the distinction from real signature validation. The local sandbox maps system ancestors to UID 65534. Tests anchored storage at private descriptors. Full production XDG traversal on clean hosts remains unverified. No active installation, launcher, receipt, crash recovery or rollback.
 
-Evidence in $EVIDENCE/pa-e3.p4v5xtur/ includes notes.md, failure summaries, locked dependency checks, manager.sha256, test logs and the independent archive fixture. SHA256SUMS digest `62545b00bdb9382cf8c949a11d3a33d52d99769c267b3a77388a2a213f7a1b0c`.
+Evidence in pa-e3 includes notes.md, failure summaries, locked dependency checks, manager.sha256, test logs and the independent archive fixture. SHA256SUMS digest `62545b00bdb9382cf8c949a11d3a33d52d99769c267b3a77388a2a213f7a1b0c`.
 
 ## E4 · Atomic activation and recovery
 
@@ -109,7 +109,7 @@ On 2026-12-20 Niri (@0xniri) accepted E3 technically and authorized E4. The [tra
 
 [Tests](../tools/kurumiup/TESTING.md#e4-coverage) passed 29/29 debug and 29/29 release with formatting and warning-free Clippy. Fifteen SIGKILL checkpoints, simulated ENOSPC, real permission denial, failed public probing, tampered rollback, contention and foreign paths were exercised. Earlier lock failures and the Clippy diagnostic are preserved. The real D4 archive passed isolated installation, public version and removal with synthetic trust. Compiler SHA-256 `a27ea2a92e243d2d1992920b834c5d5edff35fa59ad91c250e48b2e4cd4a7365`. No clean-host XDG, physical disk exhaustion, power-loss or real signature claim. No compiler changes or new dependencies.
 
-Evidence in `$EVIDENCE/pa-e4.KEfzypOe/` includes notes.md, focused2.log, d4.rs, d4.log, baseline.log, manager.sha256 and final gate logs. SHA256SUMS digest `c46a777a6b2d8c08d4eaba4deec69020a4fa8f5c6ccfc6509020937bfb9d8747`.
+Evidence in `pa-e4` includes notes.md, focused2.log, d4.rs, d4.log, baseline.log, manager.sha256 and final gate logs. SHA256SUMS digest `c46a777a6b2d8c08d4eaba4deec69020a4fa8f5c6ccfc6509020937bfb9d8747`.
 
 ## E5 · Manual route and UX
 
@@ -121,7 +121,7 @@ Use a compact pink pixel Kurumi banner on interactive setup, restrained subcomma
 
 Niri (@0xniri) accepted E4 technically and authorized E5 on 2026-12-20. See [manual setup](../tools/kurumiup/MANUAL.md), [output and exit codes](../tools/kurumiup/README.md) and the [trust boundary](../tools/kurumiup/SECURITY.md#e5-setup-boundary). The manager substore uses manager/current for the logical manager-current pointer. The standalone manual executable reuses E3 and E4 code in an independent prefix. It needs separate distribution approval and authentication evidence. No signed format changes or additional Cargo dependencies.
 
-Evidence in `$EVIDENCE/pa-e5.bq8vP2ay/` includes notes.md, manager.sha256, debug-final.log, release-final.log, pty-final.log, bootstrap-final.log, native.log and baseline.log. SHA256SUMS digest `972ea2bb67a2a18b0d720934c94fca6d1f32fb478899cd1bc768ba8aa7fe4a8f`. Both profiles passed 25 library and eight CLI cases each. A separate real debug manager probe in private storage used fixture trust. Bash and Fish PATH checks passed. Zsh was unavailable. Production Cosign and signer pins, actual full disk, power loss, end-to-end clean-host XDG and supported-host manual equivalence remain unverified. PA-005 and all existing gates remain open.
+Evidence in `pa-e5` includes notes.md, manager.sha256, debug-final.log, release-final.log, pty-final.log, bootstrap-final.log, native.log and baseline.log. SHA256SUMS digest `972ea2bb67a2a18b0d720934c94fca6d1f32fb478899cd1bc768ba8aa7fe4a8f`. Both profiles passed 25 library and eight CLI cases each. A separate real debug manager probe in private storage used fixture trust. Bash and Fish PATH checks passed. Zsh was unavailable. Production Cosign and signer pins, actual full disk, power loss, end-to-end clean-host XDG and supported-host manual equivalence remain unverified. PA-005 and all existing gates remain open.
 
 ## E6 · Test and evidence plan
 
@@ -140,15 +140,15 @@ For each run preserve fresh evidence outside the repository with revision, manag
 
 ### E6 local evidence and limits
 
-Niri (@0xniri) accepted E5 technically and authorized E6 on 2026-12-21. Review directory `$EVIDENCE/pa-e6.97DDS7lL/`, entry point REVIEW.md and independent prompt PROMPT.md. Verify SHA256SUMS first. Candidate is the E5 manager.sha256 snapshot, 27 files outside the tracked baseline. No manager or compiler changes. E3 through E5 historical indices and 59 entries verified, plus both E5 debug binaries. E1 and E2 standalone raw logs unavailable. E5 results reused (33 cases per profile). Cached crate and license inventory matched all 13 locked external crates, nine active.
+Niri (@0xniri) accepted E5 technically and authorized E6 on 2026-12-21. Candidate is the E5 manager.sha256 snapshot, 27 files outside the tracked baseline. No manager or compiler changes. E3 through E5 historical indices and 59 entries verified, plus both E5 debug binaries. E1 and E2 standalone raw logs unavailable. E5 results reused (33 cases per profile). Cached crate and license inventory matched all 13 locked external crates, nine active.
 
-New disposable Linux namespace integration covered 21 commands and four negative cases. Both routes exercised D4 compiler version and hash checks with separate homes for data and launchers on different filesystems. Missing verifier and changed payload rejected. Only a test copy used synthetic policy and a checksum stub. No Cosign proof. Production remained disabled. Network namespace creation failed, so no claim of network isolation. No downloads or live services. See REVIEW.md for the exact boundary.
+New disposable Linux namespace integration covered 21 commands and four negative cases. Both routes exercised D4 compiler version and hash checks with separate homes for data and launchers on different filesystems. Missing verifier and changed payload rejected. Only a test copy used synthetic policy and a checksum stub. No Cosign proof. Production remained disabled. Network namespace creation failed, so no claim of network isolation. No downloads or live services.
 
 At initial E6 review LOW E6-01 remained open. Both CLI front ends panic with exit 101 on a closed stdout pipe for --version. Handle output failures explicitly and test both streams before claiming complete automation behavior. No source remediation in this review.
 
 ### E6 correction review
 
-Niri (@0xniri) accepted the independent **CONDITIONALLY READY FOR OWNER ACCEPTANCE** decision and authorized corrections on 2026-12-21. This is not final PA-E acceptance. Preserve the initial review archive at `$EVIDENCE/pa-e6.97DDS7lL.tar.gz` with SHA-256 `66f7d076ea79e9993590126919439618807f6971e374071f228162f9f251c35a`. Separate evidence is under `$EVIDENCE/pa-e6-fix.63xMsuQg/`.
+Niri (@0xniri) accepted the independent **CONDITIONALLY READY FOR OWNER ACCEPTANCE** decision and authorized corrections on 2026-12-21. This is not final PA-E acceptance. Preserve the initial review archive at `pa-e6.tar.gz` with SHA-256 `66f7d076ea79e9993590126919439618807f6971e374071f228162f9f251c35a`. Separate evidence is under `pa-e6-fix`.
 
 | Finding | Local disposition |
 |---|---|
@@ -172,7 +172,7 @@ On 2026-12-21 Niri (@0xniri) technically accepted the corrections and approved t
 
 On 2026-12-21 Niri (@0xniri) reported the independent follow-up verdict **READY FOR OWNER ACCEPTANCE** with no new CRITICAL, HIGH or MEDIUM blockers and granted final technical acceptance of PA-E. The owner reported 63/63 follow-up and 49/49 correction manifest entries verified. Accepted debug and release evidence is 37/37 per profile (27 library cases including the worker and 10 CLI cases). No rerun for this documentation change.
 
-| Preserved under $EVIDENCE/ | SHA-256 of the named file |
+| Archived evidence | SHA-256 of the named file |
 |---|---|
 | pa-e6-followup.Vz8mseW7.tar.gz | `81eb865a858f807aa60ceb05dc0df9c34528effb797223480f3385aaf6c3632f` |
 | pa-e6-fix.63xMsuQg/SHA256SUMS | `52367a77c926566ac2533f6327a6498b46c194d6eb3c57bef1cc122f38d1c000` |
