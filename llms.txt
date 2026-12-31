@@ -1,0 +1,20 @@
+# Kurumi
+
+> Kurumi compiles statically typed .krm programs to native Linux x86-64 binaries. This index describes the development branch. Check the installed CLI version before using a recent API.
+
+## Start here
+
+- [Phase 5.5D core specification](docs/SPEC.md)
+- [Phase 5.5D grammar subset](docs/GRAMMAR.ebnf)
+- [Packages and offline builds](docs/PACKAGES.md)
+- [Standard modules](docs/STANDARD-MODULES.md)
+- [Discord SDK](packages/discord/README.md)
+- [AI clients, MCP and templates](docs/AI.md)
+- [Public source declarations](docs/api.json)
+- [Combined guide and signatures](llms-full.txt)
+
+## Runnable templates
+
+- [File manager](examples/file_tool.krm)
+- [SQLite REST service and clients](examples/tasks/README.md)
+- [Discord guild bot with a simulator](packages/discord/examples/guild_bot/main.krm)

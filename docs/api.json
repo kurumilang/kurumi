@@ -1,0 +1,2288 @@
+[
+  {
+    "module": "data.client",
+    "owner": "",
+    "kind": "struct",
+    "name": "Postgres",
+    "signature": "pub struct Postgres",
+    "path": "packages/data/src/data/client.krm",
+    "line": 10
+  },
+  {
+    "module": "data.client",
+    "owner": "",
+    "kind": "struct",
+    "name": "Redis",
+    "signature": "pub struct Redis",
+    "path": "packages/data/src/data/client.krm",
+    "line": 15
+  },
+  {
+    "module": "data.client",
+    "owner": "",
+    "kind": "struct",
+    "name": "Mongo",
+    "signature": "pub struct Mongo",
+    "path": "packages/data/src/data/client.krm",
+    "line": 20
+  },
+  {
+    "module": "data.client",
+    "owner": "",
+    "kind": "struct",
+    "name": "Drivers",
+    "signature": "pub struct Drivers",
+    "path": "packages/data/src/data/client.krm",
+    "line": 25
+  },
+  {
+    "module": "data.client",
+    "owner": "Drivers",
+    "kind": "fn",
+    "name": "open",
+    "signature": "pub fn open(path: str) -> Result<Drivers, IoError>",
+    "path": "packages/data/src/data/client.krm",
+    "line": 30
+  },
+  {
+    "module": "data.client",
+    "owner": "Drivers",
+    "kind": "fn",
+    "name": "postgres",
+    "signature": "pub fn postgres(self, port: int, database: str, user: str) -> Result<Postgres, IoError>",
+    "path": "packages/data/src/data/client.krm",
+    "line": 35
+  },
+  {
+    "module": "data.client",
+    "owner": "Drivers",
+    "kind": "fn",
+    "name": "redis",
+    "signature": "pub fn redis(self, port: int) -> Result<Redis, IoError>",
+    "path": "packages/data/src/data/client.krm",
+    "line": 42
+  },
+  {
+    "module": "data.client",
+    "owner": "Drivers",
+    "kind": "fn",
+    "name": "mongo",
+    "signature": "pub fn mongo(self, port: int, database: str) -> Result<Mongo, IoError>",
+    "path": "packages/data/src/data/client.krm",
+    "line": 47
+  },
+  {
+    "module": "data.client",
+    "owner": "Drivers",
+    "kind": "fn",
+    "name": "close",
+    "signature": "pub fn close(self) -> Result<unit, IoError>",
+    "path": "packages/data/src/data/client.krm",
+    "line": 53
+  },
+  {
+    "module": "data.client",
+    "owner": "Postgres",
+    "kind": "fn",
+    "name": "query_json",
+    "signature": "pub fn query_json(self, sql: str, param_json: str) -> Result<str, IoError>",
+    "path": "packages/data/src/data/client.krm",
+    "line": 59
+  },
+  {
+    "module": "data.client",
+    "owner": "Postgres",
+    "kind": "fn",
+    "name": "exec",
+    "signature": "pub fn exec(self, sql: str, param_json: str) -> Result<int, IoError>",
+    "path": "packages/data/src/data/client.krm",
+    "line": 65
+  },
+  {
+    "module": "data.client",
+    "owner": "Postgres",
+    "kind": "fn",
+    "name": "close",
+    "signature": "pub fn close(self) -> Result<int, IoError>",
+    "path": "packages/data/src/data/client.krm",
+    "line": 72
+  },
+  {
+    "module": "data.client",
+    "owner": "Redis",
+    "kind": "fn",
+    "name": "set",
+    "signature": "pub fn set(self, key: str, value: str, ttl_seconds: int) -> Result<bool, IoError>",
+    "path": "packages/data/src/data/client.krm",
+    "line": 78
+  },
+  {
+    "module": "data.client",
+    "owner": "Redis",
+    "kind": "fn",
+    "name": "get",
+    "signature": "pub fn get(self, key: str) -> Result<Option<str>, IoError>",
+    "path": "packages/data/src/data/client.krm",
+    "line": 85
+  },
+  {
+    "module": "data.client",
+    "owner": "Redis",
+    "kind": "fn",
+    "name": "delete",
+    "signature": "pub fn delete(self, key: str) -> Result<int, IoError>",
+    "path": "packages/data/src/data/client.krm",
+    "line": 94
+  },
+  {
+    "module": "data.client",
+    "owner": "Redis",
+    "kind": "fn",
+    "name": "close",
+    "signature": "pub fn close(self) -> Result<int, IoError>",
+    "path": "packages/data/src/data/client.krm",
+    "line": 100
+  },
+  {
+    "module": "data.client",
+    "owner": "Mongo",
+    "kind": "fn",
+    "name": "insert",
+    "signature": "pub fn insert(self, collection: str, document_json: str) -> Result<str, IoError>",
+    "path": "packages/data/src/data/client.krm",
+    "line": 106
+  },
+  {
+    "module": "data.client",
+    "owner": "Mongo",
+    "kind": "fn",
+    "name": "find_one",
+    "signature": "pub fn find_one(self, collection: str, filter_json: str) -> Result<str, IoError>",
+    "path": "packages/data/src/data/client.krm",
+    "line": 112
+  },
+  {
+    "module": "data.client",
+    "owner": "Mongo",
+    "kind": "fn",
+    "name": "close",
+    "signature": "pub fn close(self) -> Result<int, IoError>",
+    "path": "packages/data/src/data/client.krm",
+    "line": 118
+  },
+  {
+    "module": "discord.builders",
+    "owner": "",
+    "kind": "struct",
+    "name": "EmbedBuilder",
+    "signature": "pub struct EmbedBuilder",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 6
+  },
+  {
+    "module": "discord.builders",
+    "owner": "EmbedBuilder",
+    "kind": "fn",
+    "name": "new",
+    "signature": "pub fn new(title: str, description: str) -> EmbedBuilder",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 14
+  },
+  {
+    "module": "discord.builders",
+    "owner": "EmbedBuilder",
+    "kind": "fn",
+    "name": "to_json",
+    "signature": "pub fn to_json(self) -> str",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 23
+  },
+  {
+    "module": "discord.builders",
+    "owner": "",
+    "kind": "struct",
+    "name": "ButtonBuilder",
+    "signature": "pub struct ButtonBuilder",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 34
+  },
+  {
+    "module": "discord.builders",
+    "owner": "ButtonBuilder",
+    "kind": "fn",
+    "name": "primary",
+    "signature": "pub fn primary(custom_id: str, label: str) -> ButtonBuilder",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 41
+  },
+  {
+    "module": "discord.builders",
+    "owner": "ButtonBuilder",
+    "kind": "fn",
+    "name": "danger",
+    "signature": "pub fn danger(custom_id: str, label: str) -> ButtonBuilder",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 45
+  },
+  {
+    "module": "discord.builders",
+    "owner": "ButtonBuilder",
+    "kind": "fn",
+    "name": "to_json",
+    "signature": "pub fn to_json(self) -> str",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 49
+  },
+  {
+    "module": "discord.builders",
+    "owner": "",
+    "kind": "struct",
+    "name": "CommandSpec",
+    "signature": "pub struct CommandSpec",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 57
+  },
+  {
+    "module": "discord.builders",
+    "owner": "CommandSpec",
+    "kind": "fn",
+    "name": "new",
+    "signature": "pub fn new(name: str, description: str) -> CommandSpec",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 64
+  },
+  {
+    "module": "discord.builders",
+    "owner": "CommandSpec",
+    "kind": "fn",
+    "name": "add_option",
+    "signature": "pub fn add_option(self, opt_name: str, desc: str, kind: str, required: bool)",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 69
+  },
+  {
+    "module": "discord.builders",
+    "owner": "CommandSpec",
+    "kind": "fn",
+    "name": "autocomplete",
+    "signature": "pub fn autocomplete(self, name: str, description: str, kind: str, required: bool)",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 81
+  },
+  {
+    "module": "discord.builders",
+    "owner": "CommandSpec",
+    "kind": "fn",
+    "name": "group",
+    "signature": "pub fn group(self, group: CommandSpec)",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 90
+  },
+  {
+    "module": "discord.builders",
+    "owner": "CommandSpec",
+    "kind": "fn",
+    "name": "subcommand",
+    "signature": "pub fn subcommand(self, command: CommandSpec)",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 97
+  },
+  {
+    "module": "discord.builders",
+    "owner": "CommandSpec",
+    "kind": "fn",
+    "name": "integer",
+    "signature": "pub fn integer(self, name: str, description: str, required: bool)",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 104
+  },
+  {
+    "module": "discord.builders",
+    "owner": "CommandSpec",
+    "kind": "fn",
+    "name": "boolean",
+    "signature": "pub fn boolean(self, name: str, description: str, required: bool)",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 108
+  },
+  {
+    "module": "discord.builders",
+    "owner": "CommandSpec",
+    "kind": "fn",
+    "name": "string",
+    "signature": "pub fn string(self, name: str, description: str, required: bool)",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 112
+  },
+  {
+    "module": "discord.builders",
+    "owner": "CommandSpec",
+    "kind": "fn",
+    "name": "user",
+    "signature": "pub fn user(self, name: str, description: str, required: bool)",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 116
+  },
+  {
+    "module": "discord.builders",
+    "owner": "CommandSpec",
+    "kind": "fn",
+    "name": "channel",
+    "signature": "pub fn channel(self, name: str, description: str, required: bool)",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 120
+  },
+  {
+    "module": "discord.builders",
+    "owner": "CommandSpec",
+    "kind": "fn",
+    "name": "role",
+    "signature": "pub fn role(self, name: str, description: str, required: bool)",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 124
+  },
+  {
+    "module": "discord.builders",
+    "owner": "CommandSpec",
+    "kind": "fn",
+    "name": "mentionable",
+    "signature": "pub fn mentionable(self, name: str, description: str, required: bool)",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 128
+  },
+  {
+    "module": "discord.builders",
+    "owner": "CommandSpec",
+    "kind": "fn",
+    "name": "attachment",
+    "signature": "pub fn attachment(self, name: str, description: str, required: bool)",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 132
+  },
+  {
+    "module": "discord.builders",
+    "owner": "CommandSpec",
+    "kind": "fn",
+    "name": "number",
+    "signature": "pub fn number(self, name: str, description: str, required: bool)",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 136
+  },
+  {
+    "module": "discord.builders",
+    "owner": "CommandSpec",
+    "kind": "fn",
+    "name": "to_json",
+    "signature": "pub fn to_json(self) -> str",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 140
+  },
+  {
+    "module": "discord.builders",
+    "owner": "",
+    "kind": "struct",
+    "name": "ComponentSession",
+    "signature": "pub struct ComponentSession",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 152
+  },
+  {
+    "module": "discord.builders",
+    "owner": "",
+    "kind": "struct",
+    "name": "StatefulComponentStore",
+    "signature": "pub struct StatefulComponentStore",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 158
+  },
+  {
+    "module": "discord.builders",
+    "owner": "StatefulComponentStore",
+    "kind": "fn",
+    "name": "new",
+    "signature": "pub fn new(max_sessions: int) -> StatefulComponentStore",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 164
+  },
+  {
+    "module": "discord.builders",
+    "owner": "StatefulComponentStore",
+    "kind": "fn",
+    "name": "register",
+    "signature": "pub fn register(self, custom_id: str, owner_id: str, payload: str, expires_at_unix: int) -> bool",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 169
+  },
+  {
+    "module": "discord.builders",
+    "owner": "StatefulComponentStore",
+    "kind": "fn",
+    "name": "authorize_and_get",
+    "signature": "pub fn authorize_and_get(self, custom_id: str, actor_id: str, now_unix: int) -> Result<str, str>",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 184
+  },
+  {
+    "module": "discord.builders",
+    "owner": "StatefulComponentStore",
+    "kind": "fn",
+    "name": "sweep_expired",
+    "signature": "pub fn sweep_expired(self, now_unix: int) -> int",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 198
+  },
+  {
+    "module": "discord.builders",
+    "owner": "",
+    "kind": "struct",
+    "name": "SelectMenuBuilder",
+    "signature": "pub struct SelectMenuBuilder",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 213
+  },
+  {
+    "module": "discord.builders",
+    "owner": "SelectMenuBuilder",
+    "kind": "fn",
+    "name": "new",
+    "signature": "pub fn new(custom_id: str, max_values: int) -> SelectMenuBuilder",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 220
+  },
+  {
+    "module": "discord.builders",
+    "owner": "SelectMenuBuilder",
+    "kind": "fn",
+    "name": "option",
+    "signature": "pub fn option(self, label: str, value: str)",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 225
+  },
+  {
+    "module": "discord.builders",
+    "owner": "",
+    "kind": "struct",
+    "name": "ComponentsV2",
+    "signature": "pub struct ComponentsV2",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 232
+  },
+  {
+    "module": "discord.builders",
+    "owner": "ComponentsV2",
+    "kind": "fn",
+    "name": "new",
+    "signature": "pub fn new() -> ComponentsV2",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 237
+  },
+  {
+    "module": "discord.builders",
+    "owner": "ComponentsV2",
+    "kind": "fn",
+    "name": "text",
+    "signature": "pub fn text(self, content: str)",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 242
+  },
+  {
+    "module": "discord.builders",
+    "owner": "ComponentsV2",
+    "kind": "fn",
+    "name": "select",
+    "signature": "pub fn select(self, menu: SelectMenuBuilder)",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 247
+  },
+  {
+    "module": "discord.builders",
+    "owner": "ComponentsV2",
+    "kind": "fn",
+    "name": "button",
+    "signature": "pub fn button(self, button: ButtonBuilder)",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 253
+  },
+  {
+    "module": "discord.builders",
+    "owner": "ComponentsV2",
+    "kind": "fn",
+    "name": "to_json",
+    "signature": "pub fn to_json(self) -> str",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 263
+  },
+  {
+    "module": "discord.builders",
+    "owner": "",
+    "kind": "struct",
+    "name": "ModalBuilder",
+    "signature": "pub struct ModalBuilder",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 269
+  },
+  {
+    "module": "discord.builders",
+    "owner": "ModalBuilder",
+    "kind": "fn",
+    "name": "new",
+    "signature": "pub fn new(custom_id: str, title: str) -> ModalBuilder",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 276
+  },
+  {
+    "module": "discord.builders",
+    "owner": "ModalBuilder",
+    "kind": "fn",
+    "name": "input",
+    "signature": "pub fn input(self, custom_id: str, label: str, multiline: bool, required: bool)",
+    "path": "packages/discord/src/discord/builders.krm",
+    "line": 281
+  },
+  {
+    "module": "discord.client",
+    "owner": "",
+    "kind": "struct",
+    "name": "Client",
+    "signature": "pub struct Client",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 39
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "connect_mock",
+    "signature": "pub fn connect_mock(bridge_path: str) -> Result<Client, IoError>",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 54
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "connect_live",
+    "signature": "pub fn connect_live(bridge_path: str, intent_flags: int) -> Result<Client, IoError>",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 86
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "on_gateway",
+    "signature": "pub fn on_gateway(self, handler: fn(str, str))",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 119
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "connection_state",
+    "signature": "pub fn connection_state(self) -> Result<str, IoError>",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 123
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "on_ready",
+    "signature": "pub fn on_ready(self, handler: fn(ReadyContext))",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 127
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "on_message",
+    "signature": "pub fn on_message(self, handler: fn(MessageContext))",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 131
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "command",
+    "signature": "pub fn command(self, name: str, description: str, handler: fn(CommandContext))",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 135
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "command_with_spec",
+    "signature": "pub fn command_with_spec(self, spec: CommandSpec, handler: fn(CommandContext))",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 141
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "on_autocomplete",
+    "signature": "pub fn on_autocomplete(self, name: str, handler: fn(AutocompleteContext))",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 146
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "on_modal",
+    "signature": "pub fn on_modal(self, custom_id: str, handler: fn(ModalContext))",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 150
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "send_v2",
+    "signature": "pub fn send_v2(self, channel_id: str, message: ComponentsV2) -> Result<str, IoError>",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 154
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "on_component",
+    "signature": "pub fn on_component(self, custom_id: str, handler: fn(ComponentContext))",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 161
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "sync_guild_commands",
+    "signature": "pub fn sync_guild_commands(self, guild_id: str) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 165
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "send_embed_button",
+    "signature": "pub fn send_embed_button( self, channel_id: str, embed: EmbedBuilder, button: ButtonBuilder ) -> Result<str, IoError>",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 177
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "moderate",
+    "signature": "pub fn moderate( self, action: str, guild_id: str, target_id: str, reason: str ) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 190
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "timeout",
+    "signature": "pub fn timeout(self, guild_id: str, target_id: str, seconds: int, reason: str) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 205
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "bulk_delete",
+    "signature": "pub fn bulk_delete(self, channel_id: str, message_ids: List<str>, reason: str) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 213
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "start_gateway",
+    "signature": "pub fn start_gateway(self) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 225
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "start_mock_session",
+    "signature": "pub fn start_mock_session(self, bot_name: str) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 229
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "inject_mock",
+    "signature": "pub fn inject_mock(self, raw: str) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 233
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "dispatch_once",
+    "signature": "pub fn dispatch_once(self, timeout_ms: int) -> Result<bool, IoError>",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 237
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "start_for",
+    "signature": "pub fn start_for(self, max_events: int) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 374
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "queue_stats",
+    "signature": "pub fn queue_stats(self) -> Result<str, IoError>",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 386
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "shutdown",
+    "signature": "pub fn shutdown(self) -> Result<unit, IoError>",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 390
+  },
+  {
+    "module": "discord.limits",
+    "owner": "",
+    "kind": "struct",
+    "name": "CommandWindow",
+    "signature": "pub struct CommandWindow",
+    "path": "packages/discord/src/discord/limits.krm",
+    "line": 4
+  },
+  {
+    "module": "discord.limits",
+    "owner": "",
+    "kind": "struct",
+    "name": "CommandLimiter",
+    "signature": "pub struct CommandLimiter",
+    "path": "packages/discord/src/discord/limits.krm",
+    "line": 9
+  },
+  {
+    "module": "discord.limits",
+    "owner": "CommandLimiter",
+    "kind": "fn",
+    "name": "new",
+    "signature": "pub fn new(max_active: int, cooldown_ms: int, max_keys: int) -> CommandLimiter",
+    "path": "packages/discord/src/discord/limits.krm",
+    "line": 17
+  },
+  {
+    "module": "discord.limits",
+    "owner": "CommandLimiter",
+    "kind": "fn",
+    "name": "try_acquire",
+    "signature": "pub fn try_acquire(self, key: str) -> bool",
+    "path": "packages/discord/src/discord/limits.krm",
+    "line": 22
+  },
+  {
+    "module": "discord.limits",
+    "owner": "CommandLimiter",
+    "kind": "fn",
+    "name": "try_acquire_at",
+    "signature": "pub fn try_acquire_at(self, key: str, now_ms: int) -> bool",
+    "path": "packages/discord/src/discord/limits.krm",
+    "line": 26
+  },
+  {
+    "module": "discord.limits",
+    "owner": "CommandLimiter",
+    "kind": "fn",
+    "name": "release",
+    "signature": "pub fn release(self, key: str) -> bool",
+    "path": "packages/discord/src/discord/limits.krm",
+    "line": 53
+  },
+  {
+    "module": "discord.models",
+    "owner": "",
+    "kind": "struct",
+    "name": "User",
+    "signature": "pub struct User",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 11
+  },
+  {
+    "module": "discord.models",
+    "owner": "",
+    "kind": "struct",
+    "name": "Guild",
+    "signature": "pub struct Guild",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 16
+  },
+  {
+    "module": "discord.models",
+    "owner": "",
+    "kind": "struct",
+    "name": "ReadyContext",
+    "signature": "pub struct ReadyContext",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 21
+  },
+  {
+    "module": "discord.models",
+    "owner": "",
+    "kind": "struct",
+    "name": "MessageContext",
+    "signature": "pub struct MessageContext",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 27
+  },
+  {
+    "module": "discord.models",
+    "owner": "MessageContext",
+    "kind": "fn",
+    "name": "reply",
+    "signature": "pub fn reply(self, text: str) -> Result<str, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 37
+  },
+  {
+    "module": "discord.models",
+    "owner": "MessageContext",
+    "kind": "fn",
+    "name": "edit",
+    "signature": "pub fn edit(self, text: str) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 44
+  },
+  {
+    "module": "discord.models",
+    "owner": "MessageContext",
+    "kind": "fn",
+    "name": "delete",
+    "signature": "pub fn delete(self) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 52
+  },
+  {
+    "module": "discord.models",
+    "owner": "",
+    "kind": "struct",
+    "name": "CommandOptions",
+    "signature": "pub struct CommandOptions",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 69
+  },
+  {
+    "module": "discord.models",
+    "owner": "CommandOptions",
+    "kind": "fn",
+    "name": "string",
+    "signature": "pub fn string(self, key: str) -> Option<str>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 74
+  },
+  {
+    "module": "discord.models",
+    "owner": "CommandOptions",
+    "kind": "fn",
+    "name": "group",
+    "signature": "pub fn group(self) -> Option<str>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 89
+  },
+  {
+    "module": "discord.models",
+    "owner": "CommandOptions",
+    "kind": "fn",
+    "name": "subcommand",
+    "signature": "pub fn subcommand(self) -> Option<str>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 93
+  },
+  {
+    "module": "discord.models",
+    "owner": "CommandOptions",
+    "kind": "fn",
+    "name": "boolean",
+    "signature": "pub fn boolean(self, key: str) -> Option<bool>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 97
+  },
+  {
+    "module": "discord.models",
+    "owner": "CommandOptions",
+    "kind": "fn",
+    "name": "integer",
+    "signature": "pub fn integer(self, key: str) -> Option<int>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 105
+  },
+  {
+    "module": "discord.models",
+    "owner": "",
+    "kind": "struct",
+    "name": "AutocompleteContext",
+    "signature": "pub struct AutocompleteContext",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 126
+  },
+  {
+    "module": "discord.models",
+    "owner": "AutocompleteContext",
+    "kind": "fn",
+    "name": "string",
+    "signature": "pub fn string(self, name: str, value: str)",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 142
+  },
+  {
+    "module": "discord.models",
+    "owner": "AutocompleteContext",
+    "kind": "fn",
+    "name": "integer",
+    "signature": "pub fn integer(self, name: str, value: int)",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 148
+  },
+  {
+    "module": "discord.models",
+    "owner": "AutocompleteContext",
+    "kind": "fn",
+    "name": "number",
+    "signature": "pub fn number(self, name: str, value: f64)",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 153
+  },
+  {
+    "module": "discord.models",
+    "owner": "AutocompleteContext",
+    "kind": "fn",
+    "name": "respond",
+    "signature": "pub fn respond(self) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 158
+  },
+  {
+    "module": "discord.models",
+    "owner": "",
+    "kind": "struct",
+    "name": "CommandContext",
+    "signature": "pub struct CommandContext",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 188
+  },
+  {
+    "module": "discord.models",
+    "owner": "CommandContext",
+    "kind": "fn",
+    "name": "reply_v2",
+    "signature": "pub fn reply_v2(self, message: ComponentsV2, ephemeral: bool) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 205
+  },
+  {
+    "module": "discord.models",
+    "owner": "CommandContext",
+    "kind": "fn",
+    "name": "show_modal",
+    "signature": "pub fn show_modal(self, modal: ModalBuilder) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 209
+  },
+  {
+    "module": "discord.models",
+    "owner": "CommandContext",
+    "kind": "fn",
+    "name": "option",
+    "signature": "pub fn option(self, key: str) -> Option<str>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 213
+  },
+  {
+    "module": "discord.models",
+    "owner": "CommandContext",
+    "kind": "fn",
+    "name": "reply",
+    "signature": "pub fn reply(self, text: str) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 217
+  },
+  {
+    "module": "discord.models",
+    "owner": "CommandContext",
+    "kind": "fn",
+    "name": "reply_ephemeral",
+    "signature": "pub fn reply_ephemeral(self, text: str) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 225
+  },
+  {
+    "module": "discord.models",
+    "owner": "CommandContext",
+    "kind": "fn",
+    "name": "defer",
+    "signature": "pub fn defer(self, ephemeral: bool) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 233
+  },
+  {
+    "module": "discord.models",
+    "owner": "CommandContext",
+    "kind": "fn",
+    "name": "edit_reply",
+    "signature": "pub fn edit_reply(self, text: str) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 244
+  },
+  {
+    "module": "discord.models",
+    "owner": "CommandContext",
+    "kind": "fn",
+    "name": "delete_reply",
+    "signature": "pub fn delete_reply(self) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 252
+  },
+  {
+    "module": "discord.models",
+    "owner": "CommandContext",
+    "kind": "fn",
+    "name": "followup",
+    "signature": "pub fn followup(self, text: str) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 259
+  },
+  {
+    "module": "discord.models",
+    "owner": "CommandContext",
+    "kind": "fn",
+    "name": "followup_ephemeral",
+    "signature": "pub fn followup_ephemeral(self, text: str) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 267
+  },
+  {
+    "module": "discord.models",
+    "owner": "",
+    "kind": "struct",
+    "name": "ModalContext",
+    "signature": "pub struct ModalContext",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 276
+  },
+  {
+    "module": "discord.models",
+    "owner": "ModalContext",
+    "kind": "fn",
+    "name": "field",
+    "signature": "pub fn field(self, key: str) -> Option<str>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 288
+  },
+  {
+    "module": "discord.models",
+    "owner": "ModalContext",
+    "kind": "fn",
+    "name": "reply_v2",
+    "signature": "pub fn reply_v2(self, message: ComponentsV2, ephemeral: bool) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 298
+  },
+  {
+    "module": "discord.models",
+    "owner": "ModalContext",
+    "kind": "fn",
+    "name": "reply",
+    "signature": "pub fn reply(self, text: str) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 302
+  },
+  {
+    "module": "discord.models",
+    "owner": "ModalContext",
+    "kind": "fn",
+    "name": "reply_ephemeral",
+    "signature": "pub fn reply_ephemeral(self, text: str) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 310
+  },
+  {
+    "module": "discord.models",
+    "owner": "",
+    "kind": "struct",
+    "name": "ComponentContext",
+    "signature": "pub struct ComponentContext",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 320
+  },
+  {
+    "module": "discord.models",
+    "owner": "ComponentContext",
+    "kind": "fn",
+    "name": "reply_v2",
+    "signature": "pub fn reply_v2(self, message: ComponentsV2, ephemeral: bool) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 332
+  },
+  {
+    "module": "discord.models",
+    "owner": "ComponentContext",
+    "kind": "fn",
+    "name": "show_modal",
+    "signature": "pub fn show_modal(self, modal: ModalBuilder) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 336
+  },
+  {
+    "module": "discord.models",
+    "owner": "ComponentContext",
+    "kind": "fn",
+    "name": "reply",
+    "signature": "pub fn reply(self, text: str) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 340
+  },
+  {
+    "module": "discord.models",
+    "owner": "ComponentContext",
+    "kind": "fn",
+    "name": "reply_ephemeral",
+    "signature": "pub fn reply_ephemeral(self, text: str) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 348
+  },
+  {
+    "module": "discord.models",
+    "owner": "ComponentContext",
+    "kind": "fn",
+    "name": "defer",
+    "signature": "pub fn defer(self, ephemeral: bool) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 356
+  },
+  {
+    "module": "discord.models",
+    "owner": "ComponentContext",
+    "kind": "fn",
+    "name": "edit_reply",
+    "signature": "pub fn edit_reply(self, text: str) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 367
+  },
+  {
+    "module": "discord.models",
+    "owner": "ComponentContext",
+    "kind": "fn",
+    "name": "delete_reply",
+    "signature": "pub fn delete_reply(self) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 375
+  },
+  {
+    "module": "discord.models",
+    "owner": "ComponentContext",
+    "kind": "fn",
+    "name": "followup",
+    "signature": "pub fn followup(self, text: str) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 382
+  },
+  {
+    "module": "discord.models",
+    "owner": "ComponentContext",
+    "kind": "fn",
+    "name": "followup_ephemeral",
+    "signature": "pub fn followup_ephemeral(self, text: str) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 390
+  },
+  {
+    "module": "discord.simulator",
+    "owner": "",
+    "kind": "struct",
+    "name": "Simulator",
+    "signature": "pub struct Simulator",
+    "path": "packages/discord/src/discord/simulator.krm",
+    "line": 9
+  },
+  {
+    "module": "discord.simulator",
+    "owner": "Simulator",
+    "kind": "fn",
+    "name": "open",
+    "signature": "pub fn open(bridge_path: str) -> Result<Simulator, IoError>",
+    "path": "packages/discord/src/discord/simulator.krm",
+    "line": 14
+  },
+  {
+    "module": "discord.simulator",
+    "owner": "Simulator",
+    "kind": "fn",
+    "name": "command",
+    "signature": "pub fn command(self, interaction_id: int, name: str, guild: int, user: int, options: Map<str, str>) -> Result<bool, IoError>",
+    "path": "packages/discord/src/discord/simulator.krm",
+    "line": 19
+  },
+  {
+    "module": "discord.simulator",
+    "owner": "Simulator",
+    "kind": "fn",
+    "name": "message",
+    "signature": "pub fn message(self, channel: int, message_id: int, author: int, content: str) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/simulator.krm",
+    "line": 32
+  },
+  {
+    "module": "discord.simulator",
+    "owner": "Simulator",
+    "kind": "fn",
+    "name": "drain",
+    "signature": "pub fn drain(self, limit: int) -> Result<int, IoError>",
+    "path": "packages/discord/src/discord/simulator.krm",
+    "line": 37
+  },
+  {
+    "module": "discord.simulator",
+    "owner": "Simulator",
+    "kind": "fn",
+    "name": "diagnostics",
+    "signature": "pub fn diagnostics(self) -> Result<str, IoError>",
+    "path": "packages/discord/src/discord/simulator.krm",
+    "line": 47
+  },
+  {
+    "module": "http.client",
+    "owner": "",
+    "kind": "struct",
+    "name": "Response",
+    "signature": "pub struct Response",
+    "path": "packages/http/src/http/client.krm",
+    "line": 12
+  },
+  {
+    "module": "http.client",
+    "owner": "",
+    "kind": "struct",
+    "name": "HttpClient",
+    "signature": "pub struct HttpClient",
+    "path": "packages/http/src/http/client.krm",
+    "line": 18
+  },
+  {
+    "module": "http.client",
+    "owner": "HttpClient",
+    "kind": "fn",
+    "name": "open",
+    "signature": "pub fn open(bridge_path: str, timeout_ms: int) -> Result<HttpClient, IoError>",
+    "path": "packages/http/src/http/client.krm",
+    "line": 24
+  },
+  {
+    "module": "http.client",
+    "owner": "HttpClient",
+    "kind": "fn",
+    "name": "request",
+    "signature": "pub fn request(self, method: str, url: str, body: str, content_type: str) -> Result<Response, IoError>",
+    "path": "packages/http/src/http/client.krm",
+    "line": 29
+  },
+  {
+    "module": "http.client",
+    "owner": "HttpClient",
+    "kind": "fn",
+    "name": "get",
+    "signature": "pub fn get(self, url: str) -> Result<Response, IoError>",
+    "path": "packages/http/src/http/client.krm",
+    "line": 45
+  },
+  {
+    "module": "http.client",
+    "owner": "HttpClient",
+    "kind": "fn",
+    "name": "post_json",
+    "signature": "pub fn post_json(self, url: str, json_body: str) -> Result<Response, IoError>",
+    "path": "packages/http/src/http/client.krm",
+    "line": 49
+  },
+  {
+    "module": "http.client",
+    "owner": "HttpClient",
+    "kind": "fn",
+    "name": "put_json",
+    "signature": "pub fn put_json(self, url: str, json_body: str) -> Result<Response, IoError>",
+    "path": "packages/http/src/http/client.krm",
+    "line": 53
+  },
+  {
+    "module": "http.client",
+    "owner": "HttpClient",
+    "kind": "fn",
+    "name": "patch_json",
+    "signature": "pub fn patch_json(self, url: str, json_body: str) -> Result<Response, IoError>",
+    "path": "packages/http/src/http/client.krm",
+    "line": 57
+  },
+  {
+    "module": "http.client",
+    "owner": "HttpClient",
+    "kind": "fn",
+    "name": "delete",
+    "signature": "pub fn delete(self, url: str) -> Result<Response, IoError>",
+    "path": "packages/http/src/http/client.krm",
+    "line": 61
+  },
+  {
+    "module": "http.client",
+    "owner": "HttpClient",
+    "kind": "fn",
+    "name": "get_bytes",
+    "signature": "pub fn get_bytes(self, url: str) -> Result<Bytes, IoError>",
+    "path": "packages/http/src/http/client.krm",
+    "line": 65
+  },
+  {
+    "module": "http.client",
+    "owner": "HttpClient",
+    "kind": "fn",
+    "name": "close",
+    "signature": "pub fn close(self) -> Result<unit, IoError>",
+    "path": "packages/http/src/http/client.krm",
+    "line": 71
+  },
+  {
+    "module": "http.server",
+    "owner": "",
+    "kind": "struct",
+    "name": "HttpRequest",
+    "signature": "pub struct HttpRequest",
+    "path": "packages/http/src/http/server.krm",
+    "line": 13
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpRequest",
+    "kind": "fn",
+    "name": "header",
+    "signature": "pub fn header(self, name: str) -> Option<str>",
+    "path": "packages/http/src/http/server.krm",
+    "line": 25
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpRequest",
+    "kind": "fn",
+    "name": "query_param",
+    "signature": "pub fn query_param(self, name: str) -> Option<str>",
+    "path": "packages/http/src/http/server.krm",
+    "line": 30
+  },
+  {
+    "module": "http.server",
+    "owner": "",
+    "kind": "struct",
+    "name": "HttpResponse",
+    "signature": "pub struct HttpResponse",
+    "path": "packages/http/src/http/server.krm",
+    "line": 36
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpResponse",
+    "kind": "fn",
+    "name": "text",
+    "signature": "pub fn text(status: int, body: str) -> HttpResponse",
+    "path": "packages/http/src/http/server.krm",
+    "line": 43
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpResponse",
+    "kind": "fn",
+    "name": "json",
+    "signature": "pub fn json(status: int, body: str) -> HttpResponse",
+    "path": "packages/http/src/http/server.krm",
+    "line": 47
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpResponse",
+    "kind": "fn",
+    "name": "not_found",
+    "signature": "pub fn not_found() -> HttpResponse",
+    "path": "packages/http/src/http/server.krm",
+    "line": 51
+  },
+  {
+    "module": "http.server",
+    "owner": "",
+    "kind": "struct",
+    "name": "Route",
+    "signature": "pub struct Route",
+    "path": "packages/http/src/http/server.krm",
+    "line": 56
+  },
+  {
+    "module": "http.server",
+    "owner": "",
+    "kind": "struct",
+    "name": "HttpServer",
+    "signature": "pub struct HttpServer",
+    "path": "packages/http/src/http/server.krm",
+    "line": 62
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpServer",
+    "kind": "fn",
+    "name": "bind",
+    "signature": "pub fn bind(bridge_path: str, port: int) -> Result<HttpServer, IoError>",
+    "path": "packages/http/src/http/server.krm",
+    "line": 93
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpServer",
+    "kind": "fn",
+    "name": "route",
+    "signature": "pub fn route(self, method: str, pattern: str, handler: fn(HttpRequest) -> HttpResponse)",
+    "path": "packages/http/src/http/server.krm",
+    "line": 103
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpServer",
+    "kind": "fn",
+    "name": "get",
+    "signature": "pub fn get(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse)",
+    "path": "packages/http/src/http/server.krm",
+    "line": 108
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpServer",
+    "kind": "fn",
+    "name": "post",
+    "signature": "pub fn post(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse)",
+    "path": "packages/http/src/http/server.krm",
+    "line": 112
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpServer",
+    "kind": "fn",
+    "name": "put",
+    "signature": "pub fn put(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse)",
+    "path": "packages/http/src/http/server.krm",
+    "line": 116
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpServer",
+    "kind": "fn",
+    "name": "patch",
+    "signature": "pub fn patch(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse)",
+    "path": "packages/http/src/http/server.krm",
+    "line": 120
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpServer",
+    "kind": "fn",
+    "name": "before",
+    "signature": "pub fn before(self, hook: fn(HttpRequest) -> Option<HttpResponse>)",
+    "path": "packages/http/src/http/server.krm",
+    "line": 124
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpServer",
+    "kind": "fn",
+    "name": "delete",
+    "signature": "pub fn delete(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse)",
+    "path": "packages/http/src/http/server.krm",
+    "line": 129
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpServer",
+    "kind": "fn",
+    "name": "poll",
+    "signature": "pub fn poll(self, timeout_ms: int) -> Result<Option<HttpRequest>, IoError>",
+    "path": "packages/http/src/http/server.krm",
+    "line": 133
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpServer",
+    "kind": "fn",
+    "name": "poll_async",
+    "signature": "pub async fn poll_async(self, timeout_ms: int) -> Result<Option<HttpRequest>, IoError>",
+    "path": "packages/http/src/http/server.krm",
+    "line": 155
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpServer",
+    "kind": "fn",
+    "name": "dispatch",
+    "signature": "pub fn dispatch(self, req: HttpRequest) -> HttpResponse",
+    "path": "packages/http/src/http/server.krm",
+    "line": 165
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpServer",
+    "kind": "fn",
+    "name": "respond",
+    "signature": "pub fn respond(self, req_id: int, resp: HttpResponse) -> Result<bool, IoError>",
+    "path": "packages/http/src/http/server.krm",
+    "line": 180
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpServer",
+    "kind": "fn",
+    "name": "serve_once",
+    "signature": "pub fn serve_once(self, timeout_ms: int) -> Result<bool, IoError>",
+    "path": "packages/http/src/http/server.krm",
+    "line": 188
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpServer",
+    "kind": "fn",
+    "name": "close",
+    "signature": "pub fn close(self) -> Result<unit, IoError>",
+    "path": "packages/http/src/http/server.krm",
+    "line": 194
+  },
+  {
+    "module": "http.websocket",
+    "owner": "",
+    "kind": "struct",
+    "name": "WebSocketClient",
+    "signature": "pub struct WebSocketClient",
+    "path": "packages/http/src/http/websocket.krm",
+    "line": 9
+  },
+  {
+    "module": "http.websocket",
+    "owner": "",
+    "kind": "struct",
+    "name": "WebSocket",
+    "signature": "pub struct WebSocket",
+    "path": "packages/http/src/http/websocket.krm",
+    "line": 13
+  },
+  {
+    "module": "http.websocket",
+    "owner": "WebSocketClient",
+    "kind": "fn",
+    "name": "open",
+    "signature": "pub fn open(bridge_path: str) -> Result<WebSocketClient, IoError>",
+    "path": "packages/http/src/http/websocket.krm",
+    "line": 19
+  },
+  {
+    "module": "http.websocket",
+    "owner": "WebSocketClient",
+    "kind": "fn",
+    "name": "connect",
+    "signature": "pub fn connect(self, url: str, timeout_ms: int) -> Result<WebSocket, IoError>",
+    "path": "packages/http/src/http/websocket.krm",
+    "line": 25
+  },
+  {
+    "module": "http.websocket",
+    "owner": "WebSocketClient",
+    "kind": "fn",
+    "name": "close",
+    "signature": "pub fn close(self) -> Result<unit, IoError>",
+    "path": "packages/http/src/http/websocket.krm",
+    "line": 30
+  },
+  {
+    "module": "http.websocket",
+    "owner": "WebSocket",
+    "kind": "fn",
+    "name": "send_text",
+    "signature": "pub fn send_text(self, text: str) -> Result<int, IoError>",
+    "path": "packages/http/src/http/websocket.krm",
+    "line": 37
+  },
+  {
+    "module": "http.websocket",
+    "owner": "WebSocket",
+    "kind": "fn",
+    "name": "receive_text",
+    "signature": "pub fn receive_text(self) -> Result<str, IoError>",
+    "path": "packages/http/src/http/websocket.krm",
+    "line": 42
+  },
+  {
+    "module": "http.websocket",
+    "owner": "WebSocket",
+    "kind": "fn",
+    "name": "receive_async",
+    "signature": "pub async fn receive_async(self, timeout_ms: int) -> Result<Option<str>, IoError>",
+    "path": "packages/http/src/http/websocket.krm",
+    "line": 47
+  },
+  {
+    "module": "http.websocket",
+    "owner": "WebSocket",
+    "kind": "fn",
+    "name": "close",
+    "signature": "pub fn close(self) -> Result<int, IoError>",
+    "path": "packages/http/src/http/websocket.krm",
+    "line": 58
+  },
+  {
+    "module": "json.value",
+    "owner": "",
+    "kind": "struct",
+    "name": "JsonError",
+    "signature": "pub struct JsonError",
+    "path": "packages/json/src/json/value.krm",
+    "line": 18
+  },
+  {
+    "module": "json.value",
+    "owner": "",
+    "kind": "enum",
+    "name": "JsonValue",
+    "signature": "pub enum JsonValue",
+    "path": "packages/json/src/json/value.krm",
+    "line": 25
+  },
+  {
+    "module": "json.value",
+    "owner": "",
+    "kind": "fn",
+    "name": "array_empty",
+    "signature": "pub fn array_empty() -> JsonValue",
+    "path": "packages/json/src/json/value.krm",
+    "line": 35
+  },
+  {
+    "module": "json.value",
+    "owner": "",
+    "kind": "fn",
+    "name": "object_empty",
+    "signature": "pub fn object_empty() -> JsonValue",
+    "path": "packages/json/src/json/value.krm",
+    "line": 40
+  },
+  {
+    "module": "json.value",
+    "owner": "",
+    "kind": "fn",
+    "name": "parse",
+    "signature": "pub fn parse(text: str) -> Result<JsonValue, JsonError>",
+    "path": "packages/json/src/json/value.krm",
+    "line": 396
+  },
+  {
+    "module": "json.value",
+    "owner": "",
+    "kind": "fn",
+    "name": "stringify_checked",
+    "signature": "pub fn stringify_checked(val: JsonValue) -> Result<str, JsonError>",
+    "path": "packages/json/src/json/value.krm",
+    "line": 459
+  },
+  {
+    "module": "json.value",
+    "owner": "",
+    "kind": "fn",
+    "name": "stringify",
+    "signature": "pub fn stringify(val: JsonValue) -> str",
+    "path": "packages/json/src/json/value.krm",
+    "line": 463
+  },
+  {
+    "module": "json.value",
+    "owner": "",
+    "kind": "fn",
+    "name": "pretty",
+    "signature": "pub fn pretty(val: JsonValue, indent: int) -> Result<str, JsonError>",
+    "path": "packages/json/src/json/value.krm",
+    "line": 508
+  },
+  {
+    "module": "json.value",
+    "owner": "",
+    "kind": "fn",
+    "name": "obj_set",
+    "signature": "pub fn obj_set(target: JsonValue, key: str, val: JsonValue) -> bool",
+    "path": "packages/json/src/json/value.krm",
+    "line": 516
+  },
+  {
+    "module": "json.value",
+    "owner": "",
+    "kind": "fn",
+    "name": "obj_get",
+    "signature": "pub fn obj_get(target: JsonValue, key: str) -> Option<JsonValue>",
+    "path": "packages/json/src/json/value.krm",
+    "line": 529
+  },
+  {
+    "module": "json.value",
+    "owner": "",
+    "kind": "fn",
+    "name": "get_path",
+    "signature": "pub fn get_path(root: JsonValue, keys: List<str>) -> Option<JsonValue>",
+    "path": "packages/json/src/json/value.krm",
+    "line": 540
+  },
+  {
+    "module": "json.value",
+    "owner": "",
+    "kind": "fn",
+    "name": "arr_push",
+    "signature": "pub fn arr_push(target: JsonValue, val: JsonValue) -> bool",
+    "path": "packages/json/src/json/value.krm",
+    "line": 551
+  },
+  {
+    "module": "json.value",
+    "owner": "",
+    "kind": "fn",
+    "name": "is_null",
+    "signature": "pub fn is_null(val: JsonValue) -> bool",
+    "path": "packages/json/src/json/value.krm",
+    "line": 564
+  },
+  {
+    "module": "json.value",
+    "owner": "",
+    "kind": "fn",
+    "name": "as_str",
+    "signature": "pub fn as_str(val: JsonValue) -> Option<str>",
+    "path": "packages/json/src/json/value.krm",
+    "line": 575
+  },
+  {
+    "module": "json.value",
+    "owner": "",
+    "kind": "fn",
+    "name": "as_int",
+    "signature": "pub fn as_int(val: JsonValue) -> Option<int>",
+    "path": "packages/json/src/json/value.krm",
+    "line": 586
+  },
+  {
+    "module": "json.value",
+    "owner": "",
+    "kind": "fn",
+    "name": "as_float",
+    "signature": "pub fn as_float(val: JsonValue) -> Option<f64>",
+    "path": "packages/json/src/json/value.krm",
+    "line": 597
+  },
+  {
+    "module": "json.value",
+    "owner": "",
+    "kind": "fn",
+    "name": "as_bool",
+    "signature": "pub fn as_bool(val: JsonValue) -> Option<bool>",
+    "path": "packages/json/src/json/value.krm",
+    "line": 608
+  },
+  {
+    "module": "json.value",
+    "owner": "",
+    "kind": "fn",
+    "name": "as_array",
+    "signature": "pub fn as_array(val: JsonValue) -> Option<List<JsonValue>>",
+    "path": "packages/json/src/json/value.krm",
+    "line": 619
+  },
+  {
+    "module": "json.value",
+    "owner": "",
+    "kind": "fn",
+    "name": "as_object",
+    "signature": "pub fn as_object(val: JsonValue) -> Option<Map<str, JsonValue>>",
+    "path": "packages/json/src/json/value.krm",
+    "line": 630
+  },
+  {
+    "module": "sqlite.db",
+    "owner": "",
+    "kind": "struct",
+    "name": "Database",
+    "signature": "pub struct Database",
+    "path": "packages/sqlite/src/sqlite/db.krm",
+    "line": 12
+  },
+  {
+    "module": "sqlite.db",
+    "owner": "Database",
+    "kind": "fn",
+    "name": "open",
+    "signature": "pub fn open(bridge_path: str, db_path: str) -> Result<Database, IoError>",
+    "path": "packages/sqlite/src/sqlite/db.krm",
+    "line": 18
+  },
+  {
+    "module": "sqlite.db",
+    "owner": "Database",
+    "kind": "fn",
+    "name": "exec",
+    "signature": "pub fn exec(self, sql: str, params_json: str) -> Result<int, IoError>",
+    "path": "packages/sqlite/src/sqlite/db.krm",
+    "line": 24
+  },
+  {
+    "module": "sqlite.db",
+    "owner": "Database",
+    "kind": "fn",
+    "name": "query_json",
+    "signature": "pub fn query_json(self, sql: str, params_json: str) -> Result<str, IoError>",
+    "path": "packages/sqlite/src/sqlite/db.krm",
+    "line": 31
+  },
+  {
+    "module": "sqlite.db",
+    "owner": "Database",
+    "kind": "fn",
+    "name": "begin",
+    "signature": "pub fn begin(self) -> Result<int, IoError>",
+    "path": "packages/sqlite/src/sqlite/db.krm",
+    "line": 37
+  },
+  {
+    "module": "sqlite.db",
+    "owner": "Database",
+    "kind": "fn",
+    "name": "commit",
+    "signature": "pub fn commit(self) -> Result<int, IoError>",
+    "path": "packages/sqlite/src/sqlite/db.krm",
+    "line": 41
+  },
+  {
+    "module": "sqlite.db",
+    "owner": "Database",
+    "kind": "fn",
+    "name": "rollback",
+    "signature": "pub fn rollback(self) -> Result<int, IoError>",
+    "path": "packages/sqlite/src/sqlite/db.krm",
+    "line": 45
+  },
+  {
+    "module": "sqlite.db",
+    "owner": "Database",
+    "kind": "fn",
+    "name": "close",
+    "signature": "pub fn close(self) -> Result<unit, IoError>",
+    "path": "packages/sqlite/src/sqlite/db.krm",
+    "line": 49
+  },
+  {
+    "module": "sqlite.tasks",
+    "owner": "",
+    "kind": "struct",
+    "name": "LeasedTask",
+    "signature": "pub struct LeasedTask",
+    "path": "packages/sqlite/src/sqlite/tasks.krm",
+    "line": 7
+  },
+  {
+    "module": "sqlite.tasks",
+    "owner": "",
+    "kind": "struct",
+    "name": "TaskQueue",
+    "signature": "pub struct TaskQueue",
+    "path": "packages/sqlite/src/sqlite/tasks.krm",
+    "line": 14
+  },
+  {
+    "module": "sqlite.tasks",
+    "owner": "TaskQueue",
+    "kind": "fn",
+    "name": "open",
+    "signature": "pub fn open(db: Database) -> Result<TaskQueue, IoError>",
+    "path": "packages/sqlite/src/sqlite/tasks.krm",
+    "line": 19
+  },
+  {
+    "module": "sqlite.tasks",
+    "owner": "TaskQueue",
+    "kind": "fn",
+    "name": "schedule",
+    "signature": "pub fn schedule(self, key: str, payload: str, due: int) -> Result<bool, IoError>",
+    "path": "packages/sqlite/src/sqlite/tasks.krm",
+    "line": 25
+  },
+  {
+    "module": "sqlite.tasks",
+    "owner": "TaskQueue",
+    "kind": "fn",
+    "name": "claim",
+    "signature": "pub fn claim(self, now: int, until: int) -> Result<Option<LeasedTask>, IoError>",
+    "path": "packages/sqlite/src/sqlite/tasks.krm",
+    "line": 32
+  },
+  {
+    "module": "sqlite.tasks",
+    "owner": "TaskQueue",
+    "kind": "fn",
+    "name": "complete",
+    "signature": "pub fn complete(self, task: LeasedTask) -> Result<bool, IoError>",
+    "path": "packages/sqlite/src/sqlite/tasks.krm",
+    "line": 45
+  },
+  {
+    "module": "sqlite.tasks",
+    "owner": "TaskQueue",
+    "kind": "fn",
+    "name": "retry",
+    "signature": "pub fn retry(self, task: LeasedTask, due: int) -> Result<bool, IoError>",
+    "path": "packages/sqlite/src/sqlite/tasks.krm",
+    "line": 50
+  },
+  {
+    "module": "std.csv",
+    "owner": "",
+    "kind": "fn",
+    "name": "parse",
+    "signature": "pub fn parse(text: str) -> Result<List<List<str>>, str>",
+    "path": "crates/compiler/stdlib/csv.krm",
+    "line": 2
+  },
+  {
+    "module": "std.csv",
+    "owner": "",
+    "kind": "fn",
+    "name": "encode",
+    "signature": "pub fn encode(rows: List<List<str>>) -> Result<str, str>",
+    "path": "crates/compiler/stdlib/csv.krm",
+    "line": 49
+  },
+  {
+    "module": "std.deque",
+    "owner": "",
+    "kind": "struct",
+    "name": "Deque",
+    "signature": "pub struct Deque<T>",
+    "path": "crates/compiler/stdlib/deque.krm",
+    "line": 2
+  },
+  {
+    "module": "std.deque",
+    "owner": "",
+    "kind": "fn",
+    "name": "deque",
+    "signature": "pub fn deque<T>() -> Deque<T>",
+    "path": "crates/compiler/stdlib/deque.krm",
+    "line": 7
+  },
+  {
+    "module": "std.deque",
+    "owner": "",
+    "kind": "fn",
+    "name": "push_front",
+    "signature": "pub fn push_front<T>(q: Deque<T>, x: T)",
+    "path": "crates/compiler/stdlib/deque.krm",
+    "line": 13
+  },
+  {
+    "module": "std.deque",
+    "owner": "",
+    "kind": "fn",
+    "name": "push_back",
+    "signature": "pub fn push_back<T>(q: Deque<T>, x: T)",
+    "path": "crates/compiler/stdlib/deque.krm",
+    "line": 18
+  },
+  {
+    "module": "std.deque",
+    "owner": "",
+    "kind": "fn",
+    "name": "pop_front",
+    "signature": "pub fn pop_front<T>(q: Deque<T>) -> Option<T>",
+    "path": "crates/compiler/stdlib/deque.krm",
+    "line": 45
+  },
+  {
+    "module": "std.deque",
+    "owner": "",
+    "kind": "fn",
+    "name": "pop_back",
+    "signature": "pub fn pop_back<T>(q: Deque<T>) -> Option<T>",
+    "path": "crates/compiler/stdlib/deque.krm",
+    "line": 49
+  },
+  {
+    "module": "std.deque",
+    "owner": "",
+    "kind": "fn",
+    "name": "to_list",
+    "signature": "pub fn to_list<T>(q: Deque<T>) -> List<T>",
+    "path": "crates/compiler/stdlib/deque.krm",
+    "line": 53
+  },
+  {
+    "module": "std.duration",
+    "owner": "",
+    "kind": "struct",
+    "name": "Duration",
+    "signature": "pub struct Duration",
+    "path": "crates/compiler/stdlib/duration.krm",
+    "line": 1
+  },
+  {
+    "module": "std.duration",
+    "owner": "Duration",
+    "kind": "fn",
+    "name": "from_millis",
+    "signature": "pub fn from_millis(n: int) -> Option<Duration>",
+    "path": "crates/compiler/stdlib/duration.krm",
+    "line": 6
+  },
+  {
+    "module": "std.duration",
+    "owner": "Duration",
+    "kind": "fn",
+    "name": "from_seconds",
+    "signature": "pub fn from_seconds(n: int) -> Option<Duration>",
+    "path": "crates/compiler/stdlib/duration.krm",
+    "line": 11
+  },
+  {
+    "module": "std.duration",
+    "owner": "Duration",
+    "kind": "fn",
+    "name": "as_millis",
+    "signature": "pub fn as_millis(self) -> int",
+    "path": "crates/compiler/stdlib/duration.krm",
+    "line": 16
+  },
+  {
+    "module": "std.duration",
+    "owner": "Duration",
+    "kind": "fn",
+    "name": "checked_add",
+    "signature": "pub fn checked_add(self, other: Duration) -> Option<Duration>",
+    "path": "crates/compiler/stdlib/duration.krm",
+    "line": 18
+  },
+  {
+    "module": "std.iter",
+    "owner": "",
+    "kind": "fn",
+    "name": "map",
+    "signature": "pub fn map<T, U>(items: List<T>, f: fn(T) -> U) -> List<U>",
+    "path": "packages/collections/src/iter.krm",
+    "line": 5
+  },
+  {
+    "module": "std.iter",
+    "owner": "",
+    "kind": "fn",
+    "name": "filter",
+    "signature": "pub fn filter<T>(items: List<T>, pred: fn(T) -> bool) -> List<T>",
+    "path": "packages/collections/src/iter.krm",
+    "line": 13
+  },
+  {
+    "module": "std.iter",
+    "owner": "",
+    "kind": "fn",
+    "name": "fold",
+    "signature": "pub fn fold<T, A>(items: List<T>, init: A, step: fn(A, T) -> A) -> A",
+    "path": "packages/collections/src/iter.krm",
+    "line": 23
+  },
+  {
+    "module": "std.iter",
+    "owner": "",
+    "kind": "fn",
+    "name": "find",
+    "signature": "pub fn find<T>(items: List<T>, pred: fn(T) -> bool) -> Option<T>",
+    "path": "packages/collections/src/iter.krm",
+    "line": 31
+  },
+  {
+    "module": "std.iter",
+    "owner": "",
+    "kind": "fn",
+    "name": "any",
+    "signature": "pub fn any<T>(items: List<T>, pred: fn(T) -> bool) -> bool",
+    "path": "packages/collections/src/iter.krm",
+    "line": 40
+  },
+  {
+    "module": "std.iter",
+    "owner": "",
+    "kind": "fn",
+    "name": "all",
+    "signature": "pub fn all<T>(items: List<T>, pred: fn(T) -> bool) -> bool",
+    "path": "packages/collections/src/iter.krm",
+    "line": 49
+  },
+  {
+    "module": "std.iter",
+    "owner": "",
+    "kind": "fn",
+    "name": "count",
+    "signature": "pub fn count<T>(items: List<T>, pred: fn(T) -> bool) -> int",
+    "path": "packages/collections/src/iter.krm",
+    "line": 58
+  },
+  {
+    "module": "std.iter",
+    "owner": "",
+    "kind": "fn",
+    "name": "take",
+    "signature": "pub fn take<T>(items: List<T>, limit: int) -> List<T>",
+    "path": "packages/collections/src/iter.krm",
+    "line": 68
+  },
+  {
+    "module": "std.iter",
+    "owner": "",
+    "kind": "fn",
+    "name": "skip",
+    "signature": "pub fn skip<T>(items: List<T>, offset: int) -> List<T>",
+    "path": "packages/collections/src/iter.krm",
+    "line": 78
+  },
+  {
+    "module": "std.iter",
+    "owner": "",
+    "kind": "fn",
+    "name": "reverse",
+    "signature": "pub fn reverse<T>(items: List<T>) -> List<T>",
+    "path": "packages/collections/src/iter.krm",
+    "line": 91
+  },
+  {
+    "module": "std.iter",
+    "owner": "",
+    "kind": "fn",
+    "name": "sorted_by",
+    "signature": "pub fn sorted_by<T>(items: List<T>, less: fn(T, T) -> bool) -> List<T>",
+    "path": "packages/collections/src/iter.krm",
+    "line": 102
+  },
+  {
+    "module": "std.queue",
+    "owner": "",
+    "kind": "struct",
+    "name": "Queue",
+    "signature": "pub struct Queue<T>",
+    "path": "crates/compiler/stdlib/queue.krm",
+    "line": 6
+  },
+  {
+    "module": "std.queue",
+    "owner": "",
+    "kind": "fn",
+    "name": "queue",
+    "signature": "pub fn queue<T>() -> Queue<T>",
+    "path": "crates/compiler/stdlib/queue.krm",
+    "line": 10
+  },
+  {
+    "module": "std.queue",
+    "owner": "",
+    "kind": "fn",
+    "name": "enqueue",
+    "signature": "pub fn enqueue<T>(queue_value: Queue<T>, value: T)",
+    "path": "crates/compiler/stdlib/queue.krm",
+    "line": 15
+  },
+  {
+    "module": "std.queue",
+    "owner": "",
+    "kind": "fn",
+    "name": "dequeue",
+    "signature": "pub fn dequeue<T>(queue_value: Queue<T>) -> Option<T>",
+    "path": "crates/compiler/stdlib/queue.krm",
+    "line": 19
+  },
+  {
+    "module": "std.text",
+    "owner": "",
+    "kind": "struct",
+    "name": "StringBuilder",
+    "signature": "pub struct StringBuilder",
+    "path": "crates/compiler/stdlib/text.krm",
+    "line": 1
+  },
+  {
+    "module": "std.text",
+    "owner": "StringBuilder",
+    "kind": "fn",
+    "name": "new",
+    "signature": "pub fn new() -> StringBuilder",
+    "path": "crates/compiler/stdlib/text.krm",
+    "line": 6
+  },
+  {
+    "module": "std.text",
+    "owner": "StringBuilder",
+    "kind": "fn",
+    "name": "append",
+    "signature": "pub fn append(self, value: str)",
+    "path": "crates/compiler/stdlib/text.krm",
+    "line": 11
+  },
+  {
+    "module": "std.text",
+    "owner": "StringBuilder",
+    "kind": "fn",
+    "name": "finish",
+    "signature": "pub fn finish(self) -> str",
+    "path": "crates/compiler/stdlib/text.krm",
+    "line": 15
+  },
+  {
+    "module": "std.text",
+    "owner": "StringBuilder",
+    "kind": "fn",
+    "name": "clear",
+    "signature": "pub fn clear(self)",
+    "path": "crates/compiler/stdlib/text.krm",
+    "line": 19
+  },
+  {
+    "module": "std.text",
+    "owner": "",
+    "kind": "fn",
+    "name": "slice",
+    "signature": "pub fn slice(text: str, start: int, end: int) -> Option<str>",
+    "path": "crates/compiler/stdlib/text.krm",
+    "line": 25
+  },
+  {
+    "module": "std.walk",
+    "owner": "",
+    "kind": "fn",
+    "name": "files",
+    "signature": "pub fn files(root: str) -> Result<List<str>, IoError>",
+    "path": "crates/compiler/stdlib/walk.krm",
+    "line": 8
+  }
+]
