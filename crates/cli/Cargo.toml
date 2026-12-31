@@ -10,3 +10,5 @@ kurumi-compiler = { path = "../compiler" }
 kurumi-native = { path = "../native" }
 serde_json = "1"
 url = "2"
+semver = "1"
+sha2 = "0.11"

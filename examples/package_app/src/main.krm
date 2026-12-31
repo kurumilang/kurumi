@@ -1,0 +1,5 @@
+import pricing.tax.total_cents
+
+fn main() {
+    print(total_cents(1299, 20))
+}

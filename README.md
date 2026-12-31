@@ -233,7 +233,7 @@ The compiler is implemented across four crates (`cli`, `compiler`, `native`, `ru
 
 The source tree includes loops, floating-point arithmetic, generic functions and types, closures, collections and native async tasks. Explore the [runnable examples](examples/essentials), [async runtime](docs/essentials/ASYNC-DESIGN.md) and [known limitations](docs/essentials/KNOWN-LIMITATIONS.md).
 
-The package manager resolves local packages and checks their lockfile. The [Discord SDK](packages/discord/README.md) includes an offline [moderation and ticket bot](packages/discord/examples/guild_bot). The HTTP, Discord and SQLite packages use native bridges. Building the SQLite bridge requires the system SQLite development library.
+The [package manager](docs/PACKAGES.md) resolves path dependencies, pinned Git commits and local registry versions. Builds verify the lockfile offline. The [Discord SDK](packages/discord/README.md) includes an offline [moderation and ticket bot](packages/discord/examples/guild_bot). The HTTP, Discord and SQLite packages use native bridges. Building the SQLite bridge requires the system SQLite development library.
 
 ---
 

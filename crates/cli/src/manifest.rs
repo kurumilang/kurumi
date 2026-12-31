@@ -2,12 +2,45 @@
 //! management for Kurumi projects.
 //!
 //! Security & design invariants:
-//! - Pure declarative TOML subset (zero build-script execution, zero network calls).
+//! - Pure declarative TOML subset (no build scripts, offline by default).
 //! - Validates package names (`[a-z0-9_-]+`), rejects NUL bytes and invalid native ABI versions.
 //! - Detects dependency cycles deterministically.
 //! - Generates deterministic SHA-256 package source digests in `kurumi.lock`.
 
-use crate::build::sha256;
+use crate::{build::sha256, staging::Staging};
+use semver::{Version, VersionReq};
+
+#[derive(Debug, Clone)]
+enum Source {
+    Path(PathBuf),
+    Git(String, String),
+    Registry(String),
+    Inherited,
+}
+
+mod resolve;
+mod snapshot;
+use resolve::{Mode, resolve};
+
+#[derive(Debug, Clone)]
+struct Dependency {
+    source: Source,
+    requirement: Option<VersionReq>,
+}
+
+impl Dependency {
+    fn check(&self, name: &str, version: &str, parent: &str) -> io::Result<()> {
+        if let Some(req) = &self.requirement
+            && !Version::parse(version).is_ok_and(|v| req.matches(&v))
+        {
+            return Err(io::Error::other(format!(
+                "dependency conflict: {parent} requires {name} {req}, found {version}"
+            )));
+        }
+        Ok(())
+    }
+}
+
 use std::{
     collections::BTreeMap,
     fs, io,
@@ -20,17 +53,18 @@ pub const SUPPORTED_NATIVE_ABI: u32 = 1;
 pub struct ProjectManifest {
     pub name: String,
     pub entry: PathBuf,
-    pub dependencies: BTreeMap<String, PathBuf>,
+    dependencies: BTreeMap<String, Dependency>,
 }
 
 #[derive(Debug, Clone)]
 pub struct PackageMeta {
+    origin: String,
     pub name: String,
     pub version: String,
     pub native_abi: Option<u32>,
     pub native_lib: Option<String>,
     pub src_dir: PathBuf,
-    pub dependencies: BTreeMap<String, PathBuf>,
+    dependencies: BTreeMap<String, Dependency>,
 }
 
 pub fn valid_package_name(name: &str) -> bool {
@@ -159,11 +193,11 @@ fn validate_project_entry(entry: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn parse_inline_path(raw: &str) -> Option<String> {
+fn parse_dependency(raw: &str) -> Option<Dependency> {
     let s = raw.trim();
     let inner = s.strip_prefix('{')?.strip_suffix('}')?.trim();
     let mut rest = inner;
-    let mut path: Option<String> = None;
+    let mut fields = BTreeMap::new();
     loop {
         rest = rest.trim_start();
         if rest.is_empty() {
@@ -176,11 +210,11 @@ fn parse_inline_path(raw: &str) -> Option<String> {
         }
         let after = rest[eq + 1..].trim_start();
         let (value, consumed) = parse_quoted_prefix(after)?;
-        if key == "path" {
-            if path.is_some() {
-                return None;
-            }
-            path = Some(value);
+        if value.is_empty()
+            || value.chars().any(char::is_control)
+            || fields.insert(key, value).is_some()
+        {
+            return None;
         }
         rest = after[consumed..].trim_start();
         if rest.is_empty() {
@@ -188,7 +222,52 @@ fn parse_inline_path(raw: &str) -> Option<String> {
         }
         rest = rest.strip_prefix(',')?;
     }
-    path
+    let requirement = fields
+        .remove("version")
+        .map(|s| VersionReq::parse(&s))
+        .transpose()
+        .ok()?;
+    let source = if let Some(path) = fields.remove("path") {
+        Source::Path(path.into())
+    } else if let Some(git) = fields.remove("git") {
+        let rev = fields.remove("rev")?;
+        if rev.len() != 40
+            || !rev.bytes().all(|b| b.is_ascii_hexdigit())
+            || git.contains(['#', '?', '@'])
+        {
+            return None;
+        }
+        Source::Git(git, rev.to_ascii_lowercase())
+    } else if requirement.is_some() {
+        fields
+            .remove("registry")
+            .map_or(Source::Inherited, Source::Registry)
+    } else {
+        return None;
+    };
+    fields.is_empty().then_some(Dependency {
+        source,
+        requirement,
+    })
+}
+
+fn add_dependency(
+    deps: &mut BTreeMap<String, Dependency>,
+    name: &str,
+    raw: &str,
+) -> io::Result<()> {
+    if name == "std" {
+        return Err(io::Error::other("std is reserved"));
+    }
+    let dep = parse_dependency(raw).ok_or_else(|| {
+        io::Error::other(format!(
+            "invalid source or version constraint for dependency '{name}'"
+        ))
+    })?;
+    if deps.insert(name.to_string(), dep).is_some() {
+        return Err(io::Error::other(format!("duplicate dependency '{name}'")));
+    }
+    Ok(())
 }
 
 pub fn parse_project_manifest(text: &str) -> io::Result<ProjectManifest> {
@@ -223,6 +302,7 @@ pub fn parse_project_manifest(text: &str) -> io::Result<ProjectManifest> {
                 }
                 "version" => {
                     let _ = parse_toml_string(val)
+                        .and_then(|v| Version::parse(&v).ok())
                         .ok_or_else(|| io::Error::other("invalid package.version"))?;
                 }
                 "entry" => {
@@ -240,12 +320,7 @@ pub fn parse_project_manifest(text: &str) -> io::Result<ProjectManifest> {
                         "invalid dependency name '{key}' in kurumi.toml"
                     )));
                 }
-                let dep_path = parse_inline_path(val).ok_or_else(|| {
-                    io::Error::other(format!(
-                        "dependency '{key}' must specify {{ path = \"...\" }}"
-                    ))
-                })?;
-                dependencies.insert(key.to_string(), PathBuf::from(dep_path));
+                add_dependency(&mut dependencies, key, val)?;
             }
             _ => {}
         }
@@ -262,6 +337,12 @@ pub fn parse_project_manifest(text: &str) -> io::Result<ProjectManifest> {
 
 pub fn load_package_meta(dep_dir: &Path) -> io::Result<PackageMeta> {
     let pkg_toml = dep_dir.join("package.toml");
+    let info = fs::symlink_metadata(&pkg_toml)?;
+    if !info.is_file() || info.len() > 1024 * 1024 {
+        return Err(io::Error::other(
+            "expected regular package.toml without symlinks, at most 1 MiB",
+        ));
+    }
     let text = fs::read_to_string(&pkg_toml).map_err(|e| {
         io::Error::other(format!(
             "cannot read package manifest {}: {e}",
@@ -270,7 +351,7 @@ pub fn load_package_meta(dep_dir: &Path) -> io::Result<PackageMeta> {
     })?;
     let mut section = "";
     let mut name = String::new();
-    let mut version = "0.1.0".to_string();
+    let mut version = String::new();
     let mut native_abi = None;
     let mut native_lib = None;
     let mut dependencies = BTreeMap::new();
@@ -326,12 +407,13 @@ pub fn load_package_meta(dep_dir: &Path) -> io::Result<PackageMeta> {
                         pkg_toml.display()
                     )));
                 }
-                if let Some(p) = parse_inline_path(val) {
-                    dependencies.insert(key.to_string(), PathBuf::from(p));
-                }
+                add_dependency(&mut dependencies, key, val)?;
             }
             _ => {}
         }
+    }
+    if version.is_empty() {
+        return Err(io::Error::other("missing package version"));
     }
     if !valid_package_name(&name) {
         return Err(io::Error::other(format!(
@@ -347,6 +429,7 @@ pub fn load_package_meta(dep_dir: &Path) -> io::Result<PackageMeta> {
         )));
     }
     Ok(PackageMeta {
+        origin: String::new(),
         name,
         version,
         native_abi,
@@ -356,48 +439,15 @@ pub fn load_package_meta(dep_dir: &Path) -> io::Result<PackageMeta> {
     })
 }
 
-fn resolve_dep_graph(
-    base_dir: &Path,
-    deps: &BTreeMap<String, PathBuf>,
-    stack: &mut Vec<String>,
-    resolved: &mut BTreeMap<String, (PathBuf, PackageMeta)>,
-) -> io::Result<()> {
-    for (dep_name, rel_path) in deps {
-        if stack.contains(dep_name) {
-            return Err(io::Error::other(format!(
-                "dependency cycle detected involving '{dep_name}'"
-            )));
-        }
-        let dep_dir = if rel_path.is_absolute() {
-            rel_path.clone()
-        } else {
-            base_dir.join(rel_path)
-        };
-        let canon = fs::canonicalize(&dep_dir).unwrap_or_else(|_| dep_dir.clone());
-        if let Some((existing_dir, _)) = resolved.get(dep_name) {
-            if *existing_dir != canon {
-                return Err(io::Error::other(format!(
-                    "dependency conflict for '{dep_name}': {} vs {}",
-                    existing_dir.display(),
-                    canon.display()
-                )));
-            }
-            continue;
-        }
-        let meta = load_package_meta(&dep_dir)?;
-        if meta.name != *dep_name {
-            return Err(io::Error::other(format!(
-                "dependency '{dep_name}' points to package named '{}'",
-                meta.name
-            )));
-        }
-        let child_deps = meta.dependencies.clone();
-        resolved.insert(dep_name.clone(), (canon.clone(), meta));
-        stack.push(dep_name.clone());
-        resolve_dep_graph(&canon, &child_deps, stack, resolved)?;
-        stack.pop();
-    }
-    Ok(())
+pub fn cmd_pack(path: &Path) -> io::Result<u8> {
+    snapshot::pack(path)
+}
+pub fn cmd_fetch() -> io::Result<u8> {
+    let cwd = std::env::current_dir()?;
+    let manifest = parse_project_manifest(&fs::read_to_string(cwd.join("kurumi.toml"))?)?;
+    let graph = resolve(&cwd, &manifest, Mode::Fetch)?;
+    verify_lockfile(&cwd, &graph)?;
+    Ok(0)
 }
 
 /// Discovers `kurumi.toml` in `entry_dir` or its immediate parent (for `src/main.krm` layouts).
@@ -424,10 +474,8 @@ pub fn discover_dependencies(entry_file: &Path) -> io::Result<BTreeMap<String, P
     let manifest_text = fs::read_to_string(project_dir.join("kurumi.toml"))?;
     let manifest = parse_project_manifest(&manifest_text)?;
 
-    let mut graph = BTreeMap::new();
-    let mut stack = vec![manifest.name.clone()];
-    resolve_dep_graph(&project_dir, &manifest.dependencies, &mut stack, &mut graph)?;
-    verify_lockfile(&project_dir, &manifest, &graph)?;
+    let graph = resolve(&project_dir, &manifest, Mode::Offline)?;
+    verify_lockfile(&project_dir, &graph)?;
     let resolved = graph
         .into_iter()
         .map(|(k, (_, meta))| (k, meta.src_dir))
@@ -437,6 +485,9 @@ pub fn discover_dependencies(entry_file: &Path) -> io::Result<BTreeMap<String, P
 
 fn hash_krm_tree(root: &Path, dir: &Path, out: &mut Vec<u8>) -> io::Result<()> {
     let mut entries: Vec<PathBuf> = Vec::new();
+    if dir.strip_prefix(root).unwrap().components().count() > 64 {
+        return Err(io::Error::other("package source depth exceeded"));
+    }
     for entry in fs::read_dir(dir)? {
         entries.push(entry?.path());
     }
@@ -459,7 +510,14 @@ fn hash_krm_tree(root: &Path, dir: &Path, out: &mut Vec<u8>) -> io::Result<()> {
                 .ok_or_else(|| io::Error::other("package source path must be valid UTF-8"))?;
             out.extend_from_slice(rel.as_bytes());
             out.push(0);
-            out.extend_from_slice(&fs::read(&p)?);
+            if meta.len() > 4 * 1024 * 1024 || out.len() > 32 * 1024 * 1024 {
+                return Err(io::Error::other("package source size limit exceeded"));
+            }
+            let source = fs::read(&p)?;
+            if source.contains(&0) {
+                return Err(io::Error::other("NUL in package source"));
+            }
+            out.extend_from_slice(&source);
             out.push(0);
         }
     }
@@ -481,28 +539,12 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 fn build_lock_packages(
-    manifest: &ProjectManifest,
     graph: &BTreeMap<String, (PathBuf, PackageMeta)>,
 ) -> io::Result<BTreeMap<String, LockPackage>> {
     let mut packages = BTreeMap::new();
     for (dep_name, (canon_dir, meta)) in graph {
-        let root_meta = fs::symlink_metadata(&meta.src_dir)?;
-        if root_meta.file_type().is_symlink() {
-            return Err(io::Error::other(format!(
-                "package source directory must not be a symlink: {}",
-                meta.src_dir.display()
-            )));
-        }
-        let mut buf = Vec::new();
-        hash_krm_tree(&meta.src_dir, &meta.src_dir, &mut buf)?;
-        let hex = hex_encode(&sha256(&buf));
-        let display_path = manifest
-            .dependencies
-            .get(dep_name)
-            .unwrap_or(canon_dir)
-            .to_str()
-            .ok_or_else(|| io::Error::other("package dependency path must be valid UTF-8"))?
-            .replace('\\', "/");
+        let hex = resolve::digest(canon_dir)?;
+        let display_path = meta.origin.clone();
         packages.insert(
             dep_name.clone(),
             LockPackage {
@@ -537,6 +579,7 @@ fn render_lockfile(packages: &BTreeMap<String, LockPackage>) -> String {
         }
         lock.push('\n');
     }
+    lock.pop();
     lock
 }
 
@@ -645,10 +688,9 @@ fn parse_lockfile(text: &str) -> io::Result<BTreeMap<String, LockPackage>> {
 
 fn verify_lockfile(
     project_dir: &Path,
-    manifest: &ProjectManifest,
     graph: &BTreeMap<String, (PathBuf, PackageMeta)>,
 ) -> io::Result<()> {
-    let expected = build_lock_packages(manifest, graph)?;
+    let expected = build_lock_packages(graph)?;
     let lock_path = project_dir.join("kurumi.lock");
     if !lock_path.exists() {
         if expected.is_empty() {
@@ -690,12 +732,75 @@ fn verify_lockfile(
     ))
 }
 
-pub fn write_lockfile(project_dir: &Path, manifest: &ProjectManifest) -> io::Result<()> {
-    let mut graph = BTreeMap::new();
-    let mut stack = vec![manifest.name.clone()];
-    resolve_dep_graph(project_dir, &manifest.dependencies, &mut stack, &mut graph)?;
-    let packages = build_lock_packages(manifest, &graph)?;
-    fs::write(project_dir.join("kurumi.lock"), render_lockfile(&packages))
+fn save(project: &Path, text: &str, edit: bool) -> io::Result<()> {
+    let manifest = parse_project_manifest(text)?;
+    let graph = resolve(
+        project,
+        &manifest,
+        if edit { Mode::Edit } else { Mode::Update },
+    )?;
+    let packages = build_lock_packages(&graph)?;
+    let stage = Staging::new(project)?;
+    let lock = project.join("kurumi.lock");
+    let file = project.join("kurumi.toml");
+    for path in [&lock, &file] {
+        if fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) {
+            return Err(io::Error::other(
+                "expected regular manifest and lockfile without symlinks",
+            ));
+        }
+    }
+    let staged = stage.0.join("lock");
+    fs::write(&staged, render_lockfile(&packages))?;
+    if edit {
+        fs::write(stage.0.join("manifest"), text)?;
+        fs::hard_link(&file, stage.0.join("original"))?;
+        fs::rename(stage.0.join("manifest"), &file)?;
+    }
+    if let Err(e) = fs::rename(staged, lock) {
+        if edit {
+            fs::rename(stage.0.join("original"), file)?;
+        }
+        return Err(e);
+    }
+    Ok(())
+}
+
+pub fn cmd_update() -> io::Result<u8> {
+    let cwd = std::env::current_dir()?;
+    save(&cwd, &fs::read_to_string(cwd.join("kurumi.toml"))?, false)?;
+    println!("Updated kurumi.lock");
+    Ok(0)
+}
+
+pub fn cmd_new(target: &Path, library: bool) -> io::Result<u8> {
+    let name = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| io::Error::other("missing project name"))?;
+    if !valid_package_name(name)
+        || (library
+            && (name == "std"
+                || name.contains('-')
+                || name.starts_with(|c: char| c.is_ascii_digit())))
+    {
+        return Err(io::Error::other("invalid project or module name"));
+    }
+    fs::create_dir(target)?;
+    if !library {
+        return cmd_init(target);
+    }
+    let dir = target.join("src").join(name);
+    fs::create_dir_all(&dir)?;
+    fs::write(
+        target.join("package.toml"),
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\n"),
+    )?;
+    fs::write(
+        dir.join("lib.krm"),
+        "pub fn answer() -> int {\n    return 42\n}\n",
+    )?;
+    Ok(0)
 }
 
 pub fn cmd_init(target: &Path) -> io::Result<u8> {
@@ -732,63 +837,55 @@ pub fn cmd_init(target: &Path) -> io::Result<u8> {
     Ok(0)
 }
 
-pub fn cmd_add(dep_name: &str, dep_path: &Path) -> io::Result<u8> {
-    if !valid_package_name(dep_name) {
-        return Err(io::Error::other(format!(
-            "invalid package name '{dep_name}'"
-        )));
+pub fn cmd_add(name: &str, args: Vec<std::ffi::OsString>) -> io::Result<u8> {
+    if !valid_package_name(name) {
+        return Err(io::Error::other("invalid dependency name"));
     }
+    let mut fields = Vec::new();
+    let (pairs, remainder) = args.as_chunks::<2>();
+    for pair in pairs {
+        let key = match pair[0].to_str() {
+            Some("--path") => "path",
+            Some("--git") => "git",
+            Some("--rev") => "rev",
+            Some("--registry") => "registry",
+            Some("--version") => "version",
+            _ => return Err(io::Error::other("unexpected dependency option")),
+        };
+        let value = pair[1]
+            .to_str()
+            .ok_or_else(|| io::Error::other("expected UTF-8 dependency value"))?;
+        fields.push(format!("{key} = {}", escape_toml_string(value)));
+    }
+    if !remainder.is_empty() {
+        return Err(io::Error::other("missing dependency option value"));
+    }
+    let line = format!("{name} = {{ {} }}\n", fields.join(", "));
     let cwd = std::env::current_dir()?;
-    let manifest_path = cwd.join("kurumi.toml");
-    if !manifest_path.is_file() {
-        return Err(io::Error::other(
-            "kurumi.toml not found in current directory (run 'kurumi init <dir>' first)",
-        ));
-    }
-    let resolved_dep = if dep_path.is_absolute() {
-        dep_path.to_path_buf()
-    } else {
-        cwd.join(dep_path)
-    };
-    let meta = load_package_meta(&resolved_dep)?;
-    if meta.name != dep_name {
-        return Err(io::Error::other(format!(
-            "package at {} is named '{}', expected '{dep_name}'",
-            dep_path.display(),
-            meta.name
-        )));
-    }
-
-    let mut text = fs::read_to_string(&manifest_path)?;
-    let mut manifest = parse_project_manifest(&text)?;
-    let rel_str = dep_path
-        .to_str()
-        .ok_or_else(|| io::Error::other("dependency path must be valid UTF-8"))?
-        .replace('\\', "/");
-    if manifest.dependencies.contains_key(dep_name) {
-        return Err(io::Error::other(format!(
-            "dependency '{dep_name}' is already declared in kurumi.toml"
-        )));
-    }
-    if !text.contains("[dependencies]") {
-        text.push_str("\n[dependencies]\n");
-    }
+    let mut text = fs::read_to_string(cwd.join("kurumi.toml"))?;
     if !text.ends_with('\n') {
         text.push('\n');
     }
-    text.push_str(&format!(
-        "{dep_name} = {{ path = {} }}\n",
-        escape_toml_string(&rel_str)
-    ));
-    fs::write(&manifest_path, &text)?;
-    manifest
-        .dependencies
-        .insert(dep_name.to_string(), PathBuf::from(&rel_str));
-    write_lockfile(&cwd, &manifest)?;
-    println!(
-        "Added dependency '{dep_name}' ({}) and updated kurumi.lock",
-        meta.version
-    );
+    let mut at = 0;
+    for header in text.split_inclusive('\n') {
+        at += header.len();
+        if strip_toml_comment(header)
+            .trim()
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .is_some_and(|s| s.trim() == "dependencies")
+        {
+            break;
+        }
+        if at == text.len() {
+            text.push_str("\n[dependencies]\n");
+            at = text.len();
+            break;
+        }
+    }
+    text.insert_str(at, &line);
+    save(&cwd, &text, true)?;
+    println!("Added dependency '{name}' and updated kurumi.lock");
     Ok(0)
 }
 
@@ -815,9 +912,9 @@ pub fn cmd_remove(dep_name: &str) -> io::Result<u8> {
     let mut out = String::new();
     let mut in_deps = false;
     for line in text.lines() {
-        let trimmed = line.trim();
+        let trimmed = strip_toml_comment(line).trim();
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            in_deps = trimmed == "[dependencies]";
+            in_deps = trimmed[1..trimmed.len() - 1].trim() == "dependencies";
         } else if in_deps
             && let Some((k, _)) = trimmed.split_once('=')
             && k.trim() == dep_name
@@ -827,8 +924,7 @@ pub fn cmd_remove(dep_name: &str) -> io::Result<u8> {
         out.push_str(line);
         out.push('\n');
     }
-    fs::write(&manifest_path, out)?;
-    write_lockfile(&cwd, &manifest)?;
+    save(&cwd, &out, true)?;
     println!("Removed dependency '{dep_name}' and updated kurumi.lock");
     Ok(0)
 }
@@ -843,16 +939,33 @@ pub fn cmd_tree() -> io::Result<u8> {
     }
     let text = fs::read_to_string(&manifest_path)?;
     let manifest = parse_project_manifest(&text)?;
-    let mut graph = BTreeMap::new();
-    let mut stack = vec![manifest.name.clone()];
-    resolve_dep_graph(&cwd, &manifest.dependencies, &mut stack, &mut graph)?;
+    let graph = resolve(&cwd, &manifest, Mode::Offline)?;
+    verify_lockfile(&cwd, &graph)?;
     println!("{} ({})", manifest.name, manifest.entry.display());
-    for (name, (_, meta)) in &graph {
-        let abi = meta
-            .native_abi
-            .map_or_else(String::new, |v| format!(" [native ABI v{v}]"));
-        println!("├── {} v{}{}", name, meta.version, abi);
+    fn show(
+        deps: &BTreeMap<String, Dependency>,
+        graph: &BTreeMap<String, (PathBuf, PackageMeta)>,
+        seen: &mut std::collections::BTreeSet<String>,
+        depth: usize,
+    ) {
+        for name in deps.keys() {
+            let meta = &graph[name].1;
+            let abi = meta
+                .native_abi
+                .map_or_else(String::new, |v| format!(" [native ABI v{v}]"));
+            println!(
+                "{}├── {} v{}{}",
+                "    ".repeat(depth),
+                name,
+                meta.version,
+                abi
+            );
+            if seen.insert(name.clone()) {
+                show(&meta.dependencies, graph, seen, depth + 1);
+            }
+        }
     }
+    show(&manifest.dependencies, &graph, &mut Default::default(), 0);
     Ok(0)
 }
 
@@ -888,7 +1001,7 @@ pub fn cmd_clean() -> io::Result<u8> {
 pub fn discover_test_files(root: &Path) -> io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
-        if !dir.is_dir() {
+        if !dir.is_dir() || dir.is_symlink() {
             return Ok(());
         }
         let mut entries: Vec<PathBuf> = fs::read_dir(dir)?
@@ -896,6 +1009,9 @@ pub fn discover_test_files(root: &Path) -> io::Result<Vec<PathBuf>> {
             .collect();
         entries.sort();
         for p in entries {
+            if p.is_symlink() || p.file_name().is_some_and(|n| n == ".kurumi-cache") {
+                continue;
+            }
             if p.is_dir() {
                 walk(&p, out)?;
             } else if p
