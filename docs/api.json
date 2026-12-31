@@ -906,7 +906,7 @@
     "name": "group",
     "signature": "pub fn group(self) -> Option<str>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 89
+    "line": 87
   },
   {
     "module": "discord.models",
@@ -915,7 +915,7 @@
     "name": "subcommand",
     "signature": "pub fn subcommand(self) -> Option<str>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 93
+    "line": 91
   },
   {
     "module": "discord.models",
@@ -924,7 +924,16 @@
     "name": "boolean",
     "signature": "pub fn boolean(self, key: str) -> Option<bool>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 97
+    "line": 95
+  },
+  {
+    "module": "discord.models",
+    "owner": "CommandOptions",
+    "kind": "fn",
+    "name": "number",
+    "signature": "pub fn number(self, key: str) -> Option<f64>",
+    "path": "packages/discord/src/discord/models.krm",
+    "line": 103
   },
   {
     "module": "discord.models",
@@ -933,7 +942,7 @@
     "name": "integer",
     "signature": "pub fn integer(self, key: str) -> Option<int>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 105
+    "line": 114
   },
   {
     "module": "discord.models",
@@ -942,7 +951,7 @@
     "name": "AutocompleteContext",
     "signature": "pub struct AutocompleteContext",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 126
+    "line": 135
   },
   {
     "module": "discord.models",
@@ -951,7 +960,7 @@
     "name": "string",
     "signature": "pub fn string(self, name: str, value: str)",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 142
+    "line": 151
   },
   {
     "module": "discord.models",
@@ -960,7 +969,7 @@
     "name": "integer",
     "signature": "pub fn integer(self, name: str, value: int)",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 148
+    "line": 157
   },
   {
     "module": "discord.models",
@@ -969,7 +978,7 @@
     "name": "number",
     "signature": "pub fn number(self, name: str, value: f64)",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 153
+    "line": 162
   },
   {
     "module": "discord.models",
@@ -978,7 +987,7 @@
     "name": "respond",
     "signature": "pub fn respond(self) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 158
+    "line": 167
   },
   {
     "module": "discord.models",
@@ -987,7 +996,7 @@
     "name": "CommandContext",
     "signature": "pub struct CommandContext",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 188
+    "line": 197
   },
   {
     "module": "discord.models",
@@ -996,7 +1005,7 @@
     "name": "reply_v2",
     "signature": "pub fn reply_v2(self, message: ComponentsV2, ephemeral: bool) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 205
+    "line": 214
   },
   {
     "module": "discord.models",
@@ -1005,7 +1014,7 @@
     "name": "show_modal",
     "signature": "pub fn show_modal(self, modal: ModalBuilder) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 209
+    "line": 218
   },
   {
     "module": "discord.models",
@@ -1014,7 +1023,7 @@
     "name": "option",
     "signature": "pub fn option(self, key: str) -> Option<str>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 213
+    "line": 222
   },
   {
     "module": "discord.models",
@@ -1023,7 +1032,7 @@
     "name": "reply",
     "signature": "pub fn reply(self, text: str) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 217
+    "line": 226
   },
   {
     "module": "discord.models",
@@ -1032,7 +1041,7 @@
     "name": "reply_ephemeral",
     "signature": "pub fn reply_ephemeral(self, text: str) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 225
+    "line": 234
   },
   {
     "module": "discord.models",
@@ -1041,7 +1050,7 @@
     "name": "defer",
     "signature": "pub fn defer(self, ephemeral: bool) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 233
+    "line": 242
   },
   {
     "module": "discord.models",
@@ -1050,7 +1059,7 @@
     "name": "edit_reply",
     "signature": "pub fn edit_reply(self, text: str) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 244
+    "line": 253
   },
   {
     "module": "discord.models",
@@ -1059,7 +1068,7 @@
     "name": "delete_reply",
     "signature": "pub fn delete_reply(self) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 252
+    "line": 261
   },
   {
     "module": "discord.models",
@@ -1068,7 +1077,7 @@
     "name": "followup",
     "signature": "pub fn followup(self, text: str) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 259
+    "line": 268
   },
   {
     "module": "discord.models",
@@ -1077,7 +1086,7 @@
     "name": "followup_ephemeral",
     "signature": "pub fn followup_ephemeral(self, text: str) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 267
+    "line": 276
   },
   {
     "module": "discord.models",
@@ -1086,7 +1095,7 @@
     "name": "ModalContext",
     "signature": "pub struct ModalContext",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 276
+    "line": 285
   },
   {
     "module": "discord.models",
@@ -1095,7 +1104,7 @@
     "name": "field",
     "signature": "pub fn field(self, key: str) -> Option<str>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 288
+    "line": 297
   },
   {
     "module": "discord.models",
@@ -1104,7 +1113,7 @@
     "name": "reply_v2",
     "signature": "pub fn reply_v2(self, message: ComponentsV2, ephemeral: bool) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 298
+    "line": 307
   },
   {
     "module": "discord.models",
@@ -1113,7 +1122,7 @@
     "name": "reply",
     "signature": "pub fn reply(self, text: str) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 302
+    "line": 311
   },
   {
     "module": "discord.models",
@@ -1122,7 +1131,7 @@
     "name": "reply_ephemeral",
     "signature": "pub fn reply_ephemeral(self, text: str) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 310
+    "line": 319
   },
   {
     "module": "discord.models",
@@ -1131,7 +1140,7 @@
     "name": "ComponentContext",
     "signature": "pub struct ComponentContext",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 320
+    "line": 329
   },
   {
     "module": "discord.models",
@@ -1140,7 +1149,7 @@
     "name": "reply_v2",
     "signature": "pub fn reply_v2(self, message: ComponentsV2, ephemeral: bool) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 332
+    "line": 341
   },
   {
     "module": "discord.models",
@@ -1149,7 +1158,7 @@
     "name": "show_modal",
     "signature": "pub fn show_modal(self, modal: ModalBuilder) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 336
+    "line": 345
   },
   {
     "module": "discord.models",
@@ -1158,7 +1167,7 @@
     "name": "reply",
     "signature": "pub fn reply(self, text: str) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 340
+    "line": 349
   },
   {
     "module": "discord.models",
@@ -1167,7 +1176,7 @@
     "name": "reply_ephemeral",
     "signature": "pub fn reply_ephemeral(self, text: str) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 348
+    "line": 357
   },
   {
     "module": "discord.models",
@@ -1176,7 +1185,7 @@
     "name": "defer",
     "signature": "pub fn defer(self, ephemeral: bool) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 356
+    "line": 365
   },
   {
     "module": "discord.models",
@@ -1185,7 +1194,7 @@
     "name": "edit_reply",
     "signature": "pub fn edit_reply(self, text: str) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 367
+    "line": 376
   },
   {
     "module": "discord.models",
@@ -1194,7 +1203,7 @@
     "name": "delete_reply",
     "signature": "pub fn delete_reply(self) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 375
+    "line": 384
   },
   {
     "module": "discord.models",
@@ -1203,7 +1212,7 @@
     "name": "followup",
     "signature": "pub fn followup(self, text: str) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 382
+    "line": 391
   },
   {
     "module": "discord.models",
@@ -1212,7 +1221,7 @@
     "name": "followup_ephemeral",
     "signature": "pub fn followup_ephemeral(self, text: str) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/models.krm",
-    "line": 390
+    "line": 399
   },
   {
     "module": "discord.simulator",

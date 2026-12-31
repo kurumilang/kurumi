@@ -34,7 +34,7 @@ fn main() {
 
 Use `CommandSpec.integer`, `boolean`, `string`, `user`, `role`, `channel`, `mentionable`, `attachment` or `number` with a name, description and required flag. Register required options first. To group actions, pass a child spec to `parent.subcommand(child)` and register the parent with `client.command_with_spec`. A command can contain subcommands or value options.
 
-Read `ctx.options.subcommand()` to select the action. The getters `ctx.options.integer("count")` and `ctx.options.boolean("quiet")` return `None` for missing or malformed input. Integer parsing accepts values from −9007199254740991 through 9007199254740991. Use `ctx.options.string("target")` for lossless IDs, decimal numbers and text. The existing `ctx.option(key)` method still returns the decoded string.
+Read `ctx.options.subcommand()` to select the action. The getters `ctx.options.integer("count")`, `ctx.options.number("amount")` and `ctx.options.boolean("quiet")` return `None` for missing or malformed input. Integer parsing accepts values from −9007199254740991 through 9007199254740991. The number getter returns an optional finite f64 in the [Discord NUMBER range](https://docs.discord.com/developers/interactions/application-commands#application-command-object-application-command-option-type) −2⁵³ to 2⁵³. Use `ctx.options.string("target")` for lossless IDs, raw decimal text and strings. The existing `ctx.option(key)` method still returns the decoded string.
 
 For a path such as `/audit cases search`, call `cases.subcommand(search)` and then `audit.group(cases)`. Read the two levels with `ctx.options.group()` and `ctx.options.subcommand()`. A group must contain at least one subcommand. Only the root can contain groups.
 
