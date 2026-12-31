@@ -5060,3 +5060,98 @@ fn main() {
         "",
     );
 }
+
+#[test]
+fn standard_collections_are_generic_and_stable() {
+    let p = Project::new("stdlib-collections");
+    p.compare(
+        r#"import std.iter.sorted_by
+import std.iter.map
+import std.iter.filter
+import std.iter.fold
+import std.queue.queue
+import std.queue.enqueue
+import std.queue.dequeue
+import std.deque.deque
+import std.deque.push_front
+import std.deque.push_back
+import std.deque.pop_front
+import std.deque.pop_back
+import std.deque.to_list
+
+fn main() {
+    let names = ["one", "a", "two", "bb", "c"]
+    let ordered = sorted_by(names, fn(x: str, y: str) -> bool { return x.len() < y.len() })
+    print(ordered.join(","))
+    print(names.join(","))
+    let lengths = map(ordered, fn(x: str) -> int { return x.len() })
+    let keep = filter(lengths, fn(n: int) -> bool { return n > 1 })
+    print(fold(keep, 0, fn(x: int, y: int) -> int { return x + y }))
+    let q = queue<int>()
+    for i in 0..100 { enqueue(q, i) }
+    for i in 0..100 {
+        if unwrap_or(dequeue(q), -1) != i { print("wrong") }
+    }
+    print(unwrap_or(dequeue(q), -1))
+    let d = deque<str>()
+    for name in names { push_back(d, name) }
+    print(unwrap_or(pop_front(d), "empty"))
+    push_front(d, "new")
+    print(unwrap_or(pop_back(d), "empty"))
+    print(to_list(d).join(","))
+}
+"#,
+        0,
+        b"a,c,bb,one,two\none,a,two,bb,c\n8\n-1\none\nc\nnew,a,two,bb\n",
+        "",
+    );
+}
+
+#[test]
+fn standard_text_builder_and_checked_slice() {
+    let p = Project::new("stdlib-text");
+    p.compare(
+        r#"import std.text.StringBuilder
+import std.text.slice
+fn main() {
+    let b = StringBuilder.new()
+    b.append("hi")
+    b.append("🌍ç")
+    print(unwrap_or(slice(b.finish(), 2, 4), "bad"))
+    print(unwrap_or(slice(b.finish(), -1, 1), "invalid"))
+    print(unwrap_or(slice(b.finish(), 0, 5), "invalid"))
+    b.clear()
+    print(b.finish().len())
+}
+"#,
+        0,
+        "🌍ç\ninvalid\ninvalid\n0\n".as_bytes(),
+        "",
+    );
+}
+
+#[test]
+fn csv_roundtrips_multiline_fields_and_rejects_malformed_quotes() {
+    let p = Project::new("stdlib-csv");
+    p.compare(
+        r#"import std.csv.parse
+import std.csv.encode
+fn main() {
+    let rows = expect(parse("id,text,\r\n1,\"a,b\nç\"\"!\",\n"), "csv")
+    print(rows.len())
+    print(rows[1].join("|"))
+    let encoded = expect(encode(rows), "encode")
+    print(expect(encode(expect(parse(encoded), "roundtrip")), "again") == encoded)
+    print(expect(parse(""), "empty").len())
+    for bad in ["a\"b","\"a","\"a\"z","a\rb"] {
+        if let Err(e) = parse(bad) { print("invalid") }
+    }
+    let blank: List<str> = []
+    if let Err(e) = encode([blank]) { print("no columns") }
+}
+"#,
+        0,
+        "2\n1|a,b\nç\"!|\ntrue\n0\ninvalid\ninvalid\ninvalid\ninvalid\nno columns\n".as_bytes(),
+        "",
+    );
+}

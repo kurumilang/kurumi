@@ -1,0 +1,62 @@
+// The front stack is stored in reverse order.
+pub struct Deque<T> {
+    front: List<T>,
+    back: List<T>,
+}
+
+pub fn deque<T>() -> Deque<T> {
+    let front: List<T> = []
+    let back: List<T> = []
+    return Deque(front: front, back: back)
+}
+
+pub fn push_front<T>(q: Deque<T>, x: T) {
+    var front = q.front
+    front.push(x)
+}
+
+pub fn push_back<T>(q: Deque<T>, x: T) {
+    var back = q.back
+    back.push(x)
+}
+
+fn pop_end<T>(near: List<T>, far: List<T>) -> Option<T> {
+    var stack = near
+    var other = far
+    if stack.is_empty() && !other.is_empty() {
+        let count = (other.len() + 1) / 2
+        var i = count
+        while i > 0 {
+            i -= 1
+            stack.push(other[i])
+        }
+        var j = count
+        while j < other.len() {
+            other[j - count] = other[j]
+            j += 1
+        }
+        for k in 0..count {
+            let removed = other.pop()
+        }
+    }
+    return stack.pop()
+}
+
+pub fn pop_front<T>(q: Deque<T>) -> Option<T> {
+    return pop_end(q.front, q.back)
+}
+
+pub fn pop_back<T>(q: Deque<T>) -> Option<T> {
+    return pop_end(q.back, q.front)
+}
+
+pub fn to_list<T>(q: Deque<T>) -> List<T> {
+    var items: List<T> = []
+    var i = q.front.len()
+    while i > 0 {
+        i -= 1
+        items.push(q.front[i])
+    }
+    for item in q.back { items.push(item) }
+    return items
+}

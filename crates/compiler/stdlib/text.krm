@@ -1,0 +1,28 @@
+pub struct StringBuilder {
+    parts: List<str>,
+}
+
+impl StringBuilder {
+    pub fn new() -> StringBuilder {
+        let parts: List<str> = []
+        return StringBuilder(parts: parts)
+    }
+
+    pub fn append(self, value: str) {
+        self.parts.push(value)
+    }
+
+    pub fn finish(self) -> str {
+        return self.parts.join("")
+    }
+
+    pub fn clear(self) {
+        self.parts.clear()
+    }
+}
+
+// Indices count Unicode scalars. The upper bound is exclusive.
+pub fn slice(text: str, start: int, end: int) -> Option<str> {
+    if start < 0 || end < start || end > text.len() { return None }
+    return Some(text.substring(start, end))
+}

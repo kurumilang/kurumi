@@ -38,6 +38,10 @@ crates/compiler/src/modules.rs
 crates/compiler/src/parser.rs
 crates/compiler/src/semantic.rs
 crates/compiler/src/tests.rs
+crates/compiler/stdlib/csv.krm
+crates/compiler/stdlib/deque.krm
+crates/compiler/stdlib/queue.krm
+crates/compiler/stdlib/text.krm
 crates/compiler/tests/mir.rs
 crates/compiler/tests/modules.rs
 crates/compiler/tests/options.rs
