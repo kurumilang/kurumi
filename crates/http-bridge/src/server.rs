@@ -8,7 +8,7 @@
 //! - Clean shutdown via `http_server_stop` with active handle tracking for safe `dlclose`.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     sync::{
         Arc, Condvar, Mutex, OnceLock,
         atomic::{AtomicI64, Ordering},
@@ -31,6 +31,8 @@ struct PendingReq {
     method: String,
     path: String,
     query: String,
+    headers: BTreeMap<String, String>,
+    query_params: BTreeMap<String, String>,
     body: String,
 }
 
@@ -104,45 +106,96 @@ fn sanitize_content_type(raw: &str) -> String {
     }
 }
 
-fn parse_http_request(raw: &[u8]) -> Option<(String, String, String, String)> {
-    let split = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
-    let head = std::str::from_utf8(&raw[..split]).ok()?;
-    let mut lines = head.lines();
-    let req_line = lines.next()?;
-    let mut parts = req_line.split_whitespace();
-    let method = parts.next()?.to_string();
-    let target = parts.next()?;
-    let (path, query) = match target.split_once('?') {
-        Some((p, q)) => (p.to_string(), q.to_string()),
-        None => (target.to_string(), String::new()),
+const MAX_HEAD: usize = 32 * 1024;
+
+fn parse_head(raw: &[u8]) -> Result<(PendingReq, usize, usize), u16> {
+    let mut slots = [httparse::EMPTY_HEADER; 128];
+    let mut request = httparse::Request::new(&mut slots);
+    let httparse::Status::Complete(start) = request.parse(raw).map_err(|_| 400u16)? else {
+        return Err(400);
     };
-    let mut content_len: Option<usize> = None;
-    for line in lines {
-        let Some((k, v)) = line.split_once(':') else {
-            continue;
-        };
-        let key = k.trim();
-        let value = v.trim();
-        if key.eq_ignore_ascii_case("transfer-encoding") {
-            // Chunked request bodies are not supported; reject them explicitly instead
-            // of silently treating the body as empty.
-            return None;
+    if start > MAX_HEAD {
+        return Err(413);
+    }
+    let target = request.path.ok_or(400u16)?;
+    if !target.starts_with('/') || target.contains('#') {
+        return Err(400);
+    }
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let mut length = None;
+    let mut headers = BTreeMap::new();
+    for header in request.headers {
+        let key = header.name.to_ascii_lowercase();
+        let value = std::str::from_utf8(header.value)
+            .map_err(|_| 400u16)?
+            .trim();
+        if key == "transfer-encoding" {
+            return Err(400);
         }
-        if key.eq_ignore_ascii_case("content-length") {
-            let parsed = value.parse::<usize>().ok()?;
-            if let Some(existing) = content_len
-                && existing != parsed
-            {
-                return None;
+        if key == "content-length" {
+            if length.is_some() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(400);
             }
-            content_len = Some(parsed);
+            length = Some(value.parse::<usize>().map_err(|_| 400u16)?);
+        }
+        headers.entry(key).or_insert_with(|| value.to_owned());
+    }
+    let count = length.unwrap_or(0);
+    if count > MAX_REQ_BYTES {
+        return Err(413);
+    }
+    let mut query_params = BTreeMap::new();
+    for (name, value) in url::form_urlencoded::parse(query.as_bytes()) {
+        query_params
+            .entry(name.into_owned())
+            .or_insert_with(|| value.into_owned());
+    }
+    Ok((
+        PendingReq {
+            id: 0,
+            method: request.method.ok_or(400u16)?.to_owned(),
+            path: path.to_owned(),
+            query: query.to_owned(),
+            headers,
+            query_params,
+            body: String::new(),
+        },
+        start,
+        count,
+    ))
+}
+
+async fn read_request(stream: &mut tokio::net::TcpStream) -> Result<PendingReq, u16> {
+    let mut raw = Vec::with_capacity(4096);
+    let mut chunk = [0; 4096];
+    loop {
+        let previous = raw.len();
+        let n = stream.read(&mut chunk).await.map_err(|_| 400u16)?;
+        if n == 0 {
+            return Err(400);
+        }
+        raw.extend_from_slice(&chunk[..n]);
+        if raw[previous.saturating_sub(3)..]
+            .windows(4)
+            .any(|w| w == b"\r\n\r\n")
+        {
+            break;
+        }
+        if raw.len() >= MAX_HEAD {
+            return Err(413);
         }
     }
-    let content_len = content_len.unwrap_or(0);
-    let body_start = split + 4;
-    let body_end = (body_start + content_len).min(raw.len());
-    let body = String::from_utf8_lossy(&raw[body_start..body_end]).to_string();
-    Some((method, path, query, body))
+    let (mut request, start, count) = parse_head(&raw)?;
+    let received = raw.len();
+    raw.resize(start + count, 0);
+    if received < raw.len() {
+        stream
+            .read_exact(&mut raw[received..])
+            .await
+            .map_err(|_| 400u16)?;
+    }
+    request.body = String::from_utf8(raw.split_off(start)).map_err(|_| 400u16)?;
+    Ok(request)
 }
 
 pub fn start_server(port: i64) -> Result<Vec<u8>, String> {
@@ -190,6 +243,7 @@ pub fn start_server(port: i64) -> Result<Vec<u8>, String> {
     let accept_guard = track_task(&accept_state)?;
     rt_handle.spawn(async move {
         let _accept_guard = accept_guard;
+        let permits = Arc::new(tokio::sync::Semaphore::new(MAX_PENDING_REQS));
         loop {
             if sd_rx.try_recv().is_ok() {
                 break;
@@ -203,60 +257,34 @@ pub fn start_server(port: i64) -> Result<Vec<u8>, String> {
             let Ok((mut stream, _)) = accepted else {
                 break;
             };
+            let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
+                // Bound slow readers before allocating request buffers.
+                drop(stream);
+                continue;
+            };
             let st = Arc::clone(&accept_state);
             let Ok(conn_guard) = track_task(&accept_state) else {
                 break;
             };
             tokio::spawn(async move {
                 let _conn_guard = conn_guard;
-                let mut buf = Vec::with_capacity(4096);
-                let mut tmp = [0u8; 4096];
-                let mut expected_total: Option<usize> = None;
-                while buf.len() < MAX_REQ_BYTES {
-                    let Ok(Ok(n)) =
-                        tokio::time::timeout(Duration::from_secs(5), stream.read(&mut tmp)).await
-                    else {
-                        break;
-                    };
-                    if n == 0 {
-                        break;
+                let _permit = permit;
+                let read = tokio::time::timeout(Duration::from_secs(5), read_request(&mut stream));
+                let mut request = match read.await {
+                    Ok(Ok(req)) => req,
+                    failure => {
+                        let status = match failure {
+                            Err(_) => "408 Request Timeout",
+                            Ok(Err(413)) => "413 Payload Too Large",
+                            _ => "400 Bad Request",
+                        };
+                        let reply = format!(
+                            "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        );
+                        let _ = stream.write_all(reply.as_bytes()).await;
+                        return;
                     }
-                    buf.extend_from_slice(&tmp[..n]);
-                    if expected_total.is_none()
-                        && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
-                    {
-                        let head = String::from_utf8_lossy(&buf[..pos]);
-                        let cl = head
-                            .lines()
-                            .find_map(|l| {
-                                let (k, v) = l.split_once(':')?;
-                                k.eq_ignore_ascii_case("content-length")
-                                    .then(|| v.trim().parse::<usize>().ok())
-                                    .flatten()
-                            })
-                            .unwrap_or(0);
-                        if pos + 4 + cl > MAX_REQ_BYTES {
-                            let _ = stream
-                                .write_all(b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                                .await;
-                            return;
-                        }
-                        expected_total = Some(pos + 4 + cl);
-                    }
-                    if let Some(tot) = expected_total
-                        && buf.len() >= tot
-                    {
-                        break;
-                    }
-                }
-
-                let Some((method, path, query, body)) = parse_http_request(&buf) else {
-                    let _ = stream
-                        .write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                        .await;
-                    return;
                 };
-
                 let req_id = st.next_req_id.fetch_add(1, Ordering::Relaxed);
                 let (resp_tx, resp_rx) = oneshot::channel();
                 let queued = {
@@ -269,13 +297,8 @@ pub fn start_server(port: i64) -> Result<Vec<u8>, String> {
                         if let Ok(mut rm) = st.responders.lock() {
                             rm.insert(req_id, resp_tx);
                         }
-                        q.push_back(PendingReq {
-                            id: req_id,
-                            method,
-                            path,
-                            query,
-                            body,
-                        });
+                        request.id=req_id;
+                        q.push_back(request);
                         st.ready.notify_one();
                         true
                     }
@@ -288,31 +311,26 @@ pub fn start_server(port: i64) -> Result<Vec<u8>, String> {
                 }
 
                 let response = tokio::time::timeout(Duration::from_secs(30), resp_rx).await;
-                if !matches!(&response, Ok(Ok(_)))
-                    && let Ok(mut rm) = st.responders.lock()
-                {
-                    rm.remove(&req_id);
+                if !matches!(&response, Ok(Ok(_))) {
+                    if let Ok(mut queue)=st.queue.lock(){queue.retain(|r|r.id!=req_id);}
+                    if let Ok(mut rm)=st.responders.lock(){rm.remove(&req_id);}
                 }
                 let (status, ct, resp_body) = match response {
                     Ok(Ok(r)) => r,
                     _ => (504, "text/plain".to_string(), "handler timeout".to_string()),
                 };
-                let reason = match status {
-                    200 => "OK",
-                    201 => "Created",
-                    204 => "No Content",
-                    400 => "Bad Request",
-                    404 => "Not Found",
-                    405 => "Method Not Allowed",
-                    500 => "Internal Server Error",
-                    _ => "OK",
-                };
+                let reason = http::StatusCode::from_u16(status)
+                    .ok()
+                    .and_then(|s| s.canonical_reason())
+                    .unwrap_or("Unknown");
                 let safe_ct = sanitize_content_type(&ct);
                 let reply = format!(
                     "HTTP/1.1 {status} {reason}\r\nContent-Type: {safe_ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
                     resp_body.len()
                 );
-                let _ = stream.write_all(reply.as_bytes()).await;
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(5), stream.write_all(reply.as_bytes())
+                ).await;
             });
         }
     });
@@ -354,6 +372,8 @@ pub fn poll_request(handle: i64, timeout_ms: i64) -> Result<Vec<u8>, String> {
         "method": req.method,
         "path": req.path,
         "query": req.query,
+        "headers":serde_json::to_string(&req.headers).map_err(|_|"cannot encode request headers")?,
+        "query_params":serde_json::to_string(&req.query_params).map_err(|_|"cannot encode query")?,
         "body": req.body,
     })
     .to_string()
@@ -392,9 +412,9 @@ pub fn respond_request(handle: i64, req_id: i64, resp_json: &str) -> Result<Vec<
         .lock()
         .map_err(|_| "responder map poisoned".to_string())?
         .remove(&req_id);
-    if let Some(tx) = tx {
-        let _ = tx.send((status, ct, body));
-    }
+    tx.ok_or("request expired or already answered")?
+        .send((status, ct, body))
+        .map_err(|_| "request expired")?;
     Ok(b"ok".to_vec())
 }
 
@@ -457,7 +477,23 @@ pub fn stop_server(handle: i64) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_http_request;
+    use super::parse_head;
+    fn parse_http_request(raw: &[u8]) -> Option<(String, String, String, String)> {
+        let (r, start, len) = parse_head(raw).ok()?;
+        let body = std::str::from_utf8(raw.get(start..start + len)?).ok()?;
+        Some((r.method, r.path, r.query, body.into()))
+    }
+
+    #[test]
+    fn bounds_and_ambiguous_lengths_are_rejected() {
+        for raw in [
+            "POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\na",
+            "POST / HTTP/1.1\r\nContent-Length: 18446744073709551615\r\n\r\n",
+            "POST / HTTP/1.1\r\nContent-Length: 2\r\n\r\na",
+        ] {
+            assert!(parse_http_request(raw.as_bytes()).is_none());
+        }
+    }
 
     #[test]
     fn rejects_transfer_encoding_and_conflicting_content_length() {

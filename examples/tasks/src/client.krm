@@ -1,0 +1,22 @@
+import std.env.args
+import std.json.escape as quote
+import std.json.get_bool
+import http.client.HttpClient
+
+fn main() {
+    let argv = args()
+    if argv.len() != 4 {
+        print("Usage: client HTTP_BRIDGE URL TITLE")
+        return
+    }
+    let client = expect(HttpClient.open(argv[1], 5000), "client")
+    let response = expect(client.post_json(argv[2], "{\"title\":" + quote(argv[3]) + "}"), "post")
+    if response.status == 201 {
+        print(expect(get_bool(response.body, "created"), "invalid JSON"))
+    } else {
+        print(response.status)
+    }
+    let rows = expect(client.get(argv[2]), "get")
+    print(rows.body)
+    expect(client.close(), "close")
+}

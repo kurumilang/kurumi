@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use tokio::{net::TcpStream, runtime::Runtime, time::timeout};
 use tokio_websockets::{ClientBuilder, Limits, MaybeTlsStream, Message, WebSocketStream};
 
@@ -137,10 +137,25 @@ pub fn send_text(id: i64, text: &str) -> Result<(), String> {
 }
 
 pub fn receive_text(id: i64) -> Result<Vec<u8>, String> {
+    receive(id, false)?.ok_or_else(|| "WebSocket receive timed out".into())
+}
+
+// Empty means pending. Prefix completed messages so an empty frame stays distinct.
+pub fn poll_text(id: i64) -> Result<Vec<u8>, String> {
+    Ok(match receive(id, true)? {
+        None => Vec::new(),
+        Some(mut bytes) => {
+            bytes.insert(0, b'+');
+            bytes
+        }
+    })
+}
+
+fn receive(id: i64, poll: bool) -> Result<Option<Vec<u8>>, String> {
     with_socket(id, |conn| {
         let stream = conn.stream.as_mut().ok_or("WebSocket closed")?;
         let result = conn.runtime.block_on(async {
-            timeout(conn.deadline, async {
+            let read = async {
                 while let Some(message) = stream.next().await {
                     let message =
                         message.map_err(|_| "WebSocket receive failed or message exceeds 1 MiB")?;
@@ -157,16 +172,20 @@ pub fn receive_text(id: i64) -> Result<Vec<u8>, String> {
                     // Ping/pong handling is automatic. Keep a single deadline across control frames.
                 }
                 Err("WebSocket closed by peer")
-            })
-            .await
+            };
+            if poll {
+                read.now_or_never()
+            } else {
+                timeout(conn.deadline, read).await.ok()
+            }
         });
         match result {
-            Err(_) => Err("WebSocket receive timed out".into()),
-            Ok(Err(e)) => {
+            None => Ok(None),
+            Some(Err(e)) => {
                 conn.stream = None;
                 Err(e.into())
             }
-            Ok(Ok(bytes)) => Ok(bytes),
+            Some(Ok(bytes)) => Ok(Some(bytes)),
         }
     })
 }

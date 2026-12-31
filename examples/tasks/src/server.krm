@@ -1,0 +1,60 @@
+import std.env.args
+import std.json.get_str
+import http.server.HttpServer
+import http.server.HttpRequest
+import http.server.HttpResponse
+import sqlite.db.Database
+import store.setup
+import store.add
+import store.list
+
+async fn worker(server: HttpServer, count: int) -> Result<int, IoError> {
+    var served = 0
+    while served < count {
+        let request = (await server.poll_async(10000))?
+        let Some(req) = request else { break }
+        let sent = server.respond(req.id, server.dispatch(req))?
+        served += 1
+    }
+    return Ok(served)
+}
+
+async fn main() {
+    let argv = args()
+    if argv.len() != 5 {
+        print("Usage: server HTTP_BRIDGE SQLITE_BRIDGE DB_FILE REQUESTS_PER_WORKER")
+        return
+    }
+    let count = expect(int(argv[4]), "count")
+    let db = expect(Database.open(argv[2], argv[3]), "open database")
+    let ready = expect(setup(db), "schema")
+    let server = expect(HttpServer.bind(argv[1], 0), "bind")
+    server.before(fn(req: HttpRequest) -> Option<HttpResponse> {
+        if req.method == "POST" && unwrap_or(req.header("Content-Type"), "") != "application/json" {
+            return Some(HttpResponse.json(415, "{\"error\":\"expected JSON\"}"))
+        }
+        return None
+    })
+    server.get("/tasks", fn(req: HttpRequest) -> HttpResponse {
+        if let Ok(rows) = list(db) { return HttpResponse.json(200, rows) }
+        return HttpResponse.json(500, "{\"error\":\"read failed\"}")
+    })
+    server.post("/tasks", fn(req: HttpRequest) -> HttpResponse {
+        if let Ok(title) = get_str(req.body, "title") {
+            if !title.trim().is_empty() && title.len() <= 200 {
+                if let Ok(n) = add(db, title) { return HttpResponse.json(201, "{\"created\":true}") }
+                return HttpResponse.json(500, "{\"error\":\"insert failed\"}")
+            }
+        }
+        return HttpResponse.json(400, "{\"error\":\"invalid title\"}")
+    })
+    print(server.port)
+    expect(flush(), "port")
+    let first = worker(server, count)
+    let second = worker(server, count)
+    let a = await first
+    let b = await second
+    expect(server.close(), "close server")
+    expect(db.close(), "close database")
+    print(expect(a, "first worker") + expect(b, "second worker"))
+}

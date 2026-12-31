@@ -1,0 +1,21 @@
+import http.websocket.WebSocketClient
+import std.env.args
+
+async fn main() {
+    let argv = args()
+    if argv.len() != 4 {
+        print("Usage: socket HTTP_BRIDGE WS_URL TEXT")
+        return
+    }
+    let client = expect(WebSocketClient.open(argv[1]), "open")
+    let socket = expect(client.connect(argv[2], 5000), "connect")
+    let sent = expect(socket.send_text(argv[3]), "send")
+    let result = await socket.receive_async(5000)
+    if let Ok(message) = result {
+        print(unwrap_or(message, "Receive timed out"))
+    } else {
+        print("Connection closed or invalid frame")
+    }
+    let closed = socket.close()
+    expect(client.close(), "unload")
+}

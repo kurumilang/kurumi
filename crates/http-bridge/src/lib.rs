@@ -297,6 +297,7 @@ pub unsafe extern "C" fn kr_bridge_call(
                 unsafe { *out_i64 = arg_str.len() as i64 };
                 Ok(Vec::new())
             }
+            "ws_poll_text" => websocket::poll_text(handle),
             "ws_receive_text" => websocket::receive_text(handle),
             "ws_close" => {
                 websocket::close(handle)?;

@@ -69,14 +69,15 @@ fn websocket_client_round_trips_utf8_and_blocks_early_unload() {
     let source = r#"import http.websocket.WebSocketClient
 import std.env.args
 
-fn main() {
+async fn main() {
     let argv = args()
     let client = expect(WebSocketClient.open(argv[1]), "open")
     if let Err(e) = client.connect("http://127.0.0.1", 100) { print("invalid scheme") }
     let socket = expect(client.connect(argv[2], 3000), "connect")
     if let Err(e) = client.close() { print("busy") }
+    if let Some(early) = expect(await socket.receive_async(0), "poll") { print("unexpected frame") }
     print(expect(socket.send_text("héllo"), "send"))
-    print(expect(socket.receive_text(), "receive"))
+    print(unwrap_or(expect(await socket.receive_async(3000), "receive"), "timeout"))
     let closed = expect(socket.close(), "close")
     if let Err(e) = socket.receive_text() { print("closed") }
     expect(client.close(), "unload")

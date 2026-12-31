@@ -2824,15 +2824,26 @@ fn discord_krm_mock_gateway_sdk_end_to_end() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{out:?}");
-    let expected = concat!(
-        "[ready] KurumiBot#0001\n",
-        "[msg #general] Hello Kurumi!\n",
-        "[slash /ping] id=int-1001\n",
-        "[reconnect] resumed-session-1\n",
-        "[stats] slash=1 msgs=1 replies=1\n",
-        "[shutdown] clean\n",
+    // A delayed consumer can see both high-priority events before the normal message.
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let mut lines: Vec<_> = stdout.lines().collect();
+    assert_eq!(lines.len(), 6, "{stdout}");
+    let message = lines
+        .iter()
+        .position(|line| *line == "[msg #general] Hello Kurumi!")
+        .unwrap();
+    assert!((1..=3).contains(&message));
+    lines.remove(message);
+    assert_eq!(
+        lines,
+        [
+            "[ready] KurumiBot#0001",
+            "[slash /ping] id=int-1001",
+            "[reconnect] resumed-session-1",
+            "[stats] slash=1 msgs=1 replies=1",
+            "[shutdown] clean",
+        ]
     );
-    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
 }
 
 #[test]
@@ -4339,6 +4350,19 @@ fn main() {{
         return HttpResponse.json(200, f"{{{{\"service\":\"{{prefix}}\",\"user\":\"{{uid}}\",\"q\":\"{{req.query}}\"}}}}")
     }})
 
+    srv.before(fn(req: HttpRequest) -> Option<HttpResponse> {{
+        if req.path == "/blocked" {{ return Some(HttpResponse.text(403, "blocked")) }}
+        return None
+    }})
+    srv.put("/record", fn(req: HttpRequest) -> HttpResponse {{
+        return HttpResponse.text(200, unwrap_or(req.header("X-Name"), "missing"))
+    }})
+    srv.patch("/record", fn(req: HttpRequest) -> HttpResponse {{
+        return HttpResponse.text(200, unwrap_or(req.query_param("name"), "missing"))
+    }})
+    srv.delete("/record", fn(req: HttpRequest) -> HttpResponse {{
+        return HttpResponse.text(200, "removed")
+    }})
     srv.post("/echo", fn(req: HttpRequest) -> HttpResponse {{
         return HttpResponse.text(201, f"echo:{{req.body}}")
     }})
@@ -4347,7 +4371,7 @@ fn main() {{
     expect(flush(), "flush failed")
 
     var served = 0
-    while served < 3 {{
+    while served < 7 {{
         let got = expect(srv.serve_once(5000), "serve_once failed")
         if got {{
             served += 1
@@ -4402,6 +4426,20 @@ fn main() {{
     assert!(r2.contains("201 Created"), "{r2}");
     assert!(r2.contains("echo:hello"), "{r2}");
 
+    let put = send_raw("PUT /record HTTP/1.1\r\nHost: localhost\r\nx-name: Jane\r\n\r\n");
+    assert!(put.ends_with("Jane"), "{put}");
+    let patch = send_raw("PATCH /record?name=Te%2Bst+value HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(patch.ends_with("Te+st value"), "{patch}");
+    let delete = send_raw("DELETE /record HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(delete.ends_with("removed"), "{delete}");
+    let blocked = send_raw("GET /blocked HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(
+        blocked.contains("403 ") && blocked.ends_with("blocked"),
+        "{blocked}"
+    );
+    let too_large =
+        send_raw("POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048577\r\n\r\n");
+    assert!(too_large.contains("413 "), "{too_large}");
     // 3. Unknown route -> 404 Not Found
     let r3 = send_raw("GET /missing HTTP/1.1\r\nHost: localhost\r\n\r\n");
     assert!(r3.contains("404 Not Found"), "{r3}");

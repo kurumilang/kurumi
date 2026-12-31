@@ -1073,6 +1073,7 @@ dependencies = [
  "futures-util",
  "http",
  "http-body-util",
+ "httparse",
  "hyper",
  "hyper-rustls",
  "hyper-util",
@@ -1080,6 +1081,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-websockets",
+ "url",
 ]
 
 [[package]]

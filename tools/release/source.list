@@ -27,6 +27,7 @@ crates/cli/tests/fixtures/valid.krm
 crates/cli/tests/manifest_integrity.rs
 crates/cli/tests/native.rs
 crates/cli/tests/review_regressions.rs
+crates/cli/tests/task_examples.rs
 crates/cli/tests/websocket.rs
 crates/compiler/Cargo.toml
 crates/compiler/src/diagnostic.rs
@@ -159,6 +160,14 @@ examples/package_app/kurumi.toml
 examples/package_app/pricing/package.toml
 examples/package_app/pricing/src/pricing/tax.krm
 examples/package_app/src/main.krm
+examples/tasks/README.md
+examples/tasks/kurumi.lock
+examples/tasks/kurumi.toml
+examples/tasks/src/client.krm
+examples/tasks/src/main.krm
+examples/tasks/src/server.krm
+examples/tasks/src/socket.krm
+examples/tasks/src/store.krm
 experiments/e03/graph.rs
 experiments/e03/native.krm
 experiments/e03/stress.c
