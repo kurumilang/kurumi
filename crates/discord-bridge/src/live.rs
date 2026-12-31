@@ -94,6 +94,19 @@ pub fn validate_bot_token(raw: &str) -> Result<String, String> {
     Ok(cleaned.to_string())
 }
 
+/// Build a client with an empty default `AllowedMentions` so every message,
+/// followup, interaction edit and message edit disables ping parsing unless
+/// a request explicitly overrides it.
+fn build_http_client(token: String, proxy_host: Option<String>) -> HttpClient {
+    let mut builder = HttpClient::builder()
+        .token(token)
+        .default_allowed_mentions(AllowedMentions::default());
+    if let Some(proxy_host) = proxy_host {
+        builder = builder.proxy(proxy_host, true);
+    }
+    builder.build()
+}
+
 pub struct LiveTransport {
     pub runtime: Runtime,
     pub http: Arc<HttpClient>,
@@ -118,7 +131,7 @@ impl LiveTransport {
             .map_err(|e| format!("failed to build Tokio runtime: {e}"))?;
         let http = {
             let _guard = runtime.enter();
-            Arc::new(HttpClient::new(token.clone()))
+            Arc::new(build_http_client(token.clone(), None))
         };
         Ok(Self {
             runtime,
@@ -1029,6 +1042,166 @@ mod command_tests {
             r#"[{"name":"x","options":[{"name":"a","type":"subcommand"},{"name":"b"}]}]"#,
         ] {
             assert!(parse_command_specs(bad).is_err());
+        }
+    }
+
+    struct CaptureServer {
+        bodies: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+        port: u16,
+    }
+
+    impl CaptureServer {
+        fn start(expected: usize) -> Self {
+            use std::io::{Read, Write};
+            use std::net::TcpListener;
+            use std::sync::{
+                Arc, Mutex,
+                atomic::{AtomicBool, Ordering},
+            };
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let bodies = Arc::new(Mutex::new(Vec::new()));
+            let stop = Arc::new(AtomicBool::new(false));
+            let thread_bodies = Arc::clone(&bodies);
+            let thread_stop = Arc::clone(&stop);
+            let thread = std::thread::spawn(move || {
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                while thread_bodies.lock().unwrap().len() < expected
+                    && !thread_stop.load(Ordering::SeqCst)
+                    && std::time::Instant::now() < deadline
+                {
+                    let (mut stream, _) = match listener.accept() {
+                        Ok(pair) => pair,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(5));
+                            continue;
+                        }
+                        Err(_) => break,
+                    };
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 4096];
+                    let mut header_end = None;
+                    let mut body = None;
+                    while body.is_none() {
+                        let n = match stream.read(&mut tmp) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => n,
+                        };
+                        buf.extend_from_slice(&tmp[..n]);
+                        if header_end.is_none()
+                            && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+                        {
+                            header_end = Some(pos);
+                        }
+                        if let Some(pos) = header_end {
+                            let headers = String::from_utf8_lossy(&buf[..pos]).to_ascii_lowercase();
+                            let len = headers
+                                .lines()
+                                .find_map(|line| {
+                                    let (k, v) = line.split_once(':')?;
+                                    (k.trim() == "content-length")
+                                        .then(|| v.trim().parse::<usize>().ok())
+                                        .flatten()
+                                })
+                                .unwrap_or(0);
+                            if buf.len() >= pos + 4 + len {
+                                body = Some(
+                                    String::from_utf8_lossy(&buf[pos + 4..pos + 4 + len])
+                                        .to_string(),
+                                );
+                            }
+                        }
+                    }
+                    thread_bodies.lock().unwrap().push(body.unwrap_or_default());
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
+                    );
+                    let _ = stream.flush();
+                }
+            });
+            Self {
+                bodies,
+                stop,
+                thread: Some(thread),
+                port,
+            }
+        }
+    }
+
+    impl Drop for CaptureServer {
+        fn drop(&mut self) {
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    #[test]
+    fn live_message_and_interaction_paths_disable_mentions() {
+        let server = CaptureServer::start(4);
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let http = {
+            let _guard = runtime.enter();
+            Arc::new(build_http_client(
+                "test-token".to_string(),
+                Some(format!("127.0.0.1:{}", server.port)),
+            ))
+        };
+        let live = LiveTransport {
+            runtime,
+            http,
+            token: "test-token".to_string(),
+            intents: build_intents(0),
+            shutdown_tx: std::sync::Mutex::new(None),
+            gateway_task: std::sync::Mutex::new(None),
+        };
+        let queue = BoundedEventQueue::new(4, ConnectionState::MockConnected);
+        queue.set_application_id(123);
+        live.reply_interaction(
+            &queue,
+            r#"{"interaction_id":"701","token":"tok","kind":"reply","content":"hi @everyone"}"#,
+        )
+        .unwrap();
+        live.reply_interaction(
+            &queue,
+            r#"{"interaction_id":"701","token":"tok","kind":"followup","content":"hi @everyone"}"#,
+        )
+        .unwrap();
+        live.reply_interaction(
+            &queue,
+            r#"{"interaction_id":"701","token":"tok","kind":"edit","content":"hi @everyone"}"#,
+        )
+        .unwrap();
+        live.edit_message(r#"{"channel_id":"222","message_id":"333","content":"hi @everyone"}"#)
+            .unwrap();
+        let bodies = server.bodies.lock().unwrap().clone();
+        assert_eq!(bodies.len(), 4, "{bodies:?}");
+        for body in bodies {
+            let value: serde_json::Value = serde_json::from_str(&body).unwrap();
+            let mentions = value
+                .get("allowed_mentions")
+                .or_else(|| value.get("data").and_then(|d| d.get("allowed_mentions")))
+                .and_then(|m| m.as_object())
+                .expect("safe allowed_mentions must be sent");
+            assert_eq!(
+                mentions
+                    .get("parse")
+                    .and_then(|p| p.as_array())
+                    .map(Vec::len),
+                Some(0),
+                "{value}"
+            );
+            assert!(mentions.get("users").is_none());
+            assert!(mentions.get("roles").is_none());
         }
     }
 }
