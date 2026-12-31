@@ -52,6 +52,17 @@ pub enum MathConst {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StdFn {
+    Sha256,
+    HmacSha256,
+    SecureEq,
+    RegexMatch,
+    TimeParse,
+    TimeFormat,
+    FileSize,
+    FileModified,
+    FileSymlink,
+    TempFile,
+
     EnvArgs,
     EnvGet,
     EnvSet,
@@ -94,6 +105,7 @@ pub enum StdFn {
     ProcessRun,
     ProcessOutput,
     ProcessOutputFull,
+    ProcessOutputTimeout,
     CryptoBytesHex,
     CryptoIntRange,
     BridgeOpen,
@@ -861,6 +873,8 @@ impl<'a> Checker<'a> {
                     | "std/time.krm"
                     | "std/rand.krm"
                     | "std/process.krm"
+                    | "std/crypto.krm"
+                    | "std/regex.krm"
                     | "std/crypto/random.krm"
                     | "std/bridge.krm"
                     | "std/json.krm"
@@ -869,6 +883,16 @@ impl<'a> Checker<'a> {
                     | "std/task.krm"
             ) {
                 let sym = match (path.as_str(), self.slice(*item)) {
+                    ("std/crypto.krm", "sha256") => Some(Symbol::StdFn(StdFn::Sha256)),
+                    ("std/crypto.krm", "hmac_sha256") => Some(Symbol::StdFn(StdFn::HmacSha256)),
+                    ("std/crypto.krm", "secure_eq") => Some(Symbol::StdFn(StdFn::SecureEq)),
+                    ("std/regex.krm", "is_match") => Some(Symbol::StdFn(StdFn::RegexMatch)),
+                    ("std/time.krm", "parse_rfc3339") => Some(Symbol::StdFn(StdFn::TimeParse)),
+                    ("std/time.krm", "format_rfc3339") => Some(Symbol::StdFn(StdFn::TimeFormat)),
+                    ("std/fs.krm", "size") => Some(Symbol::StdFn(StdFn::FileSize)),
+                    ("std/fs.krm", "modified_unix") => Some(Symbol::StdFn(StdFn::FileModified)),
+                    ("std/fs.krm", "is_symlink") => Some(Symbol::StdFn(StdFn::FileSymlink)),
+                    ("std/fs.krm", "temp_file") => Some(Symbol::StdFn(StdFn::TempFile)),
                     ("std/math.krm", "abs") => Some(Symbol::MathFn(MathFn::Abs)),
                     ("std/math.krm", "min") => Some(Symbol::MathFn(MathFn::Min)),
                     ("std/math.krm", "max") => Some(Symbol::MathFn(MathFn::Max)),
@@ -930,6 +954,9 @@ impl<'a> Checker<'a> {
                     }
                     ("std/process.krm", "run") => Some(Symbol::StdFn(StdFn::ProcessRun)),
                     ("std/process.krm", "output") => Some(Symbol::StdFn(StdFn::ProcessOutput)),
+                    ("std/process.krm", "output_timeout") => {
+                        Some(Symbol::StdFn(StdFn::ProcessOutputTimeout))
+                    }
                     ("std/process.krm", "output_full") => {
                         Some(Symbol::StdFn(StdFn::ProcessOutputFull))
                     }
@@ -3520,7 +3547,10 @@ impl<'a> Checker<'a> {
     fn check_std_call(&mut self, name: Span, args: &[NodeId], op: StdFn) -> Option<Type> {
         let str_list = if matches!(
             op,
-            StdFn::ProcessRun | StdFn::ProcessOutput | StdFn::ProcessOutputFull
+            StdFn::ProcessRun
+                | StdFn::ProcessOutput
+                | StdFn::ProcessOutputFull
+                | StdFn::ProcessOutputTimeout
         ) {
             Some(self.list_type(Type::Str, name))
         } else {
@@ -3539,7 +3569,12 @@ impl<'a> Checker<'a> {
             | StdFn::RandFloat01
             | StdFn::BytesEmpty
             | StdFn::AsyncYield => vec![],
-            StdFn::EnvGet
+            StdFn::TimeParse
+            | StdFn::FileSize
+            | StdFn::FileModified
+            | StdFn::FileSymlink
+            | StdFn::TempFile
+            | StdFn::EnvGet
             | StdFn::EnvRemove
             | StdFn::PathFileName
             | StdFn::PathParent
@@ -3567,7 +3602,11 @@ impl<'a> Checker<'a> {
             | StdFn::EncHexDecode
             | StdFn::EncUrlEncode
             | StdFn::EncUrlDecode => vec![Type::Str],
-            StdFn::BytesToList
+            StdFn::HmacSha256 | StdFn::SecureEq => vec![Type::Bytes, Type::Bytes],
+            StdFn::TimeFormat => vec![Type::Int, Type::Int],
+            StdFn::RegexMatch => vec![Type::Str, Type::Str],
+            StdFn::Sha256
+            | StdFn::BytesToList
             | StdFn::BytesToUtf8
             | StdFn::BytesLen
             | StdFn::EncBase64Encode
@@ -3608,6 +3647,7 @@ impl<'a> Checker<'a> {
             | StdFn::JsonGetStr
             | StdFn::JsonGetInt
             | StdFn::JsonGetBool => vec![Type::Str, Type::Str],
+            StdFn::ProcessOutputTimeout => vec![Type::Str, str_list.unwrap(), Type::Int],
             StdFn::ProcessRun | StdFn::ProcessOutput | StdFn::ProcessOutputFull => {
                 vec![Type::Str, str_list.unwrap()]
             }
@@ -3637,7 +3677,12 @@ impl<'a> Checker<'a> {
             StdFn::EnvArgs => self.list_type(Type::Str, name),
             StdFn::BytesToList => self.list_type(Type::Int, name),
             StdFn::BytesGetOpt => self.application(Type::Int, None, name),
-            StdFn::BytesEmpty | StdFn::BytesFromStr | StdFn::BytesSlice => Type::Bytes,
+            StdFn::SecureEq => Type::Bool,
+            StdFn::Sha256
+            | StdFn::HmacSha256
+            | StdFn::BytesEmpty
+            | StdFn::BytesFromStr
+            | StdFn::BytesSlice => Type::Bytes,
             StdFn::BytesLen | StdFn::BytesAt => Type::Int,
             StdFn::EncBase64Encode | StdFn::EncHexEncode | StdFn::EncUrlEncode => Type::Str,
             StdFn::BytesFromList
@@ -3672,7 +3717,9 @@ impl<'a> Checker<'a> {
             | StdFn::FsIsFile
             | StdFn::FsIsDir
             | StdFn::JsonIsValid => Type::Bool,
-            StdFn::EnvCurrentDir
+            StdFn::TempFile
+            | StdFn::TimeFormat
+            | StdFn::EnvCurrentDir
             | StdFn::PathCanonicalize
             | StdFn::FsReadText
             | StdFn::CryptoBytesHex
@@ -3705,7 +3752,10 @@ impl<'a> Checker<'a> {
                 let err = self.io_error_type(name);
                 self.application(list, Some(err), name)
             }
-            StdFn::ProcessRun
+            StdFn::TimeParse
+            | StdFn::FileSize
+            | StdFn::FileModified
+            | StdFn::ProcessRun
             | StdFn::CryptoIntRange
             | StdFn::BridgeOpen
             | StdFn::BridgeCallInt
@@ -3717,7 +3767,7 @@ impl<'a> Checker<'a> {
                 let err = self.io_error_type(name);
                 self.application(Type::Float, Some(err), name)
             }
-            StdFn::BridgeCallBool | StdFn::JsonGetBool => {
+            StdFn::RegexMatch | StdFn::FileSymlink | StdFn::BridgeCallBool | StdFn::JsonGetBool => {
                 let err = self.io_error_type(name);
                 self.application(Type::Bool, Some(err), name)
             }
@@ -3726,7 +3776,7 @@ impl<'a> Checker<'a> {
                 let err = self.io_error_type(name);
                 self.application(pair, Some(err), name)
             }
-            StdFn::ProcessOutputFull => {
+            StdFn::ProcessOutputFull | StdFn::ProcessOutputTimeout => {
                 let triple = self.tuple_type(vec![Type::Int, Type::Str, Type::Str], name);
                 let err = self.io_error_type(name);
                 self.application(triple, Some(err), name)

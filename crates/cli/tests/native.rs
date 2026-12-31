@@ -5155,3 +5155,91 @@ fn main() {
         "",
     );
 }
+
+#[test]
+fn native_standard_hashes_regex_and_datetime() {
+    let p = Project::new("standard-native");
+    p.compare(r#"import std.crypto.sha256
+import std.crypto.hmac_sha256
+import std.crypto.secure_eq
+import std.encoding.hex_encode
+import std.time.parse_rfc3339
+import std.time.format_rfc3339
+import std.regex.is_match
+
+fn main() {
+    let digest = sha256("abc".to_bytes())
+    print(hex_encode(digest))
+    print(secure_eq(digest, sha256("abc".to_bytes())))
+    print(secure_eq(digest, sha256("abd".to_bytes())))
+    print(secure_eq(digest, "".to_bytes()))
+    print(hex_encode(hmac_sha256("key".to_bytes(), "The quick brown fox jumps over the lazy dog".to_bytes())))
+    print("straße".to_upper())
+    print("ΟΣ".to_lower())
+    print(expect(is_match("^[çö]+$", "çöö"), "regex"))
+    if let Err(e) = is_match("[", "text") { print("invalid regex") }
+    let epoch = expect(parse_rfc3339("1970-01-01T03:00:00+03:00"), "parse")
+    print(epoch)
+    print(expect(format_rfc3339(epoch, -330), "format"))
+    if let Err(e) = parse_rfc3339("2025-02-29T00:00:00Z") { print("invalid date") }
+    if let Err(e) = format_rfc3339(epoch, 1440) { print("invalid offset") }
+}
+"#,0,concat!("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\ntrue\nfalse\nfalse\n",
+"f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8\n",
+"STRASSE\nος\ntrue\ninvalid regex\n0\n1969-12-31T18:30:00-05:30\ninvalid date\ninvalid offset\n").as_bytes(),"");
+}
+
+#[test]
+fn metadata_walk_and_private_temporary_files() {
+    let p = Project::new("stdlib-fs");
+    let dir = p.0.join("files");
+    fs::create_dir_all(dir.join("child")).unwrap();
+    fs::write(dir.join("child/text"), "abc").unwrap();
+    std::os::unix::fs::symlink(&dir, dir.join("link")).unwrap();
+    let source = r#"import std.walk.files
+import std.fs.size
+import std.fs.modified_unix
+import std.fs.remove_file
+import std.fs.temp_file
+fn main() {
+    let names = expect(files("ROOT"), "walk")
+    print(names.len())
+    print(expect(size(names[0]), "size"))
+    print(expect(modified_unix(names[0]), "modified") > 0)
+    let a = expect(temp_file("ROOT"), "temp")
+    let b = expect(temp_file("ROOT"), "temp")
+    print(a != b)
+    expect(remove_file(a), "remove")
+    expect(remove_file(b), "remove")
+    if let Err(e) = size(a) { print("missing") }
+    if let Err(e) = files(a) { print("missing root") }
+}
+"#
+    .replace("ROOT", dir.to_str().unwrap());
+    p.compare(&source, 0, b"1\n3\ntrue\ntrue\nmissing\nmissing root\n", "");
+}
+
+#[test]
+fn duration_and_process_deadlines() {
+    let p = Project::new("stdlib-process");
+    p.compare(r#"import std.duration.Duration
+import std.process.output_timeout
+fn main() {
+    let Some(a) = Duration.from_seconds(1) else { return }
+    let Some(b) = Duration.from_millis(50) else { return }
+    let Some(total) = a.checked_add(b) else { return }
+    print(total.as_millis())
+    if let None = Duration.from_seconds(9223372036854776) { print("overflow") }
+    let Some(maximum) = Duration.from_millis(9223372036854775807) else { return }
+    if let None = maximum.checked_add(a) { print("sum overflow") }
+    let (status, out, err) = expect(output_timeout("/bin/sh", ["-c", "printf ok; printf error >&2; exit 7"], 5000), "capture")
+    print(status)
+    print(out)
+    print(err)
+    for cmd in ["/bin/sleep 3", "exec 1>&- 2>&-; /bin/sleep 3"] {
+        if let Err(e) = output_timeout("/bin/sh", ["-c", cmd], b.as_millis()) { print(e.message) }
+    }
+    if let Err(e) = output_timeout("/bin/true", [], 0) { print("invalid") }
+}
+"#,0,b"1050\noverflow\nsum overflow\n7\nok\nerror\nprocess timed out\nprocess timed out\ninvalid\n","");
+}

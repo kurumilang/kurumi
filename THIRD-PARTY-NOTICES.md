@@ -14,6 +14,10 @@ The [attribution texts](docs/DEPENDENCIES.md) include the memchr MIT notice, fol
 
 The Linux compiler includes linked Rust code, Kurumi C support as source bytes and a static Kurumi runtime archive. The archive itself carries Rust library objects, including compiler_builtins. Retain the [Rust 1.100.1 library notices](licenses/Rust-1.100.1-library.html), [compiler-rt terms](docs/LICENSE-compiler-rt.txt), LLVM exception and applicable MIT, Apache, Unicode and legacy notices. The Rust report covers additional platforms and optional code. The Rust libc crate is distinct from GNU libc.
 
+### Development runtime additions
+
+The runtime archive now includes dependencies from [the runtime manifest](crates/runtime/Cargo.toml). Exact versions and source checksums are recorded in [Cargo.lock](Cargo.lock). Preserve the [subtle BSD notice](licenses/runtime/subtle-2.6.1.txt), the MIT notices for [aho-corasick](licenses/runtime/aho-corasick-1.1.5.txt) and [memchr](licenses/runtime/memchr-2.8.4.txt), and the [regex Unicode data terms](licenses/runtime/regex-unicode.txt). The remaining Linux runtime dependencies, including the RustCrypto, regex, time and getrandom crates, offer the Apache 2.0 license. The earlier distribution inventory covers the alpha snapshot. Review linked artifacts and their notices again before redistribution.
+
 ## Linux libraries and startup code
 
 This compiler and the tested applications use the system GNU C Library and dynamic loader. GNU libc is covered by the [GNU Lesser General Public License, version 2.1](docs/LICENSE-LGPL-2.1.txt) or later, subject to file-specific terms. See the [Ubuntu libc6 notices](licenses/Ubuntu-libc6.txt). Preserve user replacement with a compatible modified library. Permit modification for the user's own use and reverse engineering for debugging those modifications. Keep this notice and the LGPL text. Any displayed copyright notices must include the required library attribution and license reference. Verify the applicable linking route before distribution.

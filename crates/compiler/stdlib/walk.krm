@@ -1,0 +1,27 @@
+import std.fs.is_symlink
+import std.fs.is_dir
+import std.fs.is_file
+import std.fs.list_dir
+import std.path.join
+
+// Iterative traversal. Skip symlinks to avoid cycles.
+pub fn files(root: str) -> Result<List<str>, IoError> {
+    var pending = [root]
+    var found: List<str> = []
+    while !pending.is_empty() {
+        let Some(path) = pending.pop() else { break }
+        let link = is_symlink(path)?
+        if link { continue }
+        if is_file(path) {
+            found.push(path)
+        } else if is_dir(path) {
+            let names = list_dir(path)?
+            var n = names.len()
+            while n > 0 {
+                n -= 1
+                pending.push(join(path, names[n]))
+            }
+        }
+    }
+    return Ok(found)
+}

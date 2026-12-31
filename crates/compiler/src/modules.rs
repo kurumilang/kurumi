@@ -43,6 +43,8 @@ fn standard_source(path: &str) -> Option<&'static [u8]> {
         "std/deque.krm" => include_bytes!("../stdlib/deque.krm"),
         "std/text.krm" => include_bytes!("../stdlib/text.krm"),
         "std/csv.krm" => include_bytes!("../stdlib/csv.krm"),
+        "std/walk.krm" => include_bytes!("../stdlib/walk.krm"),
+        "std/duration.krm" => include_bytes!("../stdlib/duration.krm"),
         _ => return None,
     })
 }
@@ -230,6 +232,8 @@ fn is_virtual_std(path: &str) -> bool {
             | "std/time.krm"
             | "std/rand.krm"
             | "std/process.krm"
+            | "std/crypto.krm"
+            | "std/regex.krm"
             | "std/crypto/random.krm"
             | "std/bridge.krm"
             | "std/json.krm"

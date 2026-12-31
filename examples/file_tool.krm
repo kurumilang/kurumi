@@ -1,0 +1,41 @@
+import std.env.args
+import std.env.exit
+import std.fs.copy
+import std.fs.exists
+import std.fs.size
+import std.regex.is_match
+import std.walk.files
+
+fn run(argv: List<str>) -> Result<int, IoError> {
+    if argv.len() == 4 && argv[1] == "find" {
+        let paths = files(argv[2])?
+        for path in paths {
+            let matched = is_match(argv[3], path)?
+            if matched {
+                let bytes = size(path)?
+                print(f"{bytes} {path}")
+            }
+        }
+        return Ok(0)
+    }
+    if argv.len() == 4 && argv[1] == "copy" {
+        if exists(argv[3]) {
+            print("Destination already exists")
+            return Ok(1)
+        }
+        copy(argv[2], argv[3])?
+        return Ok(0)
+    }
+    print("Usage: file_tool find DIR REGEX | copy SOURCE DEST")
+    return Ok(2)
+}
+
+fn main() {
+    match run(args()) {
+        Ok(code) => exit(code),
+        Err(e) => {
+            print(e.message)
+            exit(1)
+        },
+    }
+}

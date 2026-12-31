@@ -169,6 +169,7 @@ Build and install from source:
 ```console
 $ git clone https://github.com/kurumilang/kurumi.git
 $ cd kurumi
+$ cargo fetch --locked
 $ cargo install --path crates/cli --locked --root "$PWD/target/local"
 $ export PATH="$PWD/target/local/bin:$PATH"
 $ kurumi version
@@ -236,6 +237,8 @@ The source tree includes loops, floating-point arithmetic, generic functions and
 The [package manager](docs/PACKAGES.md) resolves path dependencies, pinned Git commits and local registry versions. Builds verify the lockfile offline. The [Discord SDK](packages/discord/README.md) includes an offline [moderation and ticket bot](packages/discord/examples/guild_bot). The HTTP, Discord and SQLite packages use native bridges. Building the SQLite bridge requires the system SQLite development library.
 
 ---
+
+See [Standard modules](docs/STANDARD-MODULES.md) for collections, Unicode text, CSV, regular expressions, digests, file operations and process deadlines.
 
 ### Interactive development
 

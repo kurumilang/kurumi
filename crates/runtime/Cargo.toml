@@ -4,3 +4,11 @@ edition.workspace = true
 license.workspace = true
 version.workspace = true
 publish = false
+
+[dependencies]
+sha2 = "0.11"
+getrandom = "0.4"
+hmac = "0.13"
+subtle = "2.6"
+regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
+time = { version = "0.3", features = ["formatting", "parsing"] }
