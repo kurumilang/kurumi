@@ -1,0 +1,722 @@
+# Kurumi
+
+> Kurumi compiles statically typed .krm programs to native Linux x86-64 binaries. This index describes the development branch. Check the installed CLI version before using a recent API.
+
+## Start here
+
+- [Phase 5.5D core specification](docs/SPEC.md)
+- [Phase 5.5D grammar subset](docs/GRAMMAR.ebnf)
+- [Packages and offline builds](docs/PACKAGES.md)
+- [Standard modules](docs/STANDARD-MODULES.md)
+- [Discord SDK](packages/discord/README.md)
+- [AI clients, MCP and templates](docs/AI.md)
+- [Public source declarations](docs/api.json)
+- [Combined guide and signatures](llms-full.txt)
+
+## Runnable templates
+
+- [File manager](examples/file_tool.krm)
+- [SQLite REST service and clients](examples/tasks/README.md)
+- [Discord guild bot with a simulator](packages/discord/examples/guild_bot/main.krm)
+
+# Kurumi with coding assistants
+
+These instructions target a development checkout with `kurumi mcp`. Older binaries may only provide the compiler. Check `kurumi help mcp`. Use [the index](../llms.txt) for links or [the expanded guide](../llms-full.txt) for offline reading.
+
+## Local tools
+
+Start `kurumi mcp` over stdio. The server supports MCP 2025-06-18. It accepts one JSON-RPC message per line. No authentication, network transport, shell, project file access or execution tools are provided. Send source text, never secrets. Frames are limited to 256 KiB and source buffers to 64 KiB. Overlong lines close the connection. Results are bounded.
+
+- `check` takes `source` and returns a success flag and error count.
+- `diagnostics` takes `source` and returns up to 64 reports with zero-based byte offsets.
+- `symbols` takes `source` and returns up to 128 declarations with UTF-16 positions.
+- `documentation` takes a literal `query` and returns up to 32 matching declarations from [api.json](api.json). Search by module, type or method.
+
+Checks accept one entry buffer and embedded standard imports. Use `kurumi check --format=json src/main.krm` locally for projects with other files or packages. The index includes public declarations from shipped Kurumi sources. Consult [standard modules](STANDARD-MODULES.md) for compiler built-ins.
+
+## Client setup
+
+Use a trusted absolute CLI path. The examples below assume /opt/kurumi/bin/kurumi. Merge the relevant entry into your existing client configuration. See the [Codex](https://developers.openai.com/codex/mcp/), [Claude Code](https://code.claude.com/docs/en/mcp) and [OpenCode](https://opencode.ai/docs/mcp-servers/) configuration guides. Restart the client and verify the four tools before sharing source.
+
+### Codex
+
+```toml
+[mcp_servers.kurumi]
+command = "/opt/kurumi/bin/kurumi"
+args = ["mcp"]
+```
+
+### Claude Code
+
+```json
+{"mcpServers":{"kurumi":{"type":"stdio","command":"/opt/kurumi/bin/kurumi","args":["mcp"]}}}
+```
+
+### OpenCode
+
+```json
+{"mcp":{"kurumi":{"type":"local","command":["/opt/kurumi/bin/kurumi","mcp"],"enabled":true}}}
+```
+
+Use the [language skill](../skills/kurumi/SKILL.md) and [Discord skill](../skills/kurumi-discord/SKILL.md) as project guidance. Copy the selected skill directory into the client's project skills directory or attach its Markdown to the task.
+
+## Start from a tested template
+
+From the checkout root, run `kurumi check examples/file_tool.krm` for the [file CLI](../examples/file_tool.krm). Follow the [REST tutorial](../examples/tasks/README.md) for the HTTP server and client. The [guild bot](../packages/discord/examples/guild_bot/main.krm) uses a simulator unless explicitly switched to live mode. The following commands create an isolated project on Linux and run its simulator.
+
+```sh
+cargo build --locked -p kurumi -p kurumi-discord-bridge -p kurumi-sqlite-bridge
+ROOT="$PWD"
+K="$ROOT/target/debug/kurumi"
+APP="$(mktemp -d)/bot"
+"$K" new "$APP"
+cp packages/discord/examples/guild_bot/*.krm "$APP/src/"
+cd "$APP"
+"$K" add discord --path "$ROOT/packages/discord"
+"$K" add sqlite --path "$ROOT/packages/sqlite"
+"$K" build src/main.krm
+src/main "$ROOT/target/debug/libkurumi_discord_bridge.so" "$ROOT/target/debug/libkurumi_sqlite_bridge.so"
+```
+
+---
+name: kurumi
+description: Write, check and repair Kurumi .krm programs, imports, native builds and package manifests.
+---
+
+Check the installed version with `kurumi version`. Start with `kurumi new app` or use the existing kurumi.toml. Keep imports above declarations. Import individual items, for example `import std.iter.map`. Use `let` for bindings and `var` for reassignment. Shadowing is rejected, including repeated `let _` in one scope.
+
+Use `fn main()` or `async fn main()`. Propagate errors with `?` inside a function returning a compatible Result. Handle that Result explicitly at the entry point. Prefer a typed empty list such as `let names: List<str> = []`. Look up the signature before writing a package call. The bundled API index covers source modules, not every compiler intrinsic.
+
+Run `kurumi check --format=json src/main.krm` from the project. Correct the earliest diagnostic and recheck. Use `kurumi fmt --check src/main.krm` for a read-only formatting check. For trusted projects, run `kurumi test`. The test command executes native programs. Do not execute untrusted examples or install scripts to resolve an import.
+
+# Packages and reproducible builds
+
+Use `kurumi new shop` for a new application, or `kurumi init DIR` in an existing directory. A library created with `kurumi new pricing --lib` contains `package.toml` and `src/pricing/lib.krm`. Its public functions are imported from `pricing.lib`. The [pricing example](../examples/package_app) runs with `kurumi run --offline` from its application directory.
+
+```sh
+kurumi new pricing --lib
+kurumi new shop
+cd shop
+kurumi add pricing --path ../pricing --version '^0.1'
+kurumi tree
+kurumi check
+kurumi build --offline --release
+kurumi remove pricing
+```
+
+Declare a single source for each package. Requirements follow Rust semver syntax, including `^1.2`, `~1.4`, `=1.0.0` and `>=1.0, <2`. Specify prereleases explicitly. Unconstrained path dependencies also accept legacy version labels. Local paths are relative to the manifest that declares them.
+
+## Git and local registry
+
+```sh
+# Run inside shop. The repository must contain package.toml at its root.
+kurumi add pricing --git ../pricing-repo --rev "$(git -C ../pricing-repo rev-parse HEAD)"
+```
+
+Git sources require a full 40-digit commit ID and a local repository path or credential-free HTTPS URL. Kurumi reads blobs from a temporary bare repository. It skips install scripts and rejects symlinks and submodules in the package tree. Verify the commit with the publisher before adding it. A Git dependency may reference an explicit project dependency by name and version.
+
+For local registry testing, pack a library and point a separate application at the same directory.
+
+```sh
+(cd pricing && kurumi pack ../registry)
+kurumi new consumer
+cd consumer
+kurumi add pricing --registry ../registry --version '^0.1'
+kurumi update
+kurumi tree
+```
+
+The directory contains `NAME/VERSION.json` (an array of UTF-8 path and source pairs) and `NAME/VERSION.sha256` (lowercase SHA-256 of those bytes). Only `package.toml` and `src/**/*.krm` are accepted. Supply license and attribution files separately when redistributing code. Use a trusted directory. The adjacent checksum detects corruption but cannot authenticate a publisher who controls both files.
+
+Registry libraries declare dependencies as `pricing = { version = "^1" }` under `[dependencies]`. They inherit their registry. The solver tries the highest compatible versions first, backtracks on conflicts and rejects mixed sources for one name. Kurumi never searches a public registry. Native libraries are built separately.
+
+## Lockfiles and cache
+
+Commit `kurumi.toml` and `kurumi.lock`. Review source changes before running `kurumi update`, which refreshes local hashes and resolves available registry versions. To change a Git pin, edit `rev` and run `kurumi update`. Older path-only locks need a one-time update because the digest now includes package metadata. The digest covers the manifest and sorted relative module names and contents, including NUL delimiters.
+
+On a fresh checkout, `kurumi fetch` restores missing Git and registry snapshots using the locked versions and digests. Keep the project-local `.kurumi-cache/` private and out of version control. Builds, tests, checks and runs always resolve offline. Use the same compiler, native libraries and system toolchain for repeatable builds. `kurumiup` manages toolchains independently.
+
+# Standard modules
+
+The compiler embeds these modules. Applications can import them without setting up a package directory.
+
+## Collections
+
+```kurumi
+import std.iter.sorted_by
+import std.iter.filter
+import std.iter.map
+import std.iter.fold
+
+fn main() {
+    let ordered = sorted_by([3, 1, 2], fn(a: int, b: int) -> bool { return a < b })
+    let keep = filter(ordered, fn(n: int) -> bool { return n > 1 })
+    let squares = map(keep, fn(n: int) -> int { return n * n })
+    print(fold(squares, 0, fn(a: int, b: int) -> int { return a + b }))
+}
+```
+
+`sorted_by` returns a stable sorted copy. Supply a strict less-than comparator. The original list retains its order. `std.iter` also provides `find`, `any`, `all`, `count`, `take`, `skip` and `reverse`.
+
+```kurumi
+import std.queue.queue
+import std.queue.enqueue
+import std.queue.dequeue
+import std.deque.deque
+import std.deque.push_front
+import std.deque.push_back
+import std.deque.pop_front
+import std.deque.pop_back
+import std.deque.to_list
+
+fn main() {
+    let jobs = queue<int>()
+    enqueue(jobs, 42)
+    print(unwrap_or(dequeue(jobs), -1))
+    let names = deque<str>()
+    push_back(names, "Ada")
+    push_front(names, "Jo")
+    print(to_list(names).join(","))
+    print(unwrap_or(pop_front(names), "empty"))
+    print(unwrap_or(pop_back(names), "empty"))
+}
+```
+
+Removal returns `None` on an empty collection. Queue and deque handles share their storage when copied. `to_list` returns a snapshot.
+
+## Text and CSV
+
+```kurumi
+import std.text.StringBuilder
+import std.text.slice
+import std.regex.is_match
+import std.csv.parse
+import std.csv.encode
+
+fn main() {
+    let b = StringBuilder.new()
+    b.append("straße")
+    print(b.finish().to_upper())
+    print(unwrap_or(slice(b.finish(), 4, 5), "out of range"))
+    print(expect(is_match("^[a-z]+$", "kurumi"), "pattern"))
+    b.clear()
+    let rows = expect(parse("name,city\nZoë,İzmir\n"), "parse")
+    print(expect(encode(rows), "encode"))
+}
+```
+
+`slice` uses a half-open range of Unicode scalar indices. Invalid bounds return `None`. Casing uses the Rust standard library’s locale-independent Unicode mappings, which can change length. Regex matching returns an error for invalid patterns, patterns larger than 64 KiB or excessive compiled size. Each call compiles the pattern.
+
+CSV accepts UTF-8, commas, LF or CRLF, doubled quotes and embedded quoted newlines. Malformed quotes return `Err`. The encoder quotes all fields and emits CRLF. A row must contain at least one field. Parsing is eager.
+
+## Digests and authentication
+
+```kurumi
+import std.crypto.sha256
+import std.crypto.hmac_sha256
+import std.crypto.secure_eq
+import std.crypto.random.bytes
+import std.encoding.hex_encode
+
+fn main() {
+    let payload = "message".to_bytes()
+    print(hex_encode(sha256(payload)))
+    let key = expect(bytes(32), "random")
+    let tag = hmac_sha256(key, payload)
+    print(secure_eq(tag, hmac_sha256(key, payload)))
+}
+```
+
+SHA-256 and HMAC-SHA-256 return 32 bytes. `secure_eq` uses `subtle` for equal-length byte slices. Different lengths return false early. Keep the key private. Use a password-hashing library for password storage.
+
+## Time and process deadlines
+
+```kurumi
+import std.time.parse_rfc3339
+import std.time.format_rfc3339
+import std.duration.Duration
+import std.process.output_timeout
+
+fn main() {
+    let ts = expect(parse_rfc3339("2026-01-01T00:00:00Z"), "date")
+    print(expect(format_rfc3339(ts, 180), "offset"))
+    let Some(a) = Duration.from_seconds(2) else { return }
+    let Some(b) = Duration.from_millis(500) else { return }
+    let Some(limit) = a.checked_add(b) else { return }
+    let (code, out, err) = expect(output_timeout("/bin/echo", ["hello"], limit.as_millis()), "echo")
+    print(code)
+    print(out)
+    print(err)
+}
+```
+
+Parsing returns whole Unix seconds. Formatting takes an offset in minutes from −1439 to 1439. Invalid dates, offsets or unrepresentable values return errors. Named time zones and daylight-saving rules are outside this API. Duration constructors and addition return `None` on negative input or overflow.
+
+`output_timeout` runs a command directly, captures UTF-8 stdout and stderr separately and accepts 1 to 2147483647 milliseconds. Nonzero exits return their status. On timeout the runtime kills the process group and reaps the child. Descendants that leave that group can outlive the command. The function blocks its caller.
+
+## Files
+
+```kurumi
+import std.fs.size
+import std.fs.modified_unix
+import std.fs.is_symlink
+import std.fs.temp_file
+import std.fs.remove_file
+import std.walk.files
+
+fn main() {
+    let path = expect(temp_file("."), "temporary file")
+    print(expect(size(path), "size"))
+    print(expect(modified_unix(path), "mtime"))
+    print(expect(is_symlink(path), "link"))
+    expect(remove_file(path), "cleanup")
+    for name in expect(files("src"), "walk") { print(name) }
+}
+```
+
+Metadata describes the link itself. The walker skips symbolic links, returns regular file paths and reports metadata or directory-read errors. Use it on a trusted, stable tree. Temporary files are created exclusively with mode 0600 and require explicit removal. See [file_tool.krm](../examples/file_tool.krm) for a file search and copy CLI.
+
+# Kurumi Discord SDK (`packages/discord`)
+
+Type-safe, callback-driven Discord SDK for Kurumi powered by Tokio 1.55 + Twilight 0.18 over the versioned `kr_bridge_v1` C-ABI Native Bridge.
+
+## Features
+- **Callback-driven `Client` API:** Register handlers via Kurumi `fn(...)` function values and anonymous functions (`client.on_ready(fn(ctx) { ... })`, `client.command("ping", "Check latency", fn(ctx) { ... })`, `client.on_component("btn_id", fn(ctx) { ... })`).
+- **GC-safe main-thread dispatch:** Tokio runs Gateway/HTTP I/O on background Rust threads and forwards events over a bounded, priority-aware `Condvar` queue (capacity 1024); Kurumi callbacks always execute on Kurumi's single-threaded GC main thread.
+- **Strict Mock vs Live Separation:** Offline automated tests use `Client.connect_mock(...)`; live Discord connectivity requires explicit `Client.connect_live(...)` with `DISCORD_TOKEN`.
+- **Builders & Stateful Components:** `CommandSpec`, `EmbedBuilder`, `ButtonBuilder`, and `StatefulComponentStore` (bounded registry with owner-ID authorization and expiration cleanup).
+- **Type-Safe Models:** Lossless string snowflakes (`User`, `Guild`, `Message`, `ReadyContext`, `CommandContext`, `ComponentContext`, `MessageContext`) with `Option<str>` for optional fields.
+
+## Quick Example
+```kurumi
+import discord.client.Client
+
+fn main() {
+    var client = expect(Client.connect_mock("./target/debug/libkurumi_discord_bridge.so"), "connect")
+
+    client.on_ready(fn(ctx) {
+        print(f"Bot is online as {ctx.bot_name}!")
+    })
+
+    client.command("ping", "Check latency", fn(ctx) {
+        let _ = expect(ctx.reply("Pong!"), "reply failed")
+    })
+
+    let _started = expect(client.start_mock_session("KurumiBot"), "mock session failed")
+    let _processed = expect(client.start_for(4), "event loop failed")
+    expect(client.shutdown(), "shutdown failed")
+}
+```
+
+## Slash command options
+
+Use `CommandSpec.integer`, `boolean`, `string`, `user`, `role`, `channel`, `mentionable`, `attachment` or `number` with a name, description and required flag. Register required options first. To group actions, pass a child spec to `parent.subcommand(child)` and register the parent with `client.command_with_spec`. A command can contain subcommands or value options.
+
+Read `ctx.options.subcommand()` to select the action. The getters `ctx.options.integer("count")` and `ctx.options.boolean("quiet")` return `None` for missing or malformed input. Integer parsing accepts values from −9007199254740991 through 9007199254740991. Use `ctx.options.string("target")` for lossless IDs, decimal numbers and text. The existing `ctx.option(key)` method still returns the decoded string.
+
+For a path such as `/audit cases search`, call `cases.subcommand(search)` and then `audit.group(cases)`. Read the two levels with `ctx.options.group()` and `ctx.options.subcommand()`. A group must contain at least one subcommand. Only the root can contain groups.
+
+### Autocomplete
+
+Add the option before registering the command. Attach the autocomplete handler to the root command name. The SDK dispatches typing and submission separately.
+
+```kurumi
+let search = CommandSpec.new("search", "Find a case")
+search.autocomplete("query", "Case name", "string", true)
+client.command_with_spec(search, fn(ctx) {
+    print(unwrap_or(ctx.option("query"), ""))
+})
+client.on_autocomplete("search", fn(ctx) {
+    if ctx.focused == "query" && "billing".starts_with(ctx.value) {
+        ctx.string("Billing", "billing")
+    }
+    let sent = expect(ctx.respond(), "send suggestions")
+})
+```
+
+`ctx.value` holds the partial text, including incomplete numbers. Match `ctx.option_type` with `ctx.string(name, value)`, `ctx.integer(name, value)` or `ctx.number(name, value)`. Call `ctx.respond()` once with up to 25 choices. An empty list clears suggestions. Validate the submitted value in the command handler because users can enter their own text.
+
+## Interaction and Message Contexts
+- `CommandContext`: `option(key)`, `reply(text)`, `reply_ephemeral(text)`, `defer(ephemeral)`, `edit_reply(text)`, `delete_reply()`, `followup(text)`, `followup_ephemeral(text)`.
+- `ComponentContext`: `reply(text)`, `reply_ephemeral(text)`, `defer(ephemeral)`, `edit_reply(text)`, `delete_reply()`, `followup(text)`, `followup_ephemeral(text)`.
+- `MessageContext`: `reply(text)`, `edit(text)`, `delete()`.
+
+## Menus and forms
+
+Import `ComponentsV2`, `SelectMenuBuilder` and `ModalBuilder` from `discord.builders`. Use `client.send_v2(channel_id, panel)` to post a panel or `ctx.reply_v2(panel, true)` for a private interaction response. Panels support text displays, buttons and string select menus. Keep text inside the panel. The bridge sets the V2 flag and disables mention parsing.
+
+```kurumi
+let menu = SelectMenuBuilder.new("topic", 1)
+menu.option("Billing", "billing")
+menu.option("Account", "account")
+let panel = ComponentsV2.new()
+panel.text("What do you need help with?")
+panel.select(menu)
+client.on_component("topic", fn(ctx) {
+    let form = ModalBuilder.new("support", "Support request")
+    form.input("details", "Describe the issue", true, true)
+    let opened = expect(ctx.show_modal(form), "open form")
+})
+client.on_modal("support", fn(ctx) {
+    let details = unwrap_or(ctx.field("details"), "")
+    let sent = expect(ctx.reply_ephemeral("Received"), "acknowledge")
+})
+let message_id = expect(client.send_v2(channel_id, panel), "send panel")
+```
+
+The second menu argument limits how many values the user can select. Read `ctx.values` in the component handler. Buttons supply an empty list. The last two arguments of `form.input` control multiline input and whether a value is required. Open a form as the initial response to a command or component. Check the submitting user's identity and permissions again before acting on a submission.
+
+## Per-key command limits
+
+Share a `discord.limits.CommandLimiter` across handlers on the SDK dispatch thread. This example allows one active request per user, waits five seconds between accepted starts and tracks up to 1,000 keys.
+
+```kurumi
+let limits = CommandLimiter.new(1, 5000, 1000)
+client.command("report", "Request a report", fn(ctx) {
+    let key = ctx.user.id
+    if limits.try_acquire(key) {
+        let result = ctx.reply_ephemeral("Report requested")
+        let released = limits.release(key)
+    } else {
+        let denied = ctx.reply_ephemeral("Please try again later")
+    }
+})
+```
+
+Release each successful acquisition once, including on errors. For work that continues after the handler returns, release the key when the work ends. A full limiter reclaims idle keys whose cooldown has expired. If all keys are busy or cooling down, it rejects new keys. Use `try_acquire_at(key, now_ms)` with a monotonic clock for deterministic tests. Limits stay local to the process.
+
+## Persistent tasks
+
+Add the SQLite package and import `sqlite.tasks.TaskQueue` for reminders or delayed moderation checks. Use SQLite 3.35 or later for `RETURNING`. Pass an open, file-backed `sqlite.db.Database` and use Unix timestamps in the same unit across workers.
+
+```kurumi
+let jobs = expect(TaskQueue.open(db), "queue")
+let added = expect(jobs.schedule("reminder:42", "review ticket", due), "schedule")
+if let Some(task) = expect(jobs.claim(now, now + 60), "claim") {
+    if deliver(task.key, task.payload) {
+        let done = expect(jobs.complete(task), "complete")
+    } else {
+        let deferred = expect(jobs.retry(task, now + 300), "retry")
+    }
+}
+```
+
+The application supplies `deliver` and polls for work. The queue rejects duplicate pending keys. An expired lease can be claimed again after a crash. Completion and retry return false for a superseded attempt. Delivery is at least once, so make side effects idempotent and check permissions again when executing moderation tasks.
+
+## Offline simulator
+
+Import `discord.simulator.Simulator` and open it with the path to the bridge.
+Register handlers on `sim.client`. Inject commands without building wire strings.
+Use distinct interaction IDs unless testing duplicate suppression.
+
+```kurumi
+let sim = expect(Simulator.open(bridge_path), "mock")
+sim.client.command("inspect", "Inspect text", fn(ctx) {
+    print(unwrap_or(ctx.options.string("text"), ""))
+})
+var options: Map<str, str> = Map()
+options.insert("text", "one | two")
+let accepted = expect(sim.command(11, "inspect", 9, 3, options), "enqueue")
+let processed = expect(sim.drain(10), "dispatch")
+print(expect(sim.diagnostics(), "diagnostics"))
+let closed = expect(sim.client.shutdown(), "shutdown")
+```
+
+`sim.message(channel, message_id, author, content)` queues a normal message.
+`drain` polls without waiting and stops at the event limit or an empty queue.
+Diagnostics report queue depth, drops, duplicate interactions and recorded
+actions without printing message bodies or interaction tokens.
+
+## Gateway and response lifecycle
+
+Use `client.on_gateway(fn(tag, detail) { print(tag) })` to observe `DISCONNECT`, `RECONNECT` and `ERROR` events. A reconnect request and a resumed session have distinct details, `gateway_requested` and `resumed`. Twilight manages the in-process session. This SDK does not persist gateway credentials across restarts. When `dispatch_once` returns `Ok(false)`, check `client.connection_state()` before polling again. Exit the loop on `SHUTDOWN` and call `client.shutdown()` to release the bridge. See [guild_bot](examples/guild_bot/main.krm).
+
+The simulator prioritizes interaction and gateway events over ordinary messages. FIFO order applies within each priority. It remembers the last 512 dispatched interaction contexts. Reply once or defer and then edit the original. A second initial response, premature follow-up, mismatched token or edit after deletion fails. Autocomplete uses its own response. The simulator does not model network latency, token expiration or HTTP rate limits. Guild synchronization replaces the command count for that guild, including when the new list is empty.
+
+## Mock and Live Boundaries
+- `Client.connect_mock(...)` + `start_mock_session(bot_name)` drive the deterministic offline event stream used by automated tests. `start_for(n)` stops on timeout or shutdown and counts only events understood by the callback dispatcher.
+- `Client.connect_live(...)` requires a valid `DISCORD_TOKEN` and uses the real Twilight Gateway/HTTP transport. The live transport implements slash commands, interaction responses, rich messages and message edits and deletes. The automated tests run offline.
+- `Client.moderate(...)` records mock actions. With a live client, `kick`, `ban` and `unban` send HTTP requests. Check the caller’s authority before invoking them. The command context exposes `can_kick`, `can_ban`, `can_timeout` and `can_bulk_delete` when both the member and bot have the relevant permission. Discord applies role hierarchy checks.
+- `client.timeout(guild_id, target_id, seconds, reason)` accepts up to 28 days (2,419,200 seconds). Pass zero to clear the timeout.
+- `client.bulk_delete(channel_id, message_ids, reason)` takes 2 to 100 distinct message IDs as strings. Check permissions in the target channel. Discord rejects messages at least two weeks old. Both methods validate mock requests and send HTTP requests on live clients.
+- The legacy `examples/essentials/discord.krm` `respond_interaction(id, text)` helper is mock-only (it carries no interaction token). On a live transport the bridge rejects it explicitly; use the `CommandContext`/`ComponentContext` methods in this SDK instead.
+
+## Moderation and tickets
+
+The [guild bot](examples/guild_bot/main.krm) combines a staff-only kick command with a SQLite support queue. The ticket owner can open and close one request per server. A configured staff member can inspect the oldest request with `/ticket next`. Closing a request deletes its row.
+
+From the repository root, build and run the offline scenario with the Kurumi CLI on your PATH.
+
+```sh
+cargo build -p kurumi-discord-bridge -p kurumi-sqlite-bridge
+root=$PWD
+kurumi init /tmp/kurumi-guild-example
+cd /tmp/kurumi-guild-example
+kurumi add discord --path "$root/packages/discord"
+kurumi add sqlite --path "$root/packages/sqlite"
+cp "$root"/packages/discord/examples/guild_bot/*.krm src/
+kurumi build src/main.krm
+./src/main "$root/target/debug/libkurumi_discord_bridge.so" "$root/target/debug/libkurumi_sqlite_bridge.so"
+```
+
+The default simulation uses an in-memory database. The explicit `--live GUILD_ID STAFF_ID` arguments select a dedicated test bot using `DISCORD_TOKEN`, start the Gateway and store requests in `tickets.sqlite`. Use an isolated test application. Guild sync reads existing commands and replaces the application’s entire guild command set if definitions differ. Live kicks remove members.
+
+## Wire Format
+Event fields use a reversible percent-style encoding (`%25`, `%7C`, `%0D`, `%0A`, `%3B`, `%3D`) decoded by the SDK, so message content, option values, and interaction tokens survive pipes, semicolons, equals signs, and newlines without injection.
+
+## Source API
+
+data.client  pub struct Postgres
+data.client  pub struct Redis
+data.client  pub struct Mongo
+data.client  pub struct Drivers
+data.client.Drivers  pub fn open(path: str) -> Result<Drivers, IoError>
+data.client.Drivers  pub fn postgres(self, port: int, database: str, user: str) -> Result<Postgres, IoError>
+data.client.Drivers  pub fn redis(self, port: int) -> Result<Redis, IoError>
+data.client.Drivers  pub fn mongo(self, port: int, database: str) -> Result<Mongo, IoError>
+data.client.Drivers  pub fn close(self) -> Result<unit, IoError>
+data.client.Postgres  pub fn query_json(self, sql: str, param_json: str) -> Result<str, IoError>
+data.client.Postgres  pub fn exec(self, sql: str, param_json: str) -> Result<int, IoError>
+data.client.Postgres  pub fn close(self) -> Result<int, IoError>
+data.client.Redis  pub fn set(self, key: str, value: str, ttl_seconds: int) -> Result<bool, IoError>
+data.client.Redis  pub fn get(self, key: str) -> Result<Option<str>, IoError>
+data.client.Redis  pub fn delete(self, key: str) -> Result<int, IoError>
+data.client.Redis  pub fn close(self) -> Result<int, IoError>
+data.client.Mongo  pub fn insert(self, collection: str, document_json: str) -> Result<str, IoError>
+data.client.Mongo  pub fn find_one(self, collection: str, filter_json: str) -> Result<str, IoError>
+data.client.Mongo  pub fn close(self) -> Result<int, IoError>
+discord.builders  pub struct EmbedBuilder
+discord.builders.EmbedBuilder  pub fn new(title: str, description: str) -> EmbedBuilder
+discord.builders.EmbedBuilder  pub fn to_json(self) -> str
+discord.builders  pub struct ButtonBuilder
+discord.builders.ButtonBuilder  pub fn primary(custom_id: str, label: str) -> ButtonBuilder
+discord.builders.ButtonBuilder  pub fn danger(custom_id: str, label: str) -> ButtonBuilder
+discord.builders.ButtonBuilder  pub fn to_json(self) -> str
+discord.builders  pub struct CommandSpec
+discord.builders.CommandSpec  pub fn new(name: str, description: str) -> CommandSpec
+discord.builders.CommandSpec  pub fn add_option(self, opt_name: str, desc: str, kind: str, required: bool)
+discord.builders.CommandSpec  pub fn autocomplete(self, name: str, description: str, kind: str, required: bool)
+discord.builders.CommandSpec  pub fn group(self, group: CommandSpec)
+discord.builders.CommandSpec  pub fn subcommand(self, command: CommandSpec)
+discord.builders.CommandSpec  pub fn integer(self, name: str, description: str, required: bool)
+discord.builders.CommandSpec  pub fn boolean(self, name: str, description: str, required: bool)
+discord.builders.CommandSpec  pub fn string(self, name: str, description: str, required: bool)
+discord.builders.CommandSpec  pub fn user(self, name: str, description: str, required: bool)
+discord.builders.CommandSpec  pub fn channel(self, name: str, description: str, required: bool)
+discord.builders.CommandSpec  pub fn role(self, name: str, description: str, required: bool)
+discord.builders.CommandSpec  pub fn mentionable(self, name: str, description: str, required: bool)
+discord.builders.CommandSpec  pub fn attachment(self, name: str, description: str, required: bool)
+discord.builders.CommandSpec  pub fn number(self, name: str, description: str, required: bool)
+discord.builders.CommandSpec  pub fn to_json(self) -> str
+discord.builders  pub struct ComponentSession
+discord.builders  pub struct StatefulComponentStore
+discord.builders.StatefulComponentStore  pub fn new(max_sessions: int) -> StatefulComponentStore
+discord.builders.StatefulComponentStore  pub fn register(self, custom_id: str, owner_id: str, payload: str, expires_at_unix: int) -> bool
+discord.builders.StatefulComponentStore  pub fn authorize_and_get(self, custom_id: str, actor_id: str, now_unix: int) -> Result<str, str>
+discord.builders.StatefulComponentStore  pub fn sweep_expired(self, now_unix: int) -> int
+discord.builders  pub struct SelectMenuBuilder
+discord.builders.SelectMenuBuilder  pub fn new(custom_id: str, max_values: int) -> SelectMenuBuilder
+discord.builders.SelectMenuBuilder  pub fn option(self, label: str, value: str)
+discord.builders  pub struct ComponentsV2
+discord.builders.ComponentsV2  pub fn new() -> ComponentsV2
+discord.builders.ComponentsV2  pub fn text(self, content: str)
+discord.builders.ComponentsV2  pub fn select(self, menu: SelectMenuBuilder)
+discord.builders.ComponentsV2  pub fn button(self, button: ButtonBuilder)
+discord.builders.ComponentsV2  pub fn to_json(self) -> str
+discord.builders  pub struct ModalBuilder
+discord.builders.ModalBuilder  pub fn new(custom_id: str, title: str) -> ModalBuilder
+discord.builders.ModalBuilder  pub fn input(self, custom_id: str, label: str, multiline: bool, required: bool)
+discord.client  pub struct Client
+discord.client.Client  pub fn connect_mock(bridge_path: str) -> Result<Client, IoError>
+discord.client.Client  pub fn connect_live(bridge_path: str, intent_flags: int) -> Result<Client, IoError>
+discord.client.Client  pub fn on_gateway(self, handler: fn(str, str))
+discord.client.Client  pub fn connection_state(self) -> Result<str, IoError>
+discord.client.Client  pub fn on_ready(self, handler: fn(ReadyContext))
+discord.client.Client  pub fn on_message(self, handler: fn(MessageContext))
+discord.client.Client  pub fn command(self, name: str, description: str, handler: fn(CommandContext))
+discord.client.Client  pub fn command_with_spec(self, spec: CommandSpec, handler: fn(CommandContext))
+discord.client.Client  pub fn on_autocomplete(self, name: str, handler: fn(AutocompleteContext))
+discord.client.Client  pub fn on_modal(self, custom_id: str, handler: fn(ModalContext))
+discord.client.Client  pub fn send_v2(self, channel_id: str, message: ComponentsV2) -> Result<str, IoError>
+discord.client.Client  pub fn on_component(self, custom_id: str, handler: fn(ComponentContext))
+discord.client.Client  pub fn sync_guild_commands(self, guild_id: str) -> Result<int, IoError>
+discord.client.Client  pub fn send_embed_button( self, channel_id: str, embed: EmbedBuilder, button: ButtonBuilder ) -> Result<str, IoError>
+discord.client.Client  pub fn moderate( self, action: str, guild_id: str, target_id: str, reason: str ) -> Result<int, IoError>
+discord.client.Client  pub fn timeout(self, guild_id: str, target_id: str, seconds: int, reason: str) -> Result<int, IoError>
+discord.client.Client  pub fn bulk_delete(self, channel_id: str, message_ids: List<str>, reason: str) -> Result<int, IoError>
+discord.client.Client  pub fn start_gateway(self) -> Result<int, IoError>
+discord.client.Client  pub fn start_mock_session(self, bot_name: str) -> Result<int, IoError>
+discord.client.Client  pub fn inject_mock(self, raw: str) -> Result<int, IoError>
+discord.client.Client  pub fn dispatch_once(self, timeout_ms: int) -> Result<bool, IoError>
+discord.client.Client  pub fn start_for(self, max_events: int) -> Result<int, IoError>
+discord.client.Client  pub fn queue_stats(self) -> Result<str, IoError>
+discord.client.Client  pub fn shutdown(self) -> Result<unit, IoError>
+discord.limits  pub struct CommandWindow
+discord.limits  pub struct CommandLimiter
+discord.limits.CommandLimiter  pub fn new(max_active: int, cooldown_ms: int, max_keys: int) -> CommandLimiter
+discord.limits.CommandLimiter  pub fn try_acquire(self, key: str) -> bool
+discord.limits.CommandLimiter  pub fn try_acquire_at(self, key: str, now_ms: int) -> bool
+discord.limits.CommandLimiter  pub fn release(self, key: str) -> bool
+discord.models  pub struct User
+discord.models  pub struct Guild
+discord.models  pub struct ReadyContext
+discord.models  pub struct MessageContext
+discord.models.MessageContext  pub fn reply(self, text: str) -> Result<str, IoError>
+discord.models.MessageContext  pub fn edit(self, text: str) -> Result<int, IoError>
+discord.models.MessageContext  pub fn delete(self) -> Result<int, IoError>
+discord.models  pub struct CommandOptions
+discord.models.CommandOptions  pub fn string(self, key: str) -> Option<str>
+discord.models.CommandOptions  pub fn group(self) -> Option<str>
+discord.models.CommandOptions  pub fn subcommand(self) -> Option<str>
+discord.models.CommandOptions  pub fn boolean(self, key: str) -> Option<bool>
+discord.models.CommandOptions  pub fn integer(self, key: str) -> Option<int>
+discord.models  pub struct AutocompleteContext
+discord.models.AutocompleteContext  pub fn string(self, name: str, value: str)
+discord.models.AutocompleteContext  pub fn integer(self, name: str, value: int)
+discord.models.AutocompleteContext  pub fn number(self, name: str, value: f64)
+discord.models.AutocompleteContext  pub fn respond(self) -> Result<int, IoError>
+discord.models  pub struct CommandContext
+discord.models.CommandContext  pub fn reply_v2(self, message: ComponentsV2, ephemeral: bool) -> Result<int, IoError>
+discord.models.CommandContext  pub fn show_modal(self, modal: ModalBuilder) -> Result<int, IoError>
+discord.models.CommandContext  pub fn option(self, key: str) -> Option<str>
+discord.models.CommandContext  pub fn reply(self, text: str) -> Result<int, IoError>
+discord.models.CommandContext  pub fn reply_ephemeral(self, text: str) -> Result<int, IoError>
+discord.models.CommandContext  pub fn defer(self, ephemeral: bool) -> Result<int, IoError>
+discord.models.CommandContext  pub fn edit_reply(self, text: str) -> Result<int, IoError>
+discord.models.CommandContext  pub fn delete_reply(self) -> Result<int, IoError>
+discord.models.CommandContext  pub fn followup(self, text: str) -> Result<int, IoError>
+discord.models.CommandContext  pub fn followup_ephemeral(self, text: str) -> Result<int, IoError>
+discord.models  pub struct ModalContext
+discord.models.ModalContext  pub fn field(self, key: str) -> Option<str>
+discord.models.ModalContext  pub fn reply_v2(self, message: ComponentsV2, ephemeral: bool) -> Result<int, IoError>
+discord.models.ModalContext  pub fn reply(self, text: str) -> Result<int, IoError>
+discord.models.ModalContext  pub fn reply_ephemeral(self, text: str) -> Result<int, IoError>
+discord.models  pub struct ComponentContext
+discord.models.ComponentContext  pub fn reply_v2(self, message: ComponentsV2, ephemeral: bool) -> Result<int, IoError>
+discord.models.ComponentContext  pub fn show_modal(self, modal: ModalBuilder) -> Result<int, IoError>
+discord.models.ComponentContext  pub fn reply(self, text: str) -> Result<int, IoError>
+discord.models.ComponentContext  pub fn reply_ephemeral(self, text: str) -> Result<int, IoError>
+discord.models.ComponentContext  pub fn defer(self, ephemeral: bool) -> Result<int, IoError>
+discord.models.ComponentContext  pub fn edit_reply(self, text: str) -> Result<int, IoError>
+discord.models.ComponentContext  pub fn delete_reply(self) -> Result<int, IoError>
+discord.models.ComponentContext  pub fn followup(self, text: str) -> Result<int, IoError>
+discord.models.ComponentContext  pub fn followup_ephemeral(self, text: str) -> Result<int, IoError>
+discord.simulator  pub struct Simulator
+discord.simulator.Simulator  pub fn open(bridge_path: str) -> Result<Simulator, IoError>
+discord.simulator.Simulator  pub fn command(self, interaction_id: int, name: str, guild: int, user: int, options: Map<str, str>) -> Result<bool, IoError>
+discord.simulator.Simulator  pub fn message(self, channel: int, message_id: int, author: int, content: str) -> Result<int, IoError>
+discord.simulator.Simulator  pub fn drain(self, limit: int) -> Result<int, IoError>
+discord.simulator.Simulator  pub fn diagnostics(self) -> Result<str, IoError>
+http.client  pub struct Response
+http.client  pub struct HttpClient
+http.client.HttpClient  pub fn open(bridge_path: str, timeout_ms: int) -> Result<HttpClient, IoError>
+http.client.HttpClient  pub fn request(self, method: str, url: str, body: str, content_type: str) -> Result<Response, IoError>
+http.client.HttpClient  pub fn get(self, url: str) -> Result<Response, IoError>
+http.client.HttpClient  pub fn post_json(self, url: str, json_body: str) -> Result<Response, IoError>
+http.client.HttpClient  pub fn put_json(self, url: str, json_body: str) -> Result<Response, IoError>
+http.client.HttpClient  pub fn patch_json(self, url: str, json_body: str) -> Result<Response, IoError>
+http.client.HttpClient  pub fn delete(self, url: str) -> Result<Response, IoError>
+http.client.HttpClient  pub fn get_bytes(self, url: str) -> Result<Bytes, IoError>
+http.client.HttpClient  pub fn close(self) -> Result<unit, IoError>
+http.server  pub struct HttpRequest
+http.server.HttpRequest  pub fn header(self, name: str) -> Option<str>
+http.server.HttpRequest  pub fn query_param(self, name: str) -> Option<str>
+http.server  pub struct HttpResponse
+http.server.HttpResponse  pub fn text(status: int, body: str) -> HttpResponse
+http.server.HttpResponse  pub fn json(status: int, body: str) -> HttpResponse
+http.server.HttpResponse  pub fn not_found() -> HttpResponse
+http.server  pub struct Route
+http.server  pub struct HttpServer
+http.server.HttpServer  pub fn bind(bridge_path: str, port: int) -> Result<HttpServer, IoError>
+http.server.HttpServer  pub fn route(self, method: str, pattern: str, handler: fn(HttpRequest) -> HttpResponse)
+http.server.HttpServer  pub fn get(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse)
+http.server.HttpServer  pub fn post(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse)
+http.server.HttpServer  pub fn put(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse)
+http.server.HttpServer  pub fn patch(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse)
+http.server.HttpServer  pub fn before(self, hook: fn(HttpRequest) -> Option<HttpResponse>)
+http.server.HttpServer  pub fn delete(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse)
+http.server.HttpServer  pub fn poll(self, timeout_ms: int) -> Result<Option<HttpRequest>, IoError>
+http.server.HttpServer  pub async fn poll_async(self, timeout_ms: int) -> Result<Option<HttpRequest>, IoError>
+http.server.HttpServer  pub fn dispatch(self, req: HttpRequest) -> HttpResponse
+http.server.HttpServer  pub fn respond(self, req_id: int, resp: HttpResponse) -> Result<bool, IoError>
+http.server.HttpServer  pub fn serve_once(self, timeout_ms: int) -> Result<bool, IoError>
+http.server.HttpServer  pub fn close(self) -> Result<unit, IoError>
+http.websocket  pub struct WebSocketClient
+http.websocket  pub struct WebSocket
+http.websocket.WebSocketClient  pub fn open(bridge_path: str) -> Result<WebSocketClient, IoError>
+http.websocket.WebSocketClient  pub fn connect(self, url: str, timeout_ms: int) -> Result<WebSocket, IoError>
+http.websocket.WebSocketClient  pub fn close(self) -> Result<unit, IoError>
+http.websocket.WebSocket  pub fn send_text(self, text: str) -> Result<int, IoError>
+http.websocket.WebSocket  pub fn receive_text(self) -> Result<str, IoError>
+http.websocket.WebSocket  pub async fn receive_async(self, timeout_ms: int) -> Result<Option<str>, IoError>
+http.websocket.WebSocket  pub fn close(self) -> Result<int, IoError>
+json.value  pub struct JsonError
+json.value  pub enum JsonValue
+json.value  pub fn array_empty() -> JsonValue
+json.value  pub fn object_empty() -> JsonValue
+json.value  pub fn parse(text: str) -> Result<JsonValue, JsonError>
+json.value  pub fn stringify_checked(val: JsonValue) -> Result<str, JsonError>
+json.value  pub fn stringify(val: JsonValue) -> str
+json.value  pub fn pretty(val: JsonValue, indent: int) -> Result<str, JsonError>
+json.value  pub fn obj_set(target: JsonValue, key: str, val: JsonValue) -> bool
+json.value  pub fn obj_get(target: JsonValue, key: str) -> Option<JsonValue>
+json.value  pub fn get_path(root: JsonValue, keys: List<str>) -> Option<JsonValue>
+json.value  pub fn arr_push(target: JsonValue, val: JsonValue) -> bool
+json.value  pub fn is_null(val: JsonValue) -> bool
+json.value  pub fn as_str(val: JsonValue) -> Option<str>
+json.value  pub fn as_int(val: JsonValue) -> Option<int>
+json.value  pub fn as_float(val: JsonValue) -> Option<f64>
+json.value  pub fn as_bool(val: JsonValue) -> Option<bool>
+json.value  pub fn as_array(val: JsonValue) -> Option<List<JsonValue>>
+json.value  pub fn as_object(val: JsonValue) -> Option<Map<str, JsonValue>>
+sqlite.db  pub struct Database
+sqlite.db.Database  pub fn open(bridge_path: str, db_path: str) -> Result<Database, IoError>
+sqlite.db.Database  pub fn exec(self, sql: str, params_json: str) -> Result<int, IoError>
+sqlite.db.Database  pub fn query_json(self, sql: str, params_json: str) -> Result<str, IoError>
+sqlite.db.Database  pub fn begin(self) -> Result<int, IoError>
+sqlite.db.Database  pub fn commit(self) -> Result<int, IoError>
+sqlite.db.Database  pub fn rollback(self) -> Result<int, IoError>
+sqlite.db.Database  pub fn close(self) -> Result<unit, IoError>
+sqlite.tasks  pub struct LeasedTask
+sqlite.tasks  pub struct TaskQueue
+sqlite.tasks.TaskQueue  pub fn open(db: Database) -> Result<TaskQueue, IoError>
+sqlite.tasks.TaskQueue  pub fn schedule(self, key: str, payload: str, due: int) -> Result<bool, IoError>
+sqlite.tasks.TaskQueue  pub fn claim(self, now: int, until: int) -> Result<Option<LeasedTask>, IoError>
+sqlite.tasks.TaskQueue  pub fn complete(self, task: LeasedTask) -> Result<bool, IoError>
+sqlite.tasks.TaskQueue  pub fn retry(self, task: LeasedTask, due: int) -> Result<bool, IoError>
+std.csv  pub fn parse(text: str) -> Result<List<List<str>>, str>
+std.csv  pub fn encode(rows: List<List<str>>) -> Result<str, str>
+std.deque  pub struct Deque<T>
+std.deque  pub fn deque<T>() -> Deque<T>
+std.deque  pub fn push_front<T>(q: Deque<T>, x: T)
+std.deque  pub fn push_back<T>(q: Deque<T>, x: T)
+std.deque  pub fn pop_front<T>(q: Deque<T>) -> Option<T>
+std.deque  pub fn pop_back<T>(q: Deque<T>) -> Option<T>
+std.deque  pub fn to_list<T>(q: Deque<T>) -> List<T>
+std.duration  pub struct Duration
+std.duration.Duration  pub fn from_millis(n: int) -> Option<Duration>
+std.duration.Duration  pub fn from_seconds(n: int) -> Option<Duration>
+std.duration.Duration  pub fn as_millis(self) -> int
+std.duration.Duration  pub fn checked_add(self, other: Duration) -> Option<Duration>
+std.iter  pub fn map<T, U>(items: List<T>, f: fn(T) -> U) -> List<U>
+std.iter  pub fn filter<T>(items: List<T>, pred: fn(T) -> bool) -> List<T>
+std.iter  pub fn fold<T, A>(items: List<T>, init: A, step: fn(A, T) -> A) -> A
+std.iter  pub fn find<T>(items: List<T>, pred: fn(T) -> bool) -> Option<T>
+std.iter  pub fn any<T>(items: List<T>, pred: fn(T) -> bool) -> bool
+std.iter  pub fn all<T>(items: List<T>, pred: fn(T) -> bool) -> bool
+std.iter  pub fn count<T>(items: List<T>, pred: fn(T) -> bool) -> int
+std.iter  pub fn take<T>(items: List<T>, limit: int) -> List<T>
+std.iter  pub fn skip<T>(items: List<T>, offset: int) -> List<T>
+std.iter  pub fn reverse<T>(items: List<T>) -> List<T>
+std.iter  pub fn sorted_by<T>(items: List<T>, less: fn(T, T) -> bool) -> List<T>
+std.queue  pub struct Queue<T>
+std.queue  pub fn queue<T>() -> Queue<T>
+std.queue  pub fn enqueue<T>(queue_value: Queue<T>, value: T)
+std.queue  pub fn dequeue<T>(queue_value: Queue<T>) -> Option<T>
+std.text  pub struct StringBuilder
+std.text.StringBuilder  pub fn new() -> StringBuilder
+std.text.StringBuilder  pub fn append(self, value: str)
+std.text.StringBuilder  pub fn finish(self) -> str
+std.text.StringBuilder  pub fn clear(self)
+std.text  pub fn slice(text: str, start: int, end: int) -> Option<str>
+std.walk  pub fn files(root: str) -> Result<List<str>, IoError>

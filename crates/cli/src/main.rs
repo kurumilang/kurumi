@@ -4,6 +4,7 @@ mod build;
 mod format;
 mod lsp;
 mod manifest;
+mod mcp;
 mod repl;
 mod sources;
 mod staging;
@@ -16,7 +17,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: kurumi [--version | -V | version] | kurumi repl | kurumi lsp | kurumi help [COMMAND] | kurumi new DIR [--lib] | kurumi init DIR | kurumi update | kurumi pack DIR | kurumi fetch | kurumi add NAME --path DIR | kurumi remove NAME | kurumi tree | kurumi clean | kurumi test [DIR] | kurumi check [--format=json] [FILE.krm] | kurumi fmt [--check] FILE.krm | kurumi build [--release] [FILE.krm] | kurumi run [FILE.krm]
+const USAGE: &str = "Usage: kurumi [--version | -V | version] | kurumi repl | kurumi lsp | kurumi mcp | kurumi help [COMMAND] | kurumi new DIR [--lib] | kurumi init DIR | kurumi update | kurumi pack DIR | kurumi fetch | kurumi add NAME --path DIR | kurumi remove NAME | kurumi tree | kurumi clean | kurumi test [DIR] | kurumi check [--format=json] [FILE.krm] | kurumi fmt [--check] FILE.krm | kurumi build [--release] [FILE.krm] | kurumi run [FILE.krm]
 check validates syntax and semantics. fmt formats in place unless --check is set. build writes a new sibling executable. run builds and runs a temporary executable.";
 
 fn use_color() -> bool {
@@ -58,6 +59,9 @@ fn command_help(subcommand: Option<&str>) -> io::Result<u8> {
     let text = match subcommand {
         Some("version") => {
             "Usage: kurumi version | kurumi --version | kurumi -V\nPrint compiler version information."
+        }
+        Some("mcp") => {
+            "Usage: kurumi mcp\nServe read-only source and documentation tools over standard input and output."
         }
         Some("lsp") => {
             "Usage: kurumi lsp\nServe diagnostics, symbols and formatting over standard input and output."
@@ -140,9 +144,10 @@ fn run() -> io::Result<u8> {
         Some("version" | "--version" | "-V" | "-h" | "--help") => {
             return usage("unexpected arguments");
         }
+        Some("mcp") if file.is_none() => return mcp::run(),
         Some("lsp") if file.is_none() => return lsp::run(),
         Some("repl") if file.is_none() => return repl::run(),
-        Some("lsp" | "repl") => return usage("unexpected arguments"),
+        Some("lsp" | "repl" | "mcp") => return usage("unexpected arguments"),
         Some("init") => {
             let Some(dir) = file else {
                 return usage("missing project directory");

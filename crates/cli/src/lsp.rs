@@ -51,14 +51,14 @@ fn send(out: &mut impl Write, value: Value) -> io::Result<()> {
     out.flush()
 }
 
-struct Document {
+pub(crate) struct Document {
     version: i64,
     text: String,
     starts: Vec<usize>,
 }
 
 impl Document {
-    fn new(version: i64, text: String) -> Self {
+    pub(crate) fn new(version: i64, text: String) -> Self {
         let starts = std::iter::once(0)
             .chain(text.match_indices('\n').map(|(i, _)| i + 1))
             .collect();
@@ -125,7 +125,7 @@ impl Document {
         }
         json!([])
     }
-    fn symbols(&self) -> Value {
+    pub(crate) fn symbols(&self) -> Value {
         let parsed = parse("buffer.krm", self.text.as_bytes());
         let mut symbols = Vec::new();
         for &id in parsed

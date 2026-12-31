@@ -14,6 +14,7 @@ crates/cli/src/main.rs
 crates/cli/src/manifest.rs
 crates/cli/src/manifest/resolve.rs
 crates/cli/src/manifest/snapshot.rs
+crates/cli/src/mcp.rs
 crates/cli/src/repl.rs
 crates/cli/src/sources.rs
 crates/cli/src/staging.rs
@@ -25,6 +26,7 @@ crates/cli/tests/fixtures/invalid.krm
 crates/cli/tests/fixtures/invalid.stderr
 crates/cli/tests/fixtures/valid.krm
 crates/cli/tests/manifest_integrity.rs
+crates/cli/tests/mcp.rs
 crates/cli/tests/native.rs
 crates/cli/tests/review_regressions.rs
 crates/cli/tests/task_examples.rs
@@ -86,6 +88,7 @@ crates/sqlite-bridge/Cargo.toml
 crates/sqlite-bridge/src/lib.rs
 crates/sqlite-bridge/tests/review_regressions.rs
 docs/ABI.md
+docs/AI.md
 docs/ARCHITECTURE.md
 docs/DEPENDENCIES.md
 docs/GRAMMAR.ebnf
@@ -100,6 +103,7 @@ docs/SPEC.md
 docs/STANDARD-MODULES.md
 docs/TESTING.md
 docs/TYPE-SYSTEM.md
+docs/api.json
 docs/essentials/API-CHANGES.md
 docs/essentials/ARCHITECTURE-IMPACT.md
 docs/essentials/ASYNC-DESIGN.md
@@ -185,6 +189,8 @@ licenses/runtime/aho-corasick-1.1.5.txt
 licenses/runtime/memchr-2.8.4.txt
 licenses/runtime/regex-unicode.txt
 licenses/runtime/subtle-2.6.1.txt
+llms-full.txt
+llms.txt
 packages/async/src/task.krm
 packages/collections/src/iter.krm
 packages/data/README.md
@@ -213,3 +219,6 @@ packages/json/src/json/value.krm
 packages/sqlite/package.toml
 packages/sqlite/src/sqlite/db.krm
 packages/sqlite/src/sqlite/tasks.krm
+skills/kurumi-discord/SKILL.md
+skills/kurumi/SKILL.md
+tools/api_index.py
