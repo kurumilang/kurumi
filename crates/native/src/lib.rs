@@ -705,6 +705,7 @@ fn parts(ty: Type) -> &'static [cranelift_codegen::ir::Type] {
         | Type::Str
         | Type::Bytes
         | Type::List(_)
+        | Type::Array(..)
         | Type::Map(_)
         | Type::Set(_)
         | Type::Task(_) => &[I64],
@@ -742,6 +743,7 @@ impl Emitter<'_, '_> {
                 Type::Str
                     | Type::Bytes
                     | Type::List(_)
+                    | Type::Array(..)
                     | Type::Map(_)
                     | Type::Set(_)
                     | Type::Task(_)
@@ -2349,13 +2351,24 @@ impl Emitter<'_, '_> {
                     self.b.ins().bitcast(F64, MemFlagsData::new(), res_bits)
                 }
             }
-            Op::ListNew => {
+            Op::ListNew | Op::ArrayNew(_) => {
                 self.clear(&[dest]);
                 let offset = self.offset(dest);
                 let index = self.b.ins().iconst(I64, i64::from((offset - 16) / 8));
                 let pos = self.b.ins().iconst(I64, at as i64);
                 let status = self.call(self.ids.list_new, &[self.context, self.base, index, pos]);
                 self.propagate(status);
+                if let Op::ArrayNew(values) = &inst.op {
+                    for &val in values {
+                        let hdr = self.load(dest);
+                        let (sw, mw, s_addr, m_addr) = self.elem_src_addrs(val);
+                        let status = self.call(
+                            self.ids.list_push,
+                            &[self.context, hdr, sw, mw, s_addr, m_addr, pos],
+                        );
+                        self.propagate(status);
+                    }
+                }
                 return Ok(());
             }
             Op::ListLen(list) => {

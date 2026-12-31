@@ -40,4 +40,4 @@
    The compiler specializes each `async fn later<T>(value: T) -> T` call for its concrete arguments. The caller receives `Task<T>`. The function body returns `T`. Each specialization uses its own poll function and frame layout. Synchronous helpers can return a task, but cannot use `await` themselves.
 
 6. **Remaining work**
-   - `async fn` lambdas (`async fn(ctx) { ... }`) and native Rust I/O wakeup fd integration into `kr_task_block_on_v1` are planned follow-ups.
+   - Async closures preserve the captured environment in the task frame across suspension. Native Rust I/O wakeup integration remains open.

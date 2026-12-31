@@ -15,6 +15,8 @@ pub enum Type {
     Enum(usize),
     Tuple(usize),
     List(usize),
+    // Interned sequence element layout and immutable extent.
+    Array(usize, usize),
     Map(usize),
     Set(usize),
     Task(usize),
@@ -254,7 +256,9 @@ pub struct Semantics {
     pub method_calls: BTreeMap<NodeId, NodeId>,
     pub mono_instances: Vec<MonoInstance>,
     pub mono_calls: BTreeMap<NodeId, usize>,
-    pub lambdas: Vec<NodeId>,
+    pub lambdas: Vec<(NodeId, Option<usize>)>,
+    pub lambda_indices: BTreeMap<(NodeId, Option<usize>), usize>,
+    pub capture_cells: BTreeMap<(NodeId, Option<usize>), Type>,
     pub lambda_captures: BTreeMap<NodeId, Vec<NodeId>>,
     pub const_values: BTreeMap<NodeId, ConstValue>,
     pub types: Vec<Option<Type>>,
@@ -287,6 +291,7 @@ struct Checker<'a> {
     generic_structs: BTreeMap<(NodeId, Vec<Type>), Type>,
     generic_enums: BTreeMap<(NodeId, Vec<Type>), Type>,
     layout_decl: BTreeMap<usize, NodeId>,
+    layout_args: BTreeMap<usize, Vec<Type>>,
     io_error: Option<Type>,
     parse_error: Option<Type>,
     result: Type,
@@ -298,6 +303,7 @@ struct Checker<'a> {
     diverges: Vec<bool>,
     locals: Vec<&'a str>,
     type_param_env: Vec<(&'a str, Type)>,
+    constraints: BTreeMap<NodeId, Vec<(usize, NodeId)>>,
     mono_cache: BTreeMap<(NodeId, Vec<Type>), usize>,
     mono_depth: usize,
     active_mono: Option<usize>,
@@ -321,6 +327,8 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
             mono_instances: Vec::new(),
             mono_calls: BTreeMap::new(),
             lambdas: Vec::new(),
+            lambda_indices: BTreeMap::new(),
+            capture_cells: BTreeMap::new(),
             lambda_captures: BTreeMap::new(),
             const_values: BTreeMap::new(),
             types: vec![None; ast.nodes.len()],
@@ -356,6 +364,7 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
         generic_structs: BTreeMap::new(),
         generic_enums: BTreeMap::new(),
         layout_decl: BTreeMap::new(),
+        layout_args: BTreeMap::new(),
         io_error: None,
         parse_error: None,
         result: Type::Unit,
@@ -367,6 +376,7 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
         diverges: vec![false; ast.nodes.len()],
         locals: Vec::new(),
         type_param_env: Vec::new(),
+        constraints: BTreeMap::new(),
         mono_cache: BTreeMap::new(),
         mono_depth: 0,
         active_mono: None,
@@ -375,7 +385,9 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
     for &id in &ast.roots {
         c.module = ast.module(ast.nodes[id].span.start);
         let name = match ast.nodes[id].syntax {
-            Syntax::Function { name, .. } | Syntax::Const { name, .. } => name,
+            Syntax::Protocol { name, .. }
+            | Syntax::Function { name, .. }
+            | Syntax::Const { name, .. } => name,
             Syntax::Struct { name, .. } => {
                 if c.facts.layouts.len() == crate::layout::MAX_LAYOUTS {
                     c.reports
@@ -420,8 +432,21 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
     }
     c.imports();
     let mut exported = Vec::new();
-    // Signatures refer to parameter nodes directly. Recursive calls never visit another body.
+    // A specialization copies its template's fields. Resolve template dependencies
+    // first, including imported declarations and applications inside tuples.
+    let mut order = Vec::new();
+    let mut state = vec![0; ast.nodes.len()];
     for &id in &ast.roots {
+        if matches!(
+            ast.nodes[id].syntax,
+            Syntax::Struct { .. } | Syntax::Enum { .. }
+        ) && !c.order_template(id, &mut state, &mut order, 0)
+        {
+            return c.facts;
+        }
+    }
+    order.extend(ast.roots.iter().filter(|&&id| state[id] == 0));
+    for id in order {
         c.module = ast.module(ast.nodes[id].span.start);
         if c.reports.stopped() {
             return c.facts;
@@ -430,12 +455,15 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
             is_async,
             name,
             type_params,
+            bounds,
             params,
             result,
             ..
         } = &ast.nodes[id].syntax
         else {
-            if let Syntax::Struct {
+            if let Syntax::Protocol { requirements, .. } = &ast.nodes[id].syntax {
+                c.check_protocol(requirements);
+            } else if let Syntax::Struct {
                 type_params,
                 fields,
                 ..
@@ -619,6 +647,16 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
             }
             continue;
         };
+        for &(index, bound) in bounds {
+            match c.visible[c.module].get(c.slice(bound)).copied() {
+                Some(Symbol::Declaration(protocol))
+                    if matches!(ast.nodes[protocol].syntax, Syntax::Protocol { .. }) =>
+                {
+                    c.constraints.entry(id).or_default().push((index, protocol));
+                }
+                _ => c.error("K1003", bound, "expected a trait or protocol name"),
+            }
+        }
         c.type_param_env = type_params
             .iter()
             .enumerate()
@@ -651,7 +689,9 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
         c.type_param_env.clear();
         if c.slice(*name) == "main" && c.module != ast.module(0) {
             c.error("K1008", *name, "main is only allowed in the entry module");
-        } else if c.slice(*name) == "main" && (!params.is_empty() || raw_ty != Type::Unit) {
+        } else if c.slice(*name) == "main"
+            && (!type_params.is_empty() || !params.is_empty() || raw_ty != Type::Unit)
+        {
             c.error(
                 "K1008",
                 *name,
@@ -749,6 +789,63 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
 }
 
 impl<'a> Checker<'a> {
+    fn order_template(
+        &mut self,
+        id: NodeId,
+        state: &mut [u8],
+        order: &mut Vec<NodeId>,
+        depth: usize,
+    ) -> bool {
+        if state[id] == 2 {
+            return true;
+        }
+        let node = &self.ast.nodes[id];
+        if state[id] == 1 {
+            self.error("K1101", node.span, "recursive generic specialization");
+            return false;
+        }
+        if depth >= 32 {
+            self.reports.push(Diagnostic::limit(
+                node.span,
+                "generic nesting exceeds 32 levels",
+            ));
+            return false;
+        }
+        state[id] = 1;
+        let module = self.ast.module(node.span.start);
+        let mut pending: Vec<NodeId> = match &node.syntax {
+            Syntax::Struct { fields, .. } => fields.iter().map(|x| x.1).collect(),
+            Syntax::Enum { variants, .. } => {
+                variants.iter().flat_map(|x| x.1.iter().copied()).collect()
+            }
+            _ => unreachable!(),
+        };
+        while let Some(ty) = pending.pop() {
+            match &self.ast.nodes[ty].syntax {
+                Syntax::TupleType(items) => pending.extend(items),
+                Syntax::Nullable(inner) => pending.push(*inner),
+                Syntax::FnType { params, result } => {
+                    pending.extend(params);
+                    pending.extend(result);
+                }
+                Syntax::Application { name, args } => {
+                    pending.extend(args);
+                    if let Some(&Symbol::Declaration(target)) =
+                        self.visible[module].get(self.slice(*name))
+                        && matches!(&self.ast.nodes[target].syntax, Syntax::Struct { type_params, .. } | Syntax::Enum { type_params, .. } if !type_params.is_empty())
+                        && !self.order_template(target, state, order, depth + 1)
+                    {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        state[id] = 2;
+        order.push(id);
+        true
+    }
+
     fn imports(&mut self) {
         let mut bound = BTreeMap::new();
         for &id in &self.ast.imports {
@@ -916,7 +1013,8 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let name = match decl.syntax {
-                Syntax::Struct { name, .. }
+                Syntax::Protocol { name, .. }
+                | Syntax::Struct { name, .. }
                 | Syntax::Enum { name, .. }
                 | Syntax::Const { name, .. }
                 | Syntax::Function { name, .. } => name,
@@ -953,7 +1051,7 @@ impl<'a> Checker<'a> {
     // mark `memo[i] = Some(true)` before recursing to break coinductive cycles safely.
     fn exportable(&self, ty: Type, memo: &mut [Option<bool>]) -> bool {
         match ty {
-            Type::List(i) | Type::Set(i) | Type::Task(i) => {
+            Type::List(i) | Type::Array(i, _) | Type::Set(i) | Type::Task(i) => {
                 if let Some(ok) = memo[i] {
                     return ok;
                 }
@@ -1218,6 +1316,13 @@ impl<'a> Checker<'a> {
         ty
     }
 
+    fn array_type(&mut self, elem: Type, len: usize, span: Span) -> Type {
+        match self.list_type(elem, span) {
+            Type::List(i) => Type::Array(i, len),
+            _ => Type::Unit,
+        }
+    }
+
     fn list_type(&mut self, elem: Type, span: Span) -> Type {
         if let Some(&ty) = self.lists.get(&elem) {
             return ty;
@@ -1385,11 +1490,14 @@ impl<'a> Checker<'a> {
             width: [0; 2],
             depth: 0,
         });
-        if let Err(d) = crate::layout::finish(&mut self.facts.layouts, idx) {
+        if self.in_body
+            && let Err(d) = crate::layout::finish(&mut self.facts.layouts, idx)
+        {
             self.reports.push(d);
         }
         let ty = Type::Struct(idx);
         self.layout_decl.insert(idx, decl);
+        self.layout_args.insert(idx, concrete.clone());
         self.generic_structs.insert((decl, concrete), ty);
         ty
     }
@@ -1437,12 +1545,15 @@ impl<'a> Checker<'a> {
             width: [0; 2],
             depth: 0,
         });
-        if let Err(d) = crate::layout::finish(&mut self.facts.layouts, idx) {
+        if self.in_body
+            && let Err(d) = crate::layout::finish(&mut self.facts.layouts, idx)
+        {
             self.reports.push(d);
         }
         self.facts.enum_arities.insert(idx, arities);
         let ty = Type::Enum(idx);
         self.layout_decl.insert(idx, decl);
+        self.layout_args.insert(idx, concrete.clone());
         self.generic_enums.insert((decl, concrete), ty);
         ty
     }
@@ -1475,6 +1586,27 @@ impl<'a> Checker<'a> {
                 let ok = self.annotation(args[0]);
                 let err = self.annotation(args[1]);
                 self.application(ok, Some(err), node.span)
+            }
+            Syntax::Application { name, args } if self.slice(*name) == "Array" => {
+                if args.len() != 2 || !matches!(self.ast.nodes[args[1]].syntax, Syntax::Integer) {
+                    self.error(
+                        "K1103",
+                        node.span,
+                        "expected Array<T, N> with a nonnegative decimal length",
+                    );
+                    return Type::Unit;
+                }
+                let span = self.ast.nodes[args[1]].span;
+                let Ok(n) = self.slice(span).replace('_', "").parse::<u32>() else {
+                    self.error(
+                        "K1103",
+                        span,
+                        "array length must fit an unsigned 32-bit integer",
+                    );
+                    return Type::Unit;
+                };
+                let elem = self.annotation(args[0]);
+                self.array_type(elem, n as usize, node.span)
             }
             Syntax::Application { name, args }
                 if self.slice(*name) == "List" && args.len() == 1 =>
@@ -1609,6 +1741,11 @@ impl<'a> Checker<'a> {
                         )
                         && let Some(ty) = self.facts.types[*target]
                     {
+                        if matches!(&self.ast.nodes[*target].syntax, Syntax::Struct { type_params, .. } | Syntax::Enum { type_params, .. } if !type_params.is_empty())
+                        {
+                            self.error("K1103", node.span, "generic type requires type arguments");
+                            return Type::Unit;
+                        }
                         ty
                     } else {
                         self.error("K1003", self.ast.nodes[id].span, "unknown type");
@@ -1688,6 +1825,11 @@ impl<'a> Checker<'a> {
                         write(c, fields[0].ty, out);
                     }
                 }
+                Type::Array(i, n) => {
+                    out.push_str("Array<");
+                    write(c, c.facts.layouts[i].fields[0].ty, out);
+                    out.push_str(&format!(", {n}>"));
+                }
                 Type::List(i) => {
                     out.push_str("List<");
                     write(c, c.facts.layouts[i].fields[0].ty, out);
@@ -1756,6 +1898,7 @@ impl<'a> Checker<'a> {
                 let span = match self.ast.nodes[previous].syntax {
                     Syntax::Function { name, .. }
                     | Syntax::Const { name, .. }
+                    | Syntax::Protocol { name, .. }
                     | Syntax::Struct { name, .. }
                     | Syntax::Enum { name, .. }
                     | Syntax::Parameter { name, .. }
@@ -1810,21 +1953,25 @@ impl<'a> Checker<'a> {
             self.ast.nodes[target].syntax,
             Syntax::Binding { mutable: true, .. } | Syntax::TupleBind { mutable: true, .. }
         );
+        let mut captured = false;
         for (own, captures) in self.lambda_scopes.iter_mut().rev() {
             if own.contains(&target) {
                 break;
             }
-            if is_mutable {
-                self.error(
-                    "K1005",
-                    use_span,
-                    "cannot capture mutable 'var' variable in closure; bind an immutable 'let' copy first",
-                );
-                break;
-            }
+            captured = true;
             if !captures.contains(&target) {
                 captures.push(target);
             }
+        }
+        if captured
+            && is_mutable
+            && let Some(ty) = self.facts.types[target]
+        {
+            // The declaring scope and every escaping closure share one traced cell.
+            let cell = self.array_type(ty, 1, use_span);
+            self.facts
+                .capture_cells
+                .insert((target, self.active_mono), cell);
         }
     }
 
@@ -2192,7 +2339,9 @@ impl<'a> Checker<'a> {
                 } => {
                     let iter_ty = self.expr(*iterable, None, Position::Ordinary);
                     let elem_ty = match iter_ty {
-                        Some(Type::List(i)) => Some(self.facts.layouts[i].fields[0].ty),
+                        Some(Type::List(i) | Type::Array(i, _)) => {
+                            Some(self.facts.layouts[i].fields[0].ty)
+                        }
                         Some(_) => {
                             self.error(
                                 "K1001",
@@ -2231,7 +2380,9 @@ impl<'a> Checker<'a> {
                             self.error("K1005", *target, "cannot mutate an immutable List binding");
                         }
                         match self.facts.types[tid] {
-                            Some(Type::List(i)) => Some(self.facts.layouts[i].fields[0].ty),
+                            Some(Type::List(i) | Type::Array(i, _)) => {
+                                Some(self.facts.layouts[i].fields[0].ty)
+                            }
                             Some(_) => {
                                 self.error("K1001", *target, "index assignment requires a List");
                                 None
@@ -2308,6 +2459,7 @@ impl<'a> Checker<'a> {
         name: Span,
         type_args: &[NodeId],
         fields: &[(Span, NodeId)],
+        expected: Option<Type>,
     ) -> Option<Type> {
         let Some(Symbol::Declaration(target)) = self.facts.resolutions[id] else {
             self.error("K1102", name, "expected a struct constructor");
@@ -2340,6 +2492,11 @@ impl<'a> Checker<'a> {
                     return None;
                 }
                 type_args.iter().map(|&a| self.annotation(a)).collect()
+            } else if let Some(Type::Struct(i)) = expected
+                && self.layout_decl.get(&i) == Some(&target)
+                && let Some(args) = self.layout_args.get(&i)
+            {
+                args.clone()
             } else {
                 let mut subst: Vec<Option<Type>> = vec![None; type_params.len()];
                 for &(label, value) in fields {
@@ -2430,6 +2587,23 @@ impl<'a> Checker<'a> {
     fn subst_type(&mut self, ty: Type, subst: &[Type], span: Span) -> Type {
         match ty {
             Type::Param(i) => subst[i],
+            Type::Struct(idx) | Type::Enum(idx) if self.layout_args.contains_key(&idx) => {
+                let decl = self.layout_decl[&idx];
+                let args = self.layout_args[&idx]
+                    .clone()
+                    .into_iter()
+                    .map(|arg| self.subst_type(arg, subst, span))
+                    .collect();
+                match ty {
+                    Type::Struct(_) => self.instantiate_struct(decl, args, span),
+                    _ => self.instantiate_enum(decl, args, span),
+                }
+            }
+            Type::Array(idx, n) => {
+                let inner = self.facts.layouts[idx].fields[0].ty;
+                let elem = self.subst_type(inner, subst, span);
+                self.array_type(elem, n, span)
+            }
             Type::List(idx) => {
                 let inner = self.facts.layouts[idx].fields[0].ty;
                 let s = self.subst_type(inner, subst, span);
@@ -2503,6 +2677,26 @@ impl<'a> Checker<'a> {
                     true
                 }
             }
+            (Type::Struct(a), Type::Struct(b)) | (Type::Enum(a), Type::Enum(b)) => {
+                if a == b {
+                    return true;
+                }
+                match (self.layout_args.get(&a), self.layout_args.get(&b)) {
+                    (Some(left), Some(right)) if self.layout_decl[&a] == self.layout_decl[&b] => {
+                        left.len() == right.len()
+                            && left
+                                .iter()
+                                .zip(right)
+                                .all(|(&x, &y)| self.unify_type(x, y, subst))
+                    }
+                    _ => false,
+                }
+            }
+            (Type::Array(a, n), Type::Array(b, m)) if n == m => self.unify_type(
+                self.facts.layouts[a].fields[0].ty,
+                self.facts.layouts[b].fields[0].ty,
+                subst,
+            ),
             (Type::List(a), Type::List(b)) => self.unify_type(
                 self.facts.layouts[a].fields[0].ty,
                 self.facts.layouts[b].fields[0].ty,
@@ -2558,6 +2752,101 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn check_protocol(&mut self, requirements: &[NodeId]) {
+        let ast = self.ast;
+        let mut names = std::collections::BTreeSet::new();
+        for &req in requirements {
+            let Syntax::Requirement {
+                name,
+                params,
+                result,
+            } = &ast.nodes[req].syntax
+            else {
+                unreachable!()
+            };
+            if !names.insert(self.slice(*name)) {
+                self.error("K1002", *name, "duplicate protocol method");
+            }
+            if params.is_empty() {
+                self.error("K1005", *name, "protocol methods require self");
+            }
+            for (i, &param) in params.iter().enumerate() {
+                let Syntax::Parameter { ty, .. } = ast.nodes[param].syntax else {
+                    unreachable!()
+                };
+                if matches!(ast.nodes[ty].syntax, Syntax::SelfType) != (i == 0) {
+                    self.error(
+                        "K1005",
+                        ast.nodes[param].span,
+                        "self must be the first protocol parameter",
+                    );
+                } else if i != 0 {
+                    self.facts.types[param] = Some(self.annotation(ty));
+                }
+            }
+            self.facts.types[req] = Some(result.map_or(Type::Unit, |ty| self.annotation(ty)));
+        }
+    }
+
+    fn check_constraints(&mut self, function: NodeId, concrete: &[Type], site: Span) -> bool {
+        let ast = self.ast;
+        for &(i, protocol) in self.constraints.get(&function).into_iter().flatten() {
+            let Syntax::Protocol { name, requirements } = &ast.nodes[protocol].syntax else {
+                unreachable!()
+            };
+            for &req in requirements {
+                let Syntax::Requirement {
+                    name: method,
+                    params,
+                    ..
+                } = &ast.nodes[req].syntax
+                else {
+                    unreachable!()
+                };
+                let found = match concrete[i] {
+                    Type::Struct(layout) | Type::Enum(layout) => self
+                        .facts
+                        .impl_methods
+                        .get(&(layout, self.slice(*method).to_owned())),
+                    _ => None,
+                };
+                let valid = found.is_some_and(|&mid| {
+                    let Syntax::Function {
+                        params: actual,
+                        name: label,
+                        ..
+                    } = &ast.nodes[mid].syntax
+                    else {
+                        return false;
+                    };
+                    let visible = ast.module(ast.nodes[mid].span.start)
+                        == ast.module(ast.nodes[function].span.start)
+                        || ast.public.contains(&label.start);
+                    visible
+                        && self.facts.method_has_self.get(&mid) == Some(&true)
+                        && self.facts.types[req] == self.facts.types[mid]
+                        && params.len() == actual.len()
+                        && params
+                            .iter()
+                            .zip(actual)
+                            .skip(1)
+                            .all(|(&p, &a)| self.facts.types[p] == self.facts.types[a])
+                });
+                if !valid {
+                    let message = format!(
+                        "{} does not satisfy {}: missing or incompatible method '{}'",
+                        self.type_name(concrete[i]),
+                        self.slice(*name),
+                        self.slice(*method)
+                    );
+                    self.reports.push(Diagnostic::error("K1001", site, message));
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     fn record_mono_call(&mut self, call_id: NodeId, spec_idx: usize) {
         if let Some(active) = self.active_mono {
             self.facts.mono_instances[active]
@@ -2578,6 +2867,7 @@ impl<'a> Checker<'a> {
         params: &[NodeId],
         type_args: &[NodeId],
         args: &[NodeId],
+        expected: Option<Type>,
     ) -> Option<Type> {
         let ast = self.ast;
         if args.len() != params.len() {
@@ -2619,6 +2909,14 @@ impl<'a> Checker<'a> {
             }
         }
 
+        if type_args.is_empty()
+            && let (Some(result), Some(want)) = (self.facts.types[function], expected)
+        {
+            let mut inferred = subst.clone();
+            if self.unify_type(result, want, &mut inferred) {
+                subst = inferred;
+            }
+        }
         let mut arg_types = Vec::with_capacity(args.len());
         for (i, &arg) in args.iter().enumerate() {
             let param_tmpl = self.facts.types[params[i]];
@@ -2626,6 +2924,12 @@ impl<'a> Checker<'a> {
                 if subst.iter().all(Option::is_some) {
                     let concrete: Vec<Type> = subst.iter().map(|x| x.unwrap()).collect();
                     Some(self.subst_type(pt, &concrete, ast.nodes[arg].span))
+                } else if let Type::Array(i, _) = pt
+                    && matches!(ast.nodes[arg].syntax, Syntax::List(_))
+                    && let Type::Param(index) = self.facts.layouts[i].fields[0].ty
+                    && subst[index].is_none()
+                {
+                    Some(pt)
                 } else {
                     None
                 }
@@ -2648,6 +2952,10 @@ impl<'a> Checker<'a> {
             return None;
         }
         let concrete: Vec<Type> = subst.into_iter().map(|x| x.unwrap()).collect();
+
+        if !self.check_constraints(function, &concrete, name) {
+            return None;
+        }
 
         // Re-verify all arguments against concrete substituted parameter types.
         let param_concrete: Vec<Type> = params
@@ -2712,6 +3020,7 @@ impl<'a> Checker<'a> {
         let saved_method_calls = self.facts.method_calls.clone();
         let saved_enum_tags = self.facts.enum_tags.clone();
         let saved_active_mono = self.active_mono;
+        let saved_scopes = std::mem::take(&mut self.lambda_scopes);
 
         self.module = ast.module(ast.nodes[function].span.start);
         self.in_body = true;
@@ -2766,6 +3075,7 @@ impl<'a> Checker<'a> {
         // Restore caller Checker state.
         self.mono_depth -= 1;
         self.active_mono = saved_active_mono;
+        self.lambda_scopes = saved_scopes;
         self.in_async = saved_async;
         self.visible[self.module] = saved_visible_fn_module;
         self.module = saved_module;
@@ -2796,6 +3106,7 @@ impl<'a> Checker<'a> {
         name: Span,
         type_args: &[NodeId],
         args: &[NodeId],
+        expected: Option<Type>,
     ) -> Option<Type> {
         let ast = self.ast;
         let resolved = self.resolve(id, name);
@@ -2910,7 +3221,7 @@ impl<'a> Checker<'a> {
                         self.error("K1102", name, "struct fields require labels");
                         return None;
                     }
-                    return self.construct(id, name, &[], &[]);
+                    return self.construct(id, name, &[], &[], expected);
                 }
                 Syntax::Function {
                     type_params,
@@ -2926,6 +3237,7 @@ impl<'a> Checker<'a> {
                             params,
                             type_args,
                             args,
+                            expected,
                         );
                     }
                     if !type_args.is_empty() {
@@ -3652,7 +3964,13 @@ impl<'a> Checker<'a> {
                     None
                 }
             },
-            Some(Type::List(i)) => {
+            Some(Type::List(i) | Type::Array(i, _)) => {
+                if matches!(recv_ty, Some(Type::Array(..)))
+                    && matches!(method, "push" | "pop" | "clear" | "insert" | "remove")
+                {
+                    self.error("K1102", name, "an Array has fixed length");
+                    return None;
+                }
                 let elem = self.facts.layouts[i].fields[0].ty;
                 match method {
                     "push" => {
@@ -4570,7 +4888,7 @@ impl<'a> Checker<'a> {
                 fields,
             } => {
                 self.resolve(id, *name)?;
-                self.construct(id, *name, type_args, fields)
+                self.construct(id, *name, type_args, fields, expected)
             }
             Syntax::Project { base, field } => {
                 if ast.nodes[*base].syntax == Syntax::Name
@@ -4671,13 +4989,28 @@ impl<'a> Checker<'a> {
                 Some(field.ty)
             }
             Syntax::List(elems) => {
-                let expected_elem = match expected {
-                    Some(Type::List(i)) => Some(self.facts.layouts[i].fields[0].ty),
-                    _ => None,
+                let length = if let Some(Type::Array(_, n)) = expected {
+                    if elems.len() != n {
+                        self.reports.push(Diagnostic::error(
+                            "K1001",
+                            node.span,
+                            format!("expected {n} array elements, found {}", elems.len()),
+                        ));
+                    }
+                    Some(n)
+                } else {
+                    None
                 };
+                let expected_elem = match expected {
+                    Some(Type::List(i) | Type::Array(i, _)) => {
+                        Some(self.facts.layouts[i].fields[0].ty)
+                    }
+                    _ => None,
+                }
+                .filter(|t| !matches!(t, Type::Param(_)));
                 if elems.is_empty() {
-                    if let Some(elem_ty) = expected_elem {
-                        Some(self.list_type(elem_ty, node.span))
+                    if expected_elem.is_some() {
+                        expected
                     } else {
                         self.error(
                             "K1104",
@@ -4700,7 +5033,10 @@ impl<'a> Checker<'a> {
                             elem_ty = Some(t);
                         }
                     }
-                    elem_ty.map(|t| self.list_type(t, node.span))
+                    elem_ty.map(|t| match length {
+                        Some(n) => self.array_type(t, n, node.span),
+                        None => self.list_type(t, node.span),
+                    })
                 }
             }
             Syntax::Index { base, index } => {
@@ -4709,7 +5045,9 @@ impl<'a> Checker<'a> {
                 self.require(ast.nodes[*index].span, Type::Int, idx_ty);
                 self.diverges[id] = self.diverges[*base] || self.diverges[*index];
                 match base_ty {
-                    Some(Type::List(i)) => Some(self.facts.layouts[i].fields[0].ty),
+                    Some(Type::List(i) | Type::Array(i, _)) => {
+                        Some(self.facts.layouts[i].fields[0].ty)
+                    }
                     Some(Type::Bytes) => Some(Type::Int),
                     Some(_) => {
                         self.error(
@@ -4865,6 +5203,7 @@ impl<'a> Checker<'a> {
             },
             Syntax::Group(inner) => self.expr(*inner, expected, position),
             Syntax::Lambda {
+                is_async,
                 params,
                 result,
                 body,
@@ -4904,12 +5243,16 @@ impl<'a> Checker<'a> {
                 let ret_ty = if let Some(ret_node) = result {
                     self.annotation(*ret_node)
                 } else if let Some(ref sig) = expected_sig {
-                    sig[0]
+                    match sig[0] {
+                        Type::Task(i) if *is_async => self.facts.layouts[i].fields[0].ty,
+                        _ if *is_async => Type::Unit,
+                        t => t,
+                    }
                 } else {
                     Type::Unit
                 };
 
-                // Lexical closure scope: outer immutable locals remain visible and are captured on use.
+                // Resolve captures in the enclosing lexical scope.
                 let saved_result = self.result;
                 let saved_in_async = self.in_async;
                 let saved_arm_depth = self.arm_depth;
@@ -4921,7 +5264,7 @@ impl<'a> Checker<'a> {
                     .push((std::collections::BTreeSet::new(), Vec::new()));
 
                 self.result = ret_ty;
-                self.in_async = false;
+                self.in_async = *is_async;
                 self.arm_depth = 0;
                 self.loop_depth = 0;
                 for &pid in params {
@@ -4951,10 +5294,18 @@ impl<'a> Checker<'a> {
                 self.in_async = saved_in_async;
                 self.result = saved_result;
 
-                if !self.facts.lambdas.contains(&id) {
-                    self.facts.lambdas.push(id);
-                }
-                Some(self.fn_type(param_tys, ret_ty, node.span))
+                let key = (id, self.active_mono);
+                self.facts.lambda_indices.entry(key).or_insert_with(|| {
+                    let index = self.facts.lambdas.len();
+                    self.facts.lambdas.push(key);
+                    index
+                });
+                let output = if *is_async {
+                    self.task_type(ret_ty, node.span)
+                } else {
+                    ret_ty
+                };
+                Some(self.fn_type(param_tys, output, node.span))
             }
             Syntax::Call {
                 name,
@@ -5021,7 +5372,7 @@ impl<'a> Checker<'a> {
                 name,
                 type_args,
                 args,
-            } => self.call(id, *name, type_args, args),
+            } => self.call(id, *name, type_args, args, expected),
             Syntax::IfExpr {
                 condition,
                 then_expr,
