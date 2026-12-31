@@ -4339,6 +4339,19 @@ fn main() {{
         return HttpResponse.json(200, f"{{{{\"service\":\"{{prefix}}\",\"user\":\"{{uid}}\",\"q\":\"{{req.query}}\"}}}}")
     }})
 
+    srv.before(fn(req: HttpRequest) -> Option<HttpResponse> {{
+        if req.path == "/blocked" {{ return Some(HttpResponse.text(403, "blocked")) }}
+        return None
+    }})
+    srv.put("/record", fn(req: HttpRequest) -> HttpResponse {{
+        return HttpResponse.text(200, unwrap_or(req.header("X-Name"), "missing"))
+    }})
+    srv.patch("/record", fn(req: HttpRequest) -> HttpResponse {{
+        return HttpResponse.text(200, unwrap_or(req.query_param("name"), "missing"))
+    }})
+    srv.delete("/record", fn(req: HttpRequest) -> HttpResponse {{
+        return HttpResponse.text(200, "removed")
+    }})
     srv.post("/echo", fn(req: HttpRequest) -> HttpResponse {{
         return HttpResponse.text(201, f"echo:{{req.body}}")
     }})
@@ -4347,7 +4360,7 @@ fn main() {{
     expect(flush(), "flush failed")
 
     var served = 0
-    while served < 3 {{
+    while served < 7 {{
         let got = expect(srv.serve_once(5000), "serve_once failed")
         if got {{
             served += 1
@@ -4402,6 +4415,20 @@ fn main() {{
     assert!(r2.contains("201 Created"), "{r2}");
     assert!(r2.contains("echo:hello"), "{r2}");
 
+    let put = send_raw("PUT /record HTTP/1.1\r\nHost: localhost\r\nx-name: Jane\r\n\r\n");
+    assert!(put.ends_with("Jane"), "{put}");
+    let patch = send_raw("PATCH /record?name=Te%2Bst+value HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(patch.ends_with("Te+st value"), "{patch}");
+    let delete = send_raw("DELETE /record HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(delete.ends_with("removed"), "{delete}");
+    let blocked = send_raw("GET /blocked HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(
+        blocked.contains("403 ") && blocked.ends_with("blocked"),
+        "{blocked}"
+    );
+    let too_large =
+        send_raw("POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048577\r\n\r\n");
+    assert!(too_large.contains("413 "), "{too_large}");
     // 3. Unknown route -> 404 Not Found
     let r3 = send_raw("GET /missing HTTP/1.1\r\nHost: localhost\r\n\r\n");
     assert!(r3.contains("404 Not Found"), "{r3}");

@@ -1,0 +1,14 @@
+import sqlite.db.Database
+import std.json.escape as quote
+
+pub fn setup(db: Database) -> Result<int, IoError> {
+    return db.exec("CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER DEFAULT 0)", "[]")
+}
+
+pub fn add(db: Database, title: str) -> Result<int, IoError> {
+    return db.exec("INSERT INTO tasks(title) VALUES (?)", "[" + quote(title) + "]")
+}
+
+pub fn list(db: Database) -> Result<str, IoError> {
+    return db.query_json("SELECT id,title,done FROM tasks ORDER BY id LIMIT 100", "[]")
+}

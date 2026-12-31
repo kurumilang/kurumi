@@ -1,0 +1,8 @@
+[package]
+name = "tasks"
+version = "0.1.0"
+entry = "src/main.krm"
+
+[dependencies]
+http = { path = "../../packages/http", version = "=0.1.0-alpha.1" }
+sqlite = { path = "../../packages/sqlite", version = "=0.1.0-alpha.1" }

@@ -1,4 +1,6 @@
 // Keep the bridge open until every WebSocket has been closed.
+import std.task.sleep
+import std.time.monotonic_ms
 import std.bridge.open as bridge_open
 import std.bridge.close as bridge_close
 import std.bridge.call_int
@@ -39,6 +41,17 @@ impl WebSocket {
     // An empty text message is valid. Peer closure and timeout return Err.
     pub fn receive_text(self) -> Result<str, IoError> {
         return call_str(self.lib, "ws_receive_text", self.handle, 0, "")
+    }
+
+    // None indicates a deadline. A cancelled wait leaves the socket available.
+    pub async fn receive_async(self, timeout_ms: int) -> Result<Option<str>, IoError> {
+        let start = monotonic_ms()
+        loop {
+            let packet = call_str(self.lib, "ws_poll_text", self.handle, 0, "")?
+            if !packet.is_empty() { return Ok(Some(packet.substring(1, packet.len()))) }
+            if monotonic_ms() - start >= timeout_ms { return Ok(None) }
+            await sleep(2)
+        }
     }
 
     // Peer closure and failed writes already invalidate the handle.

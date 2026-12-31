@@ -1,0 +1,20 @@
+import std.env.args
+import sqlite.db.Database
+import store.setup
+import store.add
+import store.list
+
+fn main() {
+    let argv = args()
+    if argv.len() < 3 {
+        print("Usage: main SQLITE_BRIDGE DB_FILE [TITLE]")
+        return
+    }
+    let db = expect(Database.open(argv[1], argv[2]), "open")
+    let ready = expect(setup(db), "schema")
+    if argv.len() == 4 {
+        let changes = expect(add(db, argv[3]), "insert")
+    }
+    print(expect(list(db), "list"))
+    expect(db.close(), "close")
+}

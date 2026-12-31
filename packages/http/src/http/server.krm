@@ -1,5 +1,5 @@
 // Pure-Kurumi HTTP/1.1 router and REST API server backed by crates/http-bridge.
-// All routing, path parameter extraction, query parsing, and handler dispatch happen in Kurumi.
+// The bridge decodes headers and query fields. Handler dispatch stays in Kurumi.
 
 import std.bridge.call_str
 import std.bridge.close
@@ -7,14 +7,30 @@ import std.bridge.open
 import std.json.escape as json_quote
 import std.json.get_int
 import std.json.get_str
+import std.task.sleep
+import std.time.monotonic_ms
 
 pub struct HttpRequest {
     pub id: int,
     pub method: str,
     pub path: str,
     pub query: str,
+    headers: str,
+    query_params: str,
     pub params: Map<str, str>,
     pub body: str,
+}
+
+impl HttpRequest {
+    pub fn header(self, name: str) -> Option<str> {
+        if let Ok(value) = get_str(self.headers, name.to_lower()) { return Some(value) }
+        return None
+    }
+
+    pub fn query_param(self, name: str) -> Option<str> {
+        if let Ok(value) = get_str(self.query_params, name) { return Some(value) }
+        return None
+    }
 }
 
 pub struct HttpResponse {
@@ -48,6 +64,7 @@ pub struct HttpServer {
     pub handle: int,
     pub port: int,
     pub routes: List<Route>,
+    hooks: List<fn(HttpRequest) -> Option<HttpResponse>>,
 }
 
 fn match_pattern(pattern: str, path: str) -> Option<Map<str, str>> {
@@ -79,7 +96,8 @@ impl HttpServer {
         let handle = get_int(raw, "handle")?
         let bound_port = get_int(raw, "port")?
         let routes: List<Route> = []
-        return Ok(HttpServer(lib: lib, handle: handle, port: bound_port, routes: routes))
+        let hooks: List<fn(HttpRequest) -> Option<HttpResponse>> = []
+        return Ok(HttpServer(lib: lib, handle: handle, port: bound_port, routes: routes, hooks: hooks))
     }
 
     pub fn route(self, method: str, pattern: str, handler: fn(HttpRequest) -> HttpResponse) {
@@ -95,47 +113,82 @@ impl HttpServer {
         self.route("POST", pattern, handler)
     }
 
+    pub fn put(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse) {
+        self.route("PUT", pattern, handler)
+    }
+
+    pub fn patch(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse) {
+        self.route("PATCH", pattern, handler)
+    }
+
+    pub fn before(self, hook: fn(HttpRequest) -> Option<HttpResponse>) {
+        var hooks = self.hooks
+        hooks.push(hook)
+    }
+
     pub fn delete(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse) {
         self.route("DELETE", pattern, handler)
     }
 
-    pub fn serve_once(self, timeout_ms: int) -> Result<bool, IoError> {
+    pub fn poll(self, timeout_ms: int) -> Result<Option<HttpRequest>, IoError> {
         let raw = call_str(self.lib, "http_server_poll", self.handle, timeout_ms, "")?
-        if raw.is_empty() {
-            return Ok(false)
-        }
+        if raw.is_empty() { return Ok(None) }
         let req_id = get_int(raw, "id")?
         let method = get_str(raw, "method")?
         let path = get_str(raw, "path")?
         let query = get_str(raw, "query")?
+        let headers = get_str(raw, "headers")?
+        let fields = get_str(raw, "query_params")?
         let body = get_str(raw, "body")?
-
-        var resp = HttpResponse.not_found()
-        var i = 0
-        while i < self.routes.len() {
-            let r = self.routes[i]
-            if r.method == method {
-                if let Some(params) = match_pattern(r.pattern, path) {
-                    let req = HttpRequest(
-                        id: req_id,
-                        method: method,
-                        path: path,
-                        query: query,
-                        params: params,
-                        body: body,
-                    )
-                    let h = r.handler
-                    resp = h(req)
+        var params: Map<str, str> = Map()
+        for route in self.routes {
+            if route.method == method {
+                if let Some(values) = match_pattern(route.pattern, path) {
+                    params = values
                     break
                 }
             }
-            i += 1
         }
+        return Ok(Some(HttpRequest(id: req_id, method: method, path: path, query: query, headers: headers, query_params: fields, params: params, body: body)))
+    }
+
+    pub async fn poll_async(self, timeout_ms: int) -> Result<Option<HttpRequest>, IoError> {
+        let start = monotonic_ms()
+        loop {
+            let request = self.poll(0)?
+            if let Some(req) = request { return Ok(Some(req)) }
+            if monotonic_ms() - start >= timeout_ms { return Ok(None) }
+            await sleep(2)
+        }
+    }
+
+    pub fn dispatch(self, req: HttpRequest) -> HttpResponse {
+        for hook in self.hooks {
+            if let Some(reply) = hook(req) { return reply }
+        }
+        for route in self.routes {
+            if route.method == req.method {
+                if let Some(values) = match_pattern(route.pattern, req.path) {
+                    let handler = route.handler
+                    return handler(req)
+                }
+            }
+        }
+        return HttpResponse.not_found()
+    }
+
+    pub fn respond(self, req_id: int, resp: HttpResponse) -> Result<bool, IoError> {
         let ct = json_quote(resp.content_type)
         let rb = json_quote(resp.body)
         let reply = f"{{\"status\":{resp.status},\"content_type\":{ct},\"body\":{rb}}}"
         let _ = call_str(self.lib, "http_server_respond", self.handle, req_id, reply)?
         return Ok(true)
+    }
+
+    pub fn serve_once(self, timeout_ms: int) -> Result<bool, IoError> {
+        let request = self.poll(timeout_ms)?
+        let Some(req) = request else { return Ok(false) }
+        return self.respond(req.id, self.dispatch(req))
     }
 
     pub fn close(self) -> Result<unit, IoError> {
