@@ -5,6 +5,7 @@
 //! verification always enabled — never disabled) + `tokio` timeout enforcement.
 
 mod server;
+mod websocket;
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -52,7 +53,7 @@ pub extern "C" fn kr_bridge_abi_version() -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn kr_bridge_active_handles() -> i64 {
-    server::active_server_count()
+    server::active_server_count() + websocket::active_count()
 }
 
 /// # Safety
@@ -262,7 +263,7 @@ pub unsafe extern "C" fn kr_bridge_call(
     _arg_f64_bits: u64,
     str_ptr: *const u8,
     str_len: u64,
-    _out_i64: *mut i64,
+    out_i64: *mut i64,
     _out_f64_bits: *mut u64,
     out_buf_ptr: *mut *mut u8,
     out_buf_len: *mut u64,
@@ -286,6 +287,22 @@ pub unsafe extern "C" fn kr_bridge_call(
         match op {
             "http_request" => execute_http(arg_str, arg_i64, false),
             "http_request_bytes" => execute_http(arg_str, arg_i64, true),
+            "ws_connect" => {
+                let id = websocket::connect(arg_str, arg_i64)?;
+                unsafe { *out_i64 = id };
+                Ok(Vec::new())
+            }
+            "ws_send_text" => {
+                websocket::send_text(handle, arg_str)?;
+                unsafe { *out_i64 = arg_str.len() as i64 };
+                Ok(Vec::new())
+            }
+            "ws_receive_text" => websocket::receive_text(handle),
+            "ws_close" => {
+                websocket::close(handle)?;
+                unsafe { *out_i64 = 1 };
+                Ok(Vec::new())
+            }
             "http_server_start" => server::start_server(arg_i64),
             "http_server_poll" => server::poll_request(handle, arg_i64),
             "http_server_respond" => server::respond_request(handle, arg_i64, arg_str),

@@ -4908,3 +4908,31 @@ fn main() {
         "",
     );
 }
+
+#[test]
+fn nested_generic_closures_keep_distinct_shared_cells() {
+    let p = Project::new("nested-generic-cells");
+    p.compare(
+        r#"fn cell<T>(seed: T) -> fn(T) -> fn() -> T {
+    var current = seed
+    return fn(next: T) -> fn() -> T {
+        current = next
+        return fn() -> T { return current }
+    }
+}
+fn main() {
+    let a = cell("first")
+    let b = cell(1)
+    let read = a("second")
+    let number = b(2)
+    let sibling = a("third")
+    print(read())
+    print(number())
+    print(sibling())
+}
+"#,
+        0,
+        b"third\n2\nthird\n",
+        "",
+    );
+}

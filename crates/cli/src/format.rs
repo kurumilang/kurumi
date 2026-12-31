@@ -27,7 +27,7 @@ pub fn run(input: &Analysis<'_>, path: &Path, check_only: bool) -> io::Result<u8
 
 // Only horizontal whitespace changes. Newlines are tokens, and any comment
 // belongs to the gap before the following newline or EOF.
-fn render(text: &str, tokens: &[kurumi_compiler::Token]) -> Option<String> {
+pub(crate) fn render(text: &str, tokens: &[kurumi_compiler::Token]) -> Option<String> {
     use Kind::*;
     let mut out = std::string::String::with_capacity(text.len());
     let mut depth = 0usize;

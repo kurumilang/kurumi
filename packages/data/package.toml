@@ -1,0 +1,9 @@
+[package]
+name = "data"
+version = "0.1.0-alpha.1"
+description = "Local PostgreSQL, Redis and MongoDB clients"
+license = "MIT OR Apache-2.0"
+
+[native]
+abi_version = 1
+library_name = "libkurumi_data_bridge.so"

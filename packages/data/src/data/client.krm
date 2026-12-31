@@ -1,0 +1,121 @@
+import std.bridge.call_int
+import std.bridge.call_str
+import std.bridge.close
+import std.bridge.open
+import std.json.escape as quote
+import std.json.get_bool
+import std.json.get_int
+import std.json.get_str
+
+pub struct Postgres {
+    pub lib: int,
+    pub handle: int,
+}
+
+pub struct Redis {
+    pub lib: int,
+    pub handle: int,
+}
+
+pub struct Mongo {
+    pub lib: int,
+    pub handle: int,
+}
+
+pub struct Drivers {
+    pub lib: int,
+}
+
+impl Drivers {
+    pub fn open(path: str) -> Result<Drivers, IoError> {
+        let lib = open(path)?
+        return Ok(Drivers(lib: lib))
+    }
+
+    pub fn postgres(self, port: int, database: str, user: str) -> Result<Postgres, IoError> {
+        let db = quote(database)
+        let u = quote(user)
+        let h = call_int(self.lib, "postgres_open", 0, port, f"{{\"database\":{db},\"user\":{u}}}")?
+        return Ok(Postgres(lib: self.lib, handle: h))
+    }
+
+    pub fn redis(self, port: int) -> Result<Redis, IoError> {
+        let h = call_int(self.lib, "redis_open", 0, port, "")?
+        return Ok(Redis(lib: self.lib, handle: h))
+    }
+
+    pub fn mongo(self, port: int, database: str) -> Result<Mongo, IoError> {
+        let db = quote(database)
+        let h = call_int(self.lib, "mongo_open", 0, port, f"{{\"database\":{db}}}")?
+        return Ok(Mongo(lib: self.lib, handle: h))
+    }
+
+    pub fn close(self) -> Result<unit, IoError> {
+        return close(self.lib)
+    }
+}
+
+impl Postgres {
+    pub fn query_json(self, sql: str, param_json: str) -> Result<str, IoError> {
+        let statement = quote(sql)
+        let p = quote(param_json)
+        return call_str(self.lib, "postgres_query", self.handle, 0, f"{{\"sql\":{statement},\"param\":{p}}}")
+    }
+
+    pub fn exec(self, sql: str, param_json: str) -> Result<int, IoError> {
+        let statement = quote(sql)
+        let p = quote(param_json)
+        let raw = call_str(self.lib, "postgres_exec", self.handle, 0, f"{{\"sql\":{statement},\"param\":{p}}}")?
+        return get_int(raw, "count")
+    }
+
+    pub fn close(self) -> Result<int, IoError> {
+        return call_int(self.lib, "data_close", self.handle, 0, "")
+    }
+}
+
+impl Redis {
+    pub fn set(self, key: str, value: str, ttl_seconds: int) -> Result<bool, IoError> {
+        let k = quote(key)
+        let v = quote(value)
+        let raw = call_str(self.lib, "redis_set", self.handle, 0, f"{{\"key\":{k},\"value\":{v},\"ttl\":{ttl_seconds}}}")?
+        return get_bool(raw, "saved")
+    }
+
+    pub fn get(self, key: str) -> Result<Option<str>, IoError> {
+        let k = quote(key)
+        let raw = call_str(self.lib, "redis_get", self.handle, 0, f"{{\"key\":{k}}}")?
+        let found = get_bool(raw, "found")?
+        if !found { return Ok(None) }
+        let value = get_str(raw, "value")?
+        return Ok(Some(value))
+    }
+
+    pub fn delete(self, key: str) -> Result<int, IoError> {
+        let k = quote(key)
+        let raw = call_str(self.lib, "redis_delete", self.handle, 0, f"{{\"key\":{k}}}")?
+        return get_int(raw, "count")
+    }
+
+    pub fn close(self) -> Result<int, IoError> {
+        return call_int(self.lib, "data_close", self.handle, 0, "")
+    }
+}
+
+impl Mongo {
+    pub fn insert(self, collection: str, document_json: str) -> Result<str, IoError> {
+        let c = quote(collection)
+        let d = quote(document_json)
+        return call_str(self.lib, "mongo_insert", self.handle, 0, f"{{\"collection\":{c},\"document\":{d}}}")
+    }
+
+    pub fn find_one(self, collection: str, filter_json: str) -> Result<str, IoError> {
+        let c = quote(collection)
+        let d = quote(filter_json)
+        return call_str(self.lib, "mongo_find_one", self.handle, 0, f"{{\"collection\":{c},\"document\":{d}}}")
+    }
+
+    pub fn close(self) -> Result<int, IoError> {
+        return call_int(self.lib, "data_close", self.handle, 0, "")
+    }
+}

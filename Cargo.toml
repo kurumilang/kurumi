@@ -7,6 +7,7 @@ members = [
     "crates/discord-bridge",
     "crates/http-bridge",
     "crates/sqlite-bridge",
+    "crates/data-bridge",
 ]
 resolver = "3"
 

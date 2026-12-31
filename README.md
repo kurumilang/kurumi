@@ -192,6 +192,8 @@ Hello, Kurumi!
 | Command | Behavior |
 |---|---|
 | `kurumi version` | Print compiler version and native target. |
+| `kurumi repl` | Evaluate expressions and keep validated declarations between inputs. |
+| `kurumi lsp` | Start the language server over standard input and output. |
 | `kurumi check FILE.krm` | Validate syntax, modules, and types without generating code. |
 | `kurumi fmt [--check] FILE.krm` | Format a single `.krm` file in place (or exit `1` if changes are needed). |
 | `kurumi build [--release] FILE.krm` | Compile to a sibling native executable (never overwrites an existing file). |
@@ -234,6 +236,27 @@ The source tree includes loops, floating-point arithmetic, generic functions and
 The package manager resolves local packages and checks their lockfile. The [Discord SDK](packages/discord/README.md) includes an offline [moderation and ticket bot](packages/discord/examples/guild_bot). The HTTP, Discord and SQLite packages use native bridges. Building the SQLite bridge requires the system SQLite development library.
 
 ---
+
+### Interactive development
+
+Start `kurumi repl` and enter each line below. The last expression prints `42`.
+
+```text
+:def fn twice(x: int) -> int {
+    return x * 2
+}
+twice(21)
+```
+
+Use `:run` for statements, `:cancel` to discard an unfinished block, `:reset` to clear declarations and `:quit` to exit. Each evaluation compiles and runs a fresh native program. Statements run once. Local variables and open connections expire when that program exits. Input and the generated program must each fit within 4 MiB.
+
+Configure your editor to run `kurumi lsp` over stdio with full document synchronization. It reports syntax and type errors, formats documents and lists declarations and methods. Positions use UTF-16. File URLs resolve imports relative to the source file using the CLI project resolver. Open sibling buffers take precedence over disk when checking an entry. Edit the entry to refresh its diagnostics after changing an import. Documents over 4 MiB resume analysis on the next full update within the limit.
+
+### Local databases and WebSockets
+
+See the [data package](packages/data/README.md) for PostgreSQL, Redis and MongoDB. For WebSockets, build `cargo build -p kurumi-http-bridge`, add the local `packages/http` package and import `http.websocket.WebSocketClient`. Pass the shared library path to `WebSocketClient.open`, then call `connect(url, timeout_ms)`. The client accepts `ws://` and `wss://` URLs. TLS uses the bundled WebPKI roots.
+
+Use `send_text` and `receive_text` for UTF-8 messages up to 1 MiB. Each operation has a deadline of 1 to 120000 ms. You can retry a timed-out receive. A failed write, peer closure or invalid incoming message retires the socket. Close each remaining socket before closing the client. The bridge permits 64 concurrent connections, including pending handshakes.
 
 ## Kurumi Essentials Roadmap
 

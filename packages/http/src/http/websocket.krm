@@ -1,0 +1,48 @@
+// Keep the bridge open until every WebSocket has been closed.
+import std.bridge.open as bridge_open
+import std.bridge.close as bridge_close
+import std.bridge.call_int
+import std.bridge.call_str
+
+pub struct WebSocketClient {
+    pub lib: int,
+}
+
+pub struct WebSocket {
+    pub lib: int,
+    pub handle: int,
+}
+
+impl WebSocketClient {
+    pub fn open(bridge_path: str) -> Result<WebSocketClient, IoError> {
+        let lib = bridge_open(bridge_path)?
+        return Ok(WebSocketClient(lib: lib))
+    }
+
+    // Each operation uses this deadline (1 to 120000 milliseconds).
+    pub fn connect(self, url: str, timeout_ms: int) -> Result<WebSocket, IoError> {
+        let id = call_int(self.lib, "ws_connect", 0, timeout_ms, url)?
+        return Ok(WebSocket(lib: self.lib, handle: id))
+    }
+
+    pub fn close(self) -> Result<unit, IoError> {
+        return bridge_close(self.lib)
+    }
+}
+
+impl WebSocket {
+    // Returns the number of UTF-8 bytes sent. Text messages are limited to 1 MiB.
+    pub fn send_text(self, text: str) -> Result<int, IoError> {
+        return call_int(self.lib, "ws_send_text", self.handle, 0, text)
+    }
+
+    // An empty text message is valid. Peer closure and timeout return Err.
+    pub fn receive_text(self) -> Result<str, IoError> {
+        return call_str(self.lib, "ws_receive_text", self.handle, 0, "")
+    }
+
+    // Peer closure and failed writes already invalidate the handle.
+    pub fn close(self) -> Result<int, IoError> {
+        return call_int(self.lib, "ws_close", self.handle, 0, "")
+    }
+}
