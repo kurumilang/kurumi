@@ -40,6 +40,7 @@ pub struct Client {
     pub lib: int,
     pub handle: int,
     pub is_live: bool,
+    pub gateway_handlers: List<fn(str, str)>,
     pub ready_handlers: List<fn(ReadyContext)>,
     pub message_handlers: List<fn(MessageContext)>,
     pub autocomplete_handlers: Map<str, fn(AutocompleteContext)>,
@@ -59,6 +60,7 @@ impl Client {
                 return Err(e)
             }
         }
+        let gateway: List<fn(str, str)> = []
         let r: List<fn(ReadyContext)> = []
         let m: List<fn(MessageContext)> = []
         let c: Map<str, fn(CommandContext)> = Map()
@@ -70,6 +72,7 @@ impl Client {
             lib: lib,
             handle: handle,
             is_live: false,
+            gateway_handlers: gateway,
             ready_handlers: r,
             message_handlers: m,
             autocomplete_handlers: auto,
@@ -90,6 +93,7 @@ impl Client {
                 return Err(e)
             }
         }
+        let gateway: List<fn(str, str)> = []
         let r: List<fn(ReadyContext)> = []
         let m: List<fn(MessageContext)> = []
         let c: Map<str, fn(CommandContext)> = Map()
@@ -101,6 +105,7 @@ impl Client {
             lib: lib,
             handle: handle,
             is_live: true,
+            gateway_handlers: gateway,
             ready_handlers: r,
             message_handlers: m,
             autocomplete_handlers: auto,
@@ -109,6 +114,14 @@ impl Client {
             component_handlers: comp,
             registered_specs: specs
         ))
+    }
+
+    pub fn on_gateway(self, handler: fn(str, str)) {
+        self.gateway_handlers.push(handler)
+    }
+
+    pub fn connection_state(self) -> Result<str, IoError> {
+        return call_str(self.lib, "discord_connection_state", self.handle, 0, "")
     }
 
     pub fn on_ready(self, handler: fn(ReadyContext)) {
@@ -345,7 +358,14 @@ impl Client {
             }
             return Ok(true)
         }
-        if tag == "RECONNECT" || tag == "DISCONNECT" || tag == "ERROR" || tag == "GUILD_CREATE" {
+        if tag == "RECONNECT" || tag == "DISCONNECT" || tag == "ERROR" {
+            var detail = ""
+            if parts.len() >= 2 { detail = decode_wire(parts[1]) }
+            if parts.len() >= 3 { detail = detail + ": " + decode_wire(parts[2]) }
+            for handler in self.gateway_handlers { handler(tag, detail) }
+            return Ok(true)
+        }
+        if tag == "GUILD_CREATE" {
             return Ok(true)
         }
         return Ok(false)

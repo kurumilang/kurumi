@@ -40,7 +40,11 @@ fn main() {
     if live {
         let started = expect(bot.start_gateway(), "gateway")
         loop {
-            if let Err(e) = bot.dispatch_once(1000) { break }
+            let polled = bot.dispatch_once(1000)
+            if let Err(e) = polled { break }
+            if !unwrap_or(polled, false) {
+                if unwrap_or(bot.connection_state(), "SHUTDOWN") == "SHUTDOWN" { break }
+            }
         }
     } else {
         simulate(bot)

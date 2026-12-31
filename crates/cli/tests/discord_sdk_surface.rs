@@ -96,8 +96,9 @@ fn main() {{
         print("cmd-context-ok")
     }})
     client.on_component("btn", fn(ctx) {{
-        let a = expect(ctx.reply("plain"), "reply")
+        if let Err(e) = ctx.followup("too early") {{ print("early-rejected") }}
         let b = expect(ctx.defer(true), "defer")
+        if let Err(e) = ctx.reply("duplicate") {{ print("duplicate-rejected") }}
         let c = expect(ctx.edit_reply("edited"), "edit_reply")
         let d = expect(ctx.delete_reply(), "delete_reply")
         let e = expect(ctx.followup("follow"), "followup")
@@ -122,6 +123,10 @@ fn main() {{
     assert!(out.status.success(), "{out:?}");
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("cmd-context-ok"), "{stdout}");
+    assert!(
+        stdout.contains("early-rejected") && stdout.contains("duplicate-rejected"),
+        "{stdout}"
+    );
     assert!(stdout.contains("comp-context-ok"), "{stdout}");
     assert!(stdout.contains("msg-context-ok"), "{stdout}");
     assert!(stdout.contains("handled=3"), "{stdout}");
@@ -450,6 +455,14 @@ fn main() {
     print(stats.contains("dup_interactions=1"))
     print(stats.contains("replies=1"))
     print(expect(sim.drain(10), "rest"))
+    sim.client.on_gateway(fn(tag, detail) { print(tag + " " + detail) })
+    let disconnected = expect(sim.client.inject_mock("DISCONNECT|1001%7Cclosed"), "disconnect")
+    let reconnecting = expect(sim.client.inject_mock("RECONNECT|gateway_requested"), "reconnect")
+    let resumed = expect(sim.client.inject_mock("RECONNECT|resumed"), "resume")
+    for i in 0..3 {
+        let gateway_count = expect(sim.drain(1), "gateway")
+        print(expect(sim.client.connection_state(), "state"))
+    }
     let closed = expect(sim.client.shutdown(), "close")
 }
 "#
@@ -467,7 +480,7 @@ fn main() {
     );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "true\nfalse\nx%7C|a=b;c\ntrue\nfalse\n1\ntrue\ntrue\ntrue\na|b\n1\n"
+        "true\nfalse\nx%7C|a=b;c\ntrue\nfalse\n1\ntrue\ntrue\ntrue\na|b\n1\nDISCONNECT 1001|closed\nDISCONNECTED\nRECONNECT gateway_requested\nRECONNECTING\nRECONNECT resumed\nMOCK_CONNECTED\n"
     );
 }
 

@@ -149,6 +149,12 @@ let closed = expect(sim.client.shutdown(), "shutdown")
 Diagnostics report queue depth, drops, duplicate interactions and recorded
 actions without printing message bodies or interaction tokens.
 
+## Gateway and response lifecycle
+
+Use `client.on_gateway(fn(tag, detail) { print(tag) })` to observe `DISCONNECT`, `RECONNECT` and `ERROR` events. A reconnect request and a resumed session have distinct details, `gateway_requested` and `resumed`. Twilight manages the in-process session. This SDK does not persist gateway credentials across restarts. When `dispatch_once` returns `Ok(false)`, check `client.connection_state()` before polling again. Exit the loop on `SHUTDOWN` and call `client.shutdown()` to release the bridge. See [guild_bot](examples/guild_bot/main.krm).
+
+The simulator prioritizes interaction and gateway events over ordinary messages. FIFO order applies within each priority. It remembers the last 512 dispatched interaction contexts. Reply once or defer and then edit the original. A second initial response, premature follow-up, mismatched token or edit after deletion fails. Autocomplete uses its own response. The simulator does not model network latency, token expiration or HTTP rate limits. Guild synchronization replaces the command count for that guild, including when the new list is empty.
+
 ## Mock and Live Boundaries
 - `Client.connect_mock(...)` + `start_mock_session(bot_name)` drive the deterministic offline event stream used by automated tests. `start_for(n)` stops on timeout or shutdown and counts only events understood by the callback dispatcher.
 - `Client.connect_live(...)` requires a valid `DISCORD_TOKEN` and uses the real Twilight Gateway/HTTP transport. The live transport implements slash commands, interaction responses, rich messages and message edits and deletes. The automated tests run offline.

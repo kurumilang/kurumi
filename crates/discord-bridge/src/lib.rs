@@ -302,25 +302,25 @@ fn dispatch(
             let (guild_id, cmds_json) = arg_str
                 .split_once('|')
                 .ok_or_else(|| "expected '<guild_id>|<commands_json>'".to_string())?;
+            let guild = guild_id
+                .parse::<u64>()
+                .ok()
+                .filter(|g| *g > 0)
+                .ok_or("invalid guild_id")?;
             let client = discord_client(handle)?;
-            match &client.backend {
+            let count = match &client.backend {
                 TransportBackend::Live(live) => {
-                    let count = live.sync_guild_commands(&client.queue, guild_id, cmds_json)?;
-                    let mut st = client.queue.lock()?;
-                    st.slash_commands.push(format!("guild:{guild_id}:{count}"));
-                    Ok(BridgeOutput::Int(count))
+                    live.sync_guild_commands(&client.queue, guild_id, cmds_json)? as usize
                 }
-                TransportBackend::Mock { .. } => {
-                    let parsed = parse_command_specs(cmds_json)?;
-                    let mut st = client.queue.lock()?;
-                    for cmd in &parsed {
-                        if !st.slash_commands.iter().any(|c| c == &cmd.name) {
-                            st.slash_commands.push(cmd.name.clone());
-                        }
-                    }
-                    Ok(BridgeOutput::Int(parsed.len() as i64))
-                }
+                TransportBackend::Mock { .. } => parse_command_specs(cmds_json)?.len(),
+            };
+            let mut st = client.queue.lock()?;
+            if count == 0 {
+                st.guild_counts.remove(&guild);
+            } else {
+                st.guild_counts.insert(guild, count);
             }
+            Ok(BridgeOutput::Int(count as i64))
         }
         "discord_start_mock_session" => {
             let client = discord_client(handle)?;
@@ -543,8 +543,8 @@ fn dispatch(
             match &client.backend {
                 TransportBackend::Mock { .. } => {
                     let mut st = client.queue.lock()?;
-                    st.interaction_responses.push(arg_str.to_string());
-                    Ok(BridgeOutput::Int(st.interaction_responses.len() as i64))
+                    st.interaction_responses+=1;
+                    Ok(BridgeOutput::Int(st.interaction_responses))
                 }
                 TransportBackend::Live(_) => Err(
                     "legacy discord_respond_interaction is mock-only (no interaction token); use discord_reply_interaction"
@@ -558,7 +558,7 @@ fn dispatch(
                 TransportBackend::Live(live) => {
                     let n = live.reply_interaction(&client.queue, arg_str)?;
                     let mut st = client.queue.lock()?;
-                    st.interaction_responses.push("live-reply".to_string());
+                    st.interaction_responses += 1;
                     Ok(BridgeOutput::Int(n))
                 }
                 TransportBackend::Mock { .. } => {
@@ -572,8 +572,9 @@ fn dispatch(
                         live::autocomplete_choices(&v)?;
                     }
                     let mut st = client.queue.lock()?;
-                    st.interaction_responses.push(arg_str.to_string());
-                    Ok(BridgeOutput::Int(st.interaction_responses.len() as i64))
+                    st.mock_response(&v)?;
+                    st.interaction_responses += 1;
+                    Ok(BridgeOutput::Int(st.interaction_responses))
                 }
             }
         }
@@ -601,9 +602,9 @@ fn dispatch(
             let st = client.queue.lock()?;
             let summary = format!(
                 "slash={} msgs={} replies={}",
-                st.slash_commands.len(),
+                st.slash_commands.len() + st.guild_counts.values().sum::<usize>(),
                 st.sent_messages.len(),
-                st.interaction_responses.len()
+                st.interaction_responses
             );
             Ok(BridgeOutput::Bytes(summary.into_bytes()))
         }
@@ -740,6 +741,49 @@ mod tests {
         let ok = validate_bot_token("MTIzNDU2Nzg5MDEyMzQ1Njc4.GhIjKl.MnOpQrStUvWxYz0123456789")
             .expect("well-formed mock bot token");
         assert!(ok.starts_with("MTIz"));
+    }
+
+    #[test]
+    fn simulator_checks_acknowledgement_and_guild_replacement() {
+        let BridgeOutput::Int(h) = dispatch("discord_connect_mock", 0, 8, 0.0, "").unwrap() else {
+            panic!()
+        };
+        let call = |op, body: &str| dispatch(op, h, 0, 0.0, body);
+        let response = |kind: &str, token: &str| {
+            call("discord_reply_interaction",&serde_json::json!({"interaction_id":"1","token":token,"kind":kind,"content":"test"}).to_string())
+        };
+        call(
+            "discord_inject_mock_event",
+            "INTERACTION_CMD|1|mock|hello|11|22|Tester|",
+        )
+        .unwrap();
+        call("discord_poll_event", "").unwrap();
+        assert!(response("followup", "mock").is_err());
+        assert!(response("reply", "wrong").is_err());
+        response("defer", "mock").unwrap();
+        assert!(response("reply", "mock").is_err());
+        response("edit", "mock").unwrap();
+        response("delete", "mock").unwrap();
+        assert!(response("edit", "mock").is_err());
+        response("followup", "mock").unwrap();
+        let sync = |body: &str| call("discord_sync_guild_commands", body);
+        assert!(sync("0|[]").is_err());
+        for guild in ["11", "22", "11"] {
+            sync(&format!(
+                r#"{guild}|[{{"name":"ping","description":"Ping"}}]"#
+            ))
+            .unwrap();
+        }
+        let stats = || {
+            let BridgeOutput::Bytes(v) = call("discord_stats", "").unwrap() else {
+                panic!()
+            };
+            String::from_utf8(v).unwrap()
+        };
+        assert_eq!(stats(), "slash=2 msgs=0 replies=4");
+        sync("11|[]").unwrap();
+        assert_eq!(stats(), "slash=1 msgs=0 replies=4");
+        call("discord_shutdown", "").unwrap();
     }
 
     #[test]

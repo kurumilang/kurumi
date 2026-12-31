@@ -10,7 +10,7 @@
 //! - Tracks recent interaction IDs (bounded ring of 512) to detect duplicate dispatches.
 
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     sync::{Condvar, Mutex},
     time::Duration,
 };
@@ -47,7 +47,24 @@ impl ConnectionState {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum ResponseState {
+    Pending,
+    Original,
+    Deleted,
+    Finished,
+}
+struct MockInteraction {
+    id: String,
+    token: String,
+    source: String,
+    state: ResponseState,
+}
+
 pub struct QueueState {
+    mock: bool,
+    callbacks: VecDeque<MockInteraction>,
+    pub guild_counts: BTreeMap<u64, usize>,
     capacity: usize,
     high: VecDeque<String>,
     normal: VecDeque<String>,
@@ -59,7 +76,7 @@ pub struct QueueState {
     pub state: ConnectionState,
     pub slash_commands: Vec<String>,
     pub sent_messages: Vec<String>,
-    pub interaction_responses: Vec<String>,
+    pub interaction_responses: i64,
     pub edited_messages: Vec<String>,
     pub deleted_messages: Vec<String>,
     pub bot_application_id: Option<u64>,
@@ -79,7 +96,10 @@ impl QueueState {
             state: initial_state,
             slash_commands: Vec::new(),
             sent_messages: Vec::new(),
-            interaction_responses: Vec::new(),
+            interaction_responses: 0,
+            mock: initial_state == ConnectionState::MockConnected,
+            callbacks: VecDeque::new(),
+            guild_counts: BTreeMap::new(),
             edited_messages: Vec::new(),
             deleted_messages: Vec::new(),
             bot_application_id: None,
@@ -139,7 +159,65 @@ impl QueueState {
     }
 
     pub fn pop(&mut self) -> Option<String> {
-        self.high.pop_front().or_else(|| self.normal.pop_front())
+        let event = self.high.pop_front().or_else(|| self.normal.pop_front())?;
+        if self.mock && !self.shutdown {
+            self.state = match event.split('|').next() {
+                Some("DISCONNECT") => ConnectionState::Disconnected,
+                Some("RECONNECT") if event == "RECONNECT|gateway_requested" => {
+                    ConnectionState::Reconnecting
+                }
+                Some("RECONNECT" | "READY") => ConnectionState::MockConnected,
+                _ => self.state,
+            };
+        }
+        if self.mock && event.starts_with("INTERACTION_") {
+            let mut fields = event.split('|');
+            if let (Some(source), Some(id), Some(token)) =
+                (fields.next(), fields.next(), fields.next())
+            {
+                if self.callbacks.len() >= MAX_SEEN_INTERACTIONS {
+                    self.callbacks.pop_front();
+                }
+                self.callbacks.push_back(MockInteraction {
+                    id: id.into(),
+                    token: token.into(),
+                    source: source.into(),
+                    state: ResponseState::Pending,
+                });
+            }
+        }
+        Some(event)
+    }
+
+    pub fn mock_response(&mut self, v: &serde_json::Value) -> Result<(), String> {
+        use ResponseState::*;
+        let id = v["interaction_id"].as_str().unwrap_or("");
+        let token = v["token"].as_str().unwrap_or("");
+        let kind = v["kind"].as_str().unwrap_or("reply");
+        let Some(ctx) = self.callbacks.iter_mut().rev().find(|ctx| ctx.id == id) else {
+            return Err("interaction not dispatched or expired".into());
+        };
+        if id.is_empty() || token.is_empty() || encode_wire_field(token) != ctx.token {
+            return Err("invalid interaction credentials".into());
+        }
+        ctx.state = match (&ctx.state, kind, ctx.source.as_str()) {
+            (Pending, "autocomplete", "INTERACTION_AUTOCOMPLETE") => Finished,
+            (Pending, "modal", "INTERACTION_CMD" | "INTERACTION_COMP") => Finished,
+            (
+                Pending,
+                "reply" | "defer",
+                "INTERACTION_CMD" | "INTERACTION_COMP" | "INTERACTION_MODAL",
+            ) => Original,
+            (Original, "edit", _) => Original,
+            (Original, "delete", _) => Deleted,
+            (Original | Deleted | Finished, "followup", _)
+                if ctx.source != "INTERACTION_AUTOCOMPLETE" =>
+            {
+                return Ok(());
+            }
+            _ => return Err("invalid interaction response for the current state".into()),
+        };
+        Ok(())
     }
 }
 
