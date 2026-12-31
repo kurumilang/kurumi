@@ -13,7 +13,7 @@ windows_artifact = "kurumi_discord_bridge.dll"
 # Platform note: Linux uses POSIX dlopen/dlsym/dlclose isolated in kr_dynlib_* helpers.
 # Windows port replaces those 3 helpers with LoadLibraryW/GetProcAddress/FreeLibrary.
 
-[dependencies]
+[native.dependencies]
 tokio = { version = "1.55", license = "MIT" }
 twilight-gateway = { version = "0.18.0", license = "ISC" }
 twilight-http = { version = "0.18.0", license = "ISC" }

@@ -204,3 +204,81 @@ fn symlinks_in_package_source_tree_are_rejected() {
     let stderr = String::from_utf8_lossy(&add.stderr);
     assert!(stderr.contains("symlink"), "{stderr}");
 }
+
+fn invoke(app: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(kurumi())
+        .current_dir(app)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn failed_resolution_preserves_manifest_and_lock() {
+    let root = tmp("rollback");
+    let app = root.join("app");
+    init_app(&app);
+    make_package(&root.join("leaf"), "leaf", "1.0.0", "");
+    assert!(
+        invoke(&app, &["add", "leaf", "--path", "../leaf"])
+            .status
+            .success()
+    );
+    let before = || ["kurumi.toml", "kurumi.lock"].map(|file| fs::read(app.join(file)).unwrap());
+    let original = before();
+    let pkg = root.join("top");
+    make_package(&pkg, "top", "1.0.0", "");
+    for edge in [
+        r#"leaf = { path = "../leaf", version = "^2" }"#,
+        r#"top = { path = "." }"#,
+        r#"leaf = { path = "../leaf", registry = "other" }"#,
+        r#"leaf = { unknown = "typo" }"#,
+    ] {
+        fs::write(
+            pkg.join("package.toml"),
+            format!("[package]\nname = \"top\"\nversion = \"1.0.0\"\n[dependencies]\n{edge}\n"),
+        )
+        .unwrap();
+        let out = invoke(&app, &["add", "top", "--path", "../top"]);
+        assert!(!out.status.success(), "{edge}: {out:?}");
+        assert_eq!(before(), original);
+    }
+}
+
+#[test]
+fn library_scaffold_and_semver_update_are_deterministic() {
+    let root = tmp("semver");
+    for args in [vec!["new", "app"], vec!["new", "useful", "--lib"]] {
+        let out = invoke(&root, &args);
+        assert!(out.status.success(), "{out:?}");
+    }
+    let app = root.join("app");
+    let lib = root.join("useful/src/useful/lib.krm");
+    assert!(lib.is_file());
+    let manifest = app.join("kurumi.toml");
+    fs::write(
+        &manifest,
+        fs::read_to_string(&manifest).unwrap() + "\n[other]\nx = 1\n",
+    )
+    .unwrap();
+    let out = invoke(
+        &app,
+        &["add", "useful", "--path", "../useful", "--version", "^0.1"],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let lock = app.join("kurumi.lock");
+    let initial = fs::read(&lock).unwrap();
+    assert!(invoke(&app, &["update"]).status.success());
+    assert_eq!(fs::read(&lock).unwrap(), initial);
+    fs::write(lib, "pub fn answer() -> int { return 42 }\n").unwrap();
+    assert!(!invoke(&app, &["check"]).status.success());
+    assert!(invoke(&app, &["update"]).status.success());
+    assert_ne!(fs::read(lock).unwrap(), initial);
+    fs::write(
+        app.join("src/main.krm"),
+        "import useful.lib.answer\nfn main() { print(answer()) }\n",
+    )
+    .unwrap();
+    let out = invoke(&app, &["run", "--offline"]);
+    assert_eq!(out.stdout, b"42\n", "{out:?}");
+}

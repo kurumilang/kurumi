@@ -16,7 +16,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: kurumi [--version | -V | version] | kurumi repl | kurumi lsp | kurumi help [COMMAND] | kurumi init DIR | kurumi add NAME --path DIR | kurumi remove NAME | kurumi tree | kurumi clean | kurumi test [DIR] | kurumi check [--format=json] [FILE.krm] | kurumi fmt [--check] FILE.krm | kurumi build [--release] [FILE.krm] | kurumi run [FILE.krm]
+const USAGE: &str = "Usage: kurumi [--version | -V | version] | kurumi repl | kurumi lsp | kurumi help [COMMAND] | kurumi new DIR [--lib] | kurumi init DIR | kurumi update | kurumi add NAME --path DIR | kurumi remove NAME | kurumi tree | kurumi clean | kurumi test [DIR] | kurumi check [--format=json] [FILE.krm] | kurumi fmt [--check] FILE.krm | kurumi build [--release] [FILE.krm] | kurumi run [FILE.krm]
 check validates syntax and semantics. fmt formats in place unless --check is set. build writes a new sibling executable. run builds and runs a temporary executable.";
 
 fn use_color() -> bool {
@@ -77,6 +77,8 @@ fn command_help(subcommand: Option<&str>) -> io::Result<u8> {
         Some("run") => {
             "Usage: kurumi run [FILE.krm]\nCompile FILE.krm (or kurumi.toml entry) to a temporary executable and run it."
         }
+        Some("new") => "Usage: kurumi new DIR [--lib]\nCreate an application or library package.",
+        Some("update") => "Usage: kurumi update\nResolve dependencies and refresh kurumi.lock.",
         Some("init") => {
             "Usage: kurumi init DIR\nCreate a new Kurumi project with kurumi.toml and src/main.krm."
         }
@@ -107,6 +109,13 @@ fn run() -> io::Result<u8> {
         return usage("missing command");
     };
     let mut file = args.next();
+    if matches!(
+        cmd.to_str(),
+        Some("build" | "run" | "check" | "test" | "tree")
+    ) && file.as_deref().is_some_and(|f| f == "--offline")
+    {
+        file = args.next();
+    }
     let command = match cmd.to_str() {
         Some("version" | "--version" | "-V") if file.is_none() => {
             writeln!(
@@ -145,16 +154,23 @@ fn run() -> io::Result<u8> {
             let Some(dep_name) = file.as_deref().and_then(|s| s.to_str()) else {
                 return usage("missing package name");
             };
-            let flag = args.next();
-            let dep_path = args.next();
-            if flag.as_deref().and_then(|s| s.to_str()) != Some("--path")
-                || dep_path.is_none()
-                || args.next().is_some()
-            {
-                return usage("expected: kurumi add NAME --path DIR");
-            }
-            return manifest::cmd_add(dep_name, Path::new(&dep_path.unwrap()));
+            return manifest::cmd_add(dep_name, args.collect());
         }
+        Some("new") => {
+            let Some(dir) = file else {
+                return usage("missing project directory");
+            };
+            let library = match args.next() {
+                None => false,
+                Some(v) if v == "--lib" => true,
+                _ => return usage("expected --lib"),
+            };
+            if args.next().is_some() {
+                return usage("unexpected arguments");
+            }
+            return manifest::cmd_new(Path::new(&dir), library);
+        }
+        Some("update") if file.is_none() => return manifest::cmd_update(),
         Some("remove") => {
             let Some(dep_name) = file.as_deref().and_then(|s| s.to_str()) else {
                 return usage("missing package name");
