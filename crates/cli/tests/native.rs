@@ -2824,15 +2824,26 @@ fn discord_krm_mock_gateway_sdk_end_to_end() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{out:?}");
-    let expected = concat!(
-        "[ready] KurumiBot#0001\n",
-        "[msg #general] Hello Kurumi!\n",
-        "[slash /ping] id=int-1001\n",
-        "[reconnect] resumed-session-1\n",
-        "[stats] slash=1 msgs=1 replies=1\n",
-        "[shutdown] clean\n",
+    // A delayed consumer can see both high-priority events before the normal message.
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let mut lines: Vec<_> = stdout.lines().collect();
+    assert_eq!(lines.len(), 6, "{stdout}");
+    let message = lines
+        .iter()
+        .position(|line| *line == "[msg #general] Hello Kurumi!")
+        .unwrap();
+    assert!((1..=3).contains(&message));
+    lines.remove(message);
+    assert_eq!(
+        lines,
+        [
+            "[ready] KurumiBot#0001",
+            "[slash /ping] id=int-1001",
+            "[reconnect] resumed-session-1",
+            "[stats] slash=1 msgs=1 replies=1",
+            "[shutdown] clean",
+        ]
     );
-    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
 }
 
 #[test]
