@@ -165,9 +165,9 @@ Independent review reported CONDITIONAL PASS with six MEDIUM and four LOW findin
 
 **PA-B complete.** Acceptance covers the audit and preliminary notice inventory only. PA-001 and PA-004 remain open. This phase cannot authorize a release. Under the [release contract](RELEASE.md), KRM-005 and the existing HIGH KRM-006 and KRM-007 stay open. Final-candidate independent tests and Alpha-only owner acceptance remain mandatory. Neither future async nor foreign boundaries are cleared.
 
-### Independent review handoff
+### Security evidence index
 
-Review the PA-B evidence and preliminary redistribution inventory against the [release contract](RELEASE.md). No publication approval has been granted. The [manifest](evidence/pa-b/SHA256SUMS) is relative to target/. The owner-private evidence root is $EVIDENCE/pa-b.AszCbqns/. All five pa-b* directories, including pa-b-audit, were copied under its target/ and compared recursively without dereferencing symlinks. The copied manifest and link manifest passed there. New evidence lives under its review/ directory. Verify review/SHA256SUMS there against [the recorded digest](evidence/pa-b/review.sha256) from the evidence root. These local records are unsigned. The copy protects against cargo clean, not loss of this host. Preserve these local directories before cleaning builds. They are not release payloads. Check the manifest from target/ and the nested SHA256SUMS or link-evidence.sha256 files from their own directories.
+The unsigned [manifest](evidence/pa-b/SHA256SUMS) uses paths relative to the build directory. Check nested manifests from their own directories and compare the review manifest with its [recorded digest](evidence/pa-b/review.sha256). The [release contract](RELEASE.md) defines the remaining checks.
 
 | Location under target/ | Review priority |
 |---|---|

@@ -2,7 +2,7 @@
 
 **Initial inventory.** The [preparation addendum](PA-F1-preparation.md) supersedes the version, toolchain and issuer proposals below. Preserve the hashes as the pre-change baseline.
 
-2026-12-21. Niri (@0xniri) accepted PA-E technical closure and the [PA-F plan](PA-F.md). Only F1 is authorized. **Inventory complete. Final freeze blocked.** No repository, workflow, trust policy, tag, final commit or artifact has been approved here. The evidence directory is `$EVIDENCE/pa-f1.rVQOQ0Hv/`. All hashes below identify inputs, never a signed release.
+2026-12-21. Niri (@0xniri) accepted PA-E technical closure and the [PA-F plan](PA-F.md). Only F1 is authorized. **Inventory complete. Final freeze blocked.** No repository, workflow, trust policy, tag, final commit or artifact has been approved here. All hashes below identify inputs, never a signed release.
 
 ## Source boundary
 

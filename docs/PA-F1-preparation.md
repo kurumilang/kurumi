@@ -43,4 +43,4 @@ Freeze one identical, hashed linker driver and collector before either clean bui
 
 In each root derive the expected delivered artifacts from Cargo JSON and the packaging list. Match actual output paths and hashes at link completion to final staged bytes. Record copies, hard links or stripping as explicit digest transitions. Require one unambiguous successful map chain for kurumi, kurumiup, kurumi-manual, any added launcher and each required debug/release sample. Keep auxiliary maps separately. Static archives require member inventories, hashes and final selected-member reconciliation. Compare dynamic dependencies, startup files and selected static members across roots using normalized copies and preserve originals. Reject empty, missing, stale, ambiguous or partial maps even if binaries match. Check the first root before spending the second build. The old cc.initial and cc.compiler filters are insufficient for this expanded scope.
 
-The original F1 hashes remain historical. The separate preparation inventory is under $EVIDENCE/pa-f1-prep.V7QZZh84/. F2 remains unauthorized.
+The original F1 hashes remain historical. F2 remains unauthorized.
