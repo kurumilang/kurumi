@@ -1,0 +1,24 @@
+import std.env.args
+import std.json.escape as quote
+import sqlite.db.Database
+import botkit.session.connect
+import botkit.session.serve
+
+fn main() {
+    let argv = args()
+    if argv.len() != 4 && argv.len() != 7 { return }
+    let db = expect(Database.open(argv[argv.len()-2], argv[argv.len()-1]), "database")
+    let schema = expect(db.exec("CREATE TABLE IF NOT EXISTS visits (guild TEXT, member TEXT, visits INTEGER, PRIMARY KEY(guild,member))", "[]"), "schema")
+    let bot = connect(argv)
+    bot.command("visit", "Count your visits", fn(ctx) {
+        let guild = quote(unwrap_or(ctx.guild_id, ""))
+        let member = quote(ctx.user.id)
+        let rows = expect(db.query_json("INSERT INTO visits VALUES (?,?,1) ON CONFLICT(guild,member) DO UPDATE SET visits=visits+1 RETURNING visits", f"[{guild},{member}]"), "visit")
+        let sent = expect(ctx.reply_ephemeral(rows), "reply")
+        print(rows)
+    })
+    let result = serve(bot, argv, ["INTERACTION_CMD|1|a|visit|11|44|Owner|"])
+    expect(bot.shutdown(), "shutdown")
+    expect(db.close(), "close database")
+    print(expect(result, "dispatch"))
+}

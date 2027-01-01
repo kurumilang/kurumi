@@ -663,3 +663,57 @@ fn main() {
         "1\nMESSAGE_UPDATE:22:33:test|value\nMESSAGE_DELETE:22:33:\n4\neveryone rejected\ninvalid filename\nmock-msg-2\n"
     );
 }
+
+#[test]
+fn standalone_discord_bots_run_offline() {
+    let ws = workspace_root();
+    let cli = env!("CARGO_BIN_EXE_kurumi");
+    let (app, bridge) = sdk_project("standalone");
+    add_sqlite(&app);
+    let lib = ws.join("target/debug/libkurumi_sqlite_bridge.so");
+    let kit = ws.join("examples/discord/botkit");
+    let add = Command::new(cli)
+        .current_dir(&app)
+        .args(["add", "botkit", "--path"])
+        .arg(kit)
+        .output()
+        .unwrap();
+    assert!(add.status.success(), "{add:?}");
+    for (name, expected, sqlite) in [
+        ("minimal", "pong\n1\n", false),
+        ("moderation", "denied\nmuted\n2\n", false),
+        ("stateful", "denied\nconfirmed\n3\n", false),
+        ("tickets", "opened\nnot found\nclosed\n3\n", true),
+        ("database", "[{\"visits\":1}]\n1\n", true),
+        ("scheduled", "queued\nalready queued\ntrue\n3\n", true),
+    ] {
+        let example = ws.join("examples/discord").join(name);
+        let check = Command::new(cli)
+            .current_dir(&example)
+            .args(["check", "--offline"])
+            .output()
+            .unwrap();
+        assert!(check.status.success(), "{name} {check:?}");
+        let entry = format!("src/{name}.krm");
+        fs::copy(example.join("src/main.krm"), app.join(&entry)).unwrap();
+        let build = Command::new(cli)
+            .current_dir(&app)
+            .args(["build", &entry])
+            .output()
+            .unwrap();
+        assert!(build.status.success(), "{name} {build:?}");
+        let mut run = Command::new(app.join("src").join(name));
+        run.env_remove("DISCORD_TOKEN").arg(&bridge);
+        if sqlite {
+            run.arg(&lib).arg(app.join(format!("{name}.sqlite")));
+        }
+        let out = run.output().unwrap();
+        assert!(out.status.success(), "{name} {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{name}");
+        if name == "database" {
+            let again = run.output().unwrap();
+            assert!(again.status.success(), "{again:?}");
+            assert_eq!(again.stdout, b"[{\"visits\":2}]\n1\n");
+        }
+    }
+}

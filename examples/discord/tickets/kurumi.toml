@@ -1,0 +1,9 @@
+[package]
+name = "tickets"
+version = "0.1.0"
+entry = "src/main.krm"
+
+[dependencies]
+botkit = { path = "../botkit", version = "=0.1.0" }
+discord = { path = "../../../packages/discord", version = "=0.1.0-alpha.1" }
+sqlite = { path = "../../../packages/sqlite", version = "=0.1.0-alpha.1" }

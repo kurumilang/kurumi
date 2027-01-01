@@ -1,0 +1,41 @@
+import std.env.args
+import std.time.now_unix
+import sqlite.db.Database
+import sqlite.tasks.TaskQueue
+import botkit.session.connect
+import botkit.session.serve
+
+fn main() {
+    let argv = args()
+    if argv.len() != 4 && argv.len() != 7 { return }
+    let db = expect(Database.open(argv[argv.len()-2], argv[argv.len()-1]), "database")
+    let queue = expect(TaskQueue.open(db), "open queue")
+    let bot = connect(argv)
+    bot.command("remind", "Queue a reminder", fn(ctx) {
+        let key = unwrap_or(ctx.guild_id, "") + "-" + ctx.user.id
+        var due = now_unix()
+        if bot.is_live { due += 30 }
+        let created = expect(queue.schedule(key, "Check your open tickets", due), "schedule")
+        var status = "already queued"
+        if created { status = "queued" }
+        let sent = expect(ctx.reply_ephemeral(status), "reply")
+        print(status)
+    })
+    bot.command("inbox", "Collect a due reminder", fn(ctx) {
+        let now = now_unix()
+        if let Some(task) = expect(queue.claim(now, now + 30), "claim") {
+            if task.key == unwrap_or(ctx.guild_id, "") + "-" + ctx.user.id {
+                if let Ok(sent) = ctx.reply_ephemeral(task.payload) {
+                    print(expect(queue.complete(task), "complete"))
+                    return
+                }
+            }
+            let retry = expect(queue.retry(task, now + 5), "retry")
+        }
+        let empty = ctx.reply_ephemeral("No reminders due")
+    })
+    let result = serve(bot, argv, ["INTERACTION_CMD|1|a|remind|11|44|Owner|", "INTERACTION_CMD|2|b|remind|11|44|Owner|", "INTERACTION_CMD|3|c|inbox|11|44|Owner|"])
+    expect(bot.shutdown(), "shutdown")
+    expect(db.close(), "close database")
+    print(expect(result, "dispatch"))
+}

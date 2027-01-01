@@ -1,0 +1,32 @@
+import std.env.args
+import botkit.session.connect
+import botkit.session.serve
+import discord.builders.CommandSpec
+
+fn main() {
+    let argv = args()
+    if argv.len() < 2 { return }
+    let bot = connect(argv)
+    let mute = CommandSpec.new("quiet", "Apply a one minute timeout")
+    mute.user("member", "Member to time out", true)
+    bot.command_with_spec(mute, fn(ctx) {
+        let target = unwrap_or(ctx.option("member"), "")
+        let guild = unwrap_or(ctx.guild_id, "")
+        if !ctx.can_timeout || target == ctx.user.id || target.is_empty() || guild.is_empty() {
+            let denied = expect(ctx.reply_ephemeral("Not allowed"), "deny")
+            print("denied")
+            return
+        }
+        if let Ok(ack) = ctx.defer(true) {
+            if let Ok(n) = bot.timeout(guild, target, 60, f"Requested by {ctx.user.id}") {
+                let sent = ctx.edit_reply("Timeout applied")
+                print("muted")
+            } else {
+                let failed = ctx.edit_reply("Check role hierarchy and permissions")
+            }
+        }
+    })
+    let result = serve(bot, argv, ["INTERACTION_CMD|1|a|quiet|11|44|Tester|member=55", "INTERACTION_CMD|2|b|quiet|11|44|Tester|member=55|false|false|true|false"])
+    expect(bot.shutdown(), "close")
+    print(expect(result, "dispatch"))
+}
