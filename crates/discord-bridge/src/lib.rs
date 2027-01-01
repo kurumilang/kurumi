@@ -430,6 +430,28 @@ fn dispatch(
                 }
             }
         }
+        "discord_resource" => {
+            let client = discord_client(handle)?;
+            match &client.backend {
+                TransportBackend::Live(live) => live.resource(arg_str).map(BridgeOutput::Bytes),
+                TransportBackend::Mock { .. } => {
+                    Err("resource reads require a Discord REST transport".into())
+                }
+            }
+        }
+        "discord_role_change" => {
+            let client = discord_client(handle)?;
+            let change = live::role_change(arg_str)?;
+            match &client.backend {
+                TransportBackend::Live(live) => live.change_role(&change)?,
+                TransportBackend::Mock { .. } => client
+                    .queue
+                    .lock()?
+                    .sent_messages
+                    .push(format!("ROLE:{arg_str}")),
+            }
+            Ok(BridgeOutput::Int(1))
+        }
         "discord_send_message_rich" => {
             let client = discord_client(handle)?;
             match &client.backend {
@@ -442,6 +464,7 @@ fn dispatch(
                 TransportBackend::Mock { .. } => {
                     let v: serde_json::Value = serde_json::from_str(arg_str)
                         .map_err(|e| format!("invalid message JSON: {e}"))?;
+                    live::attachments(&v)?;
                     live::message_components(&v)?;
                     let mut st = client.queue.lock()?;
                     let id = format!("mock-msg-{}", st.sent_messages.len() + 1);

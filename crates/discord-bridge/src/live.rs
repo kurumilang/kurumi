@@ -497,6 +497,77 @@ impl LiveTransport {
         Ok(1)
     }
 
+    pub fn resource(&self, request: &str) -> Result<Vec<u8>, String> {
+        let mut fields = request.split('|');
+        let (Some(kind), Some(first), Some(second), None) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            return Err("expected resource and two identifiers".into());
+        };
+        self.runtime.block_on(async {
+            // All paths are fixed by Twilight. Only typed snowflakes reach the request builder.
+            macro_rules! read {
+                ($request:expr) => {
+                    $request
+                        .await
+                        .map_err(|_| format!("Discord {kind} request failed"))?
+                        .bytes()
+                        .await
+                        .map_err(|_| "invalid Discord response")?
+                };
+            }
+            let bytes = match kind {
+                "guild" => read!(self.http.guild(parse_snowflake(first, "guild")?)),
+                "channel" => read!(self.http.channel(parse_snowflake(first, "channel")?)),
+                "roles" => read!(self.http.roles(parse_snowflake(first, "guild")?)),
+                "member" => read!(self.http.guild_member(
+                    parse_snowflake(first, "guild")?,
+                    parse_snowflake(second, "user")?
+                )),
+                "message" => read!(self.http.message(
+                    parse_snowflake(first, "channel")?,
+                    parse_snowflake(second, "message")?
+                )),
+                _ => return Err("unknown Discord resource".into()),
+            };
+            if bytes.len() > 4 * 1024 * 1024 {
+                return Err("Discord resource exceeds 4 MiB".into());
+            }
+            let value: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|_| "invalid Discord JSON")?;
+            if (kind == "roles" && !value.is_array()) || (kind != "roles" && !value.is_object()) {
+                return Err("unexpected Discord resource shape".into());
+            }
+            Ok(bytes.to_vec())
+        })
+    }
+
+    pub fn change_role(&self, change: &RoleChange) -> Result<(), String> {
+        self.runtime.block_on(async {
+            let RoleChange {
+                guild,
+                user,
+                role,
+                add,
+                reason,
+            } = change;
+            let result = if *add {
+                self.http
+                    .add_guild_member_role(*guild, *user, *role)
+                    .reason(reason)
+                    .await
+            } else {
+                self.http
+                    .remove_guild_member_role(*guild, *user, *role)
+                    .reason(reason)
+                    .await
+            };
+            result
+                .map(|_| ())
+                .map_err(|_| "Discord role change failed".into())
+        })
+    }
+
     pub fn send_message_rich(&self, payload_json: &str) -> Result<String, String> {
         let v: serde_json::Value =
             serde_json::from_str(payload_json).map_err(|e| format!("invalid message JSON: {e}"))?;
@@ -508,6 +579,7 @@ impl LiveTransport {
             .get("content")
             .and_then(|s| s.as_str())
             .map(ToString::to_string);
+        let files = attachments(&v)?;
         let embeds = parse_embeds(&v);
         let components = message_components(&v)?;
         // Safe default: empty AllowedMentions prevents accidental @everyone/@here/role pings.
@@ -523,6 +595,9 @@ impl LiveTransport {
             }
             if let Some(ref c) = content {
                 req = req.content(c);
+            }
+            if !files.is_empty() {
+                req = req.attachments(&files);
             }
             if !embeds.is_empty() {
                 req = req.embeds(&embeds);
@@ -633,6 +708,67 @@ fn parse_snowflake<T>(raw: &str, field: &str) -> Result<Id<T>, String> {
         .parse()
         .map_err(|_| format!("invalid Discord snowflake for {field}"))?;
     Id::new_checked(parsed).ok_or_else(|| format!("Discord snowflake {field} must be non-zero"))
+}
+
+pub struct RoleChange {
+    guild: Id<GuildMarker>,
+    user: Id<UserMarker>,
+    role: Id<twilight_model::id::marker::RoleMarker>,
+    add: bool,
+    reason: String,
+}
+
+pub fn role_change(payload: &str) -> Result<RoleChange, String> {
+    let v: serde_json::Value = serde_json::from_str(payload).map_err(|_| "invalid role JSON")?;
+    let field = |k: &str| v[k].as_str().unwrap_or("");
+    let reason = field("reason");
+    if reason.trim().is_empty() || reason.len() > 512 || reason.chars().any(char::is_control) {
+        return Err("invalid audit reason".into());
+    }
+    let guild = parse_snowflake(field("guild"), "guild")?;
+    let role = parse_snowflake(field("role"), "role")?;
+    if guild.get() == role.get() {
+        return Err("cannot assign the everyone role".into());
+    }
+    Ok(RoleChange {
+        guild,
+        user: parse_snowflake(field("user"), "user")?,
+        role,
+        add: v["add"].as_bool().ok_or("missing role action")?,
+        reason: reason.into(),
+    })
+}
+
+pub fn attachments(
+    v: &serde_json::Value,
+) -> Result<Vec<twilight_model::http::attachment::Attachment>, String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let Some(file) = v.get("attachment") else {
+        return Ok(vec![]);
+    };
+    let name = file["filename"].as_str().unwrap_or("");
+    if name.is_empty()
+        || name.len() > 128
+        || name.starts_with('.')
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    {
+        return Err("invalid attachment filename".into());
+    }
+    let encoded = file["base64"].as_str().ok_or("missing attachment data")?;
+    if encoded.len() > 1_398_104 {
+        return Err("attachment exceeds 1 MiB".into());
+    }
+    let data = STANDARD
+        .decode(encoded)
+        .map_err(|_| "invalid attachment data")?;
+    if data.is_empty() || data.len() > 1024 * 1024 {
+        return Err("expected 1 byte to 1 MiB".into());
+    }
+    Ok(vec![
+        twilight_model::http::attachment::Attachment::from_bytes(name.to_owned(), data, 0),
+    ])
 }
 
 fn parse_embeds(v: &serde_json::Value) -> Vec<Embed> {
@@ -1178,12 +1314,13 @@ fn forward_twilight_event(queue: &BoundedEventQueue, event: Event) {
                     let kick = can_moderate(member, app, Permissions::KICK_MEMBERS);
                     let ban = can_moderate(member, app, Permissions::BAN_MEMBERS);
                     let timeout = can_moderate(member, app, Permissions::MODERATE_MEMBERS);
+                    let roles = can_moderate(member, app, Permissions::MANAGE_ROLES);
                     let bulk = can_moderate(member, app, Permissions::MANAGE_MESSAGES);
                     let mut pairs = Vec::new();
                     encode_options(&cmd.options, &mut pairs);
                     let opts = pairs.join(";");
                     let rec = format!(
-                        "{tag}|{id_str}|{token}|{}|{guild_id}|{user_id}|{username}|{opts}|{kick}|{ban}|{timeout}|{bulk}",
+                        "{tag}|{id_str}|{token}|{}|{guild_id}|{user_id}|{username}|{opts}|{kick}|{ban}|{timeout}|{bulk}|{roles}",
                         encode_wire_field(&cmd.name)
                     );
                     let _ = queue.push_interaction(&id_str, rec);
@@ -1447,6 +1584,7 @@ mod command_tests {
     }
 
     struct CaptureServer {
+        routes: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
         bodies: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
         stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
         thread: Option<std::thread::JoinHandle<()>>,
@@ -1466,6 +1604,8 @@ mod command_tests {
             let port = listener.local_addr().unwrap().port();
             let bodies = Arc::new(Mutex::new(Vec::new()));
             let stop = Arc::new(AtomicBool::new(false));
+            let routes = Arc::new(Mutex::new(Vec::new()));
+            let requests = routes.clone();
             let thread_bodies = Arc::clone(&bodies);
             let thread_stop = Arc::clone(&stop);
             let thread = std::thread::spawn(move || {
@@ -1518,13 +1658,31 @@ mod command_tests {
                         }
                     }
                     thread_bodies.lock().unwrap().push(body.unwrap_or_default());
-                    let _ = stream.write_all(
-                        b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
+                    let route = String::from_utf8_lossy(&buf)
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned();
+                    let response = if route.contains("/roles HTTP") {
+                        "[]"
+                    } else if route.starts_with("POST ") && route.contains("/channels/22/messages ")
+                    {
+                        r#"{"id":"33","channel_id":"22","author":{"id":"44","username":"test","bot":false,"discriminator":"0001","avatar":null},"content":"","components":[],"timestamp":"2026-01-01T00:00:00.000000+00:00","tts":false,"mention_everyone":false,"mentions":[],"mention_roles":[],"attachments":[],"embeds":[],"pinned":false,"type":0}"#
+                    } else {
+                        "{}"
+                    };
+                    requests.lock().unwrap().push(route);
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                        response.len(),
+                        response
                     );
                     let _ = stream.flush();
                 }
             });
             Self {
+                routes,
                 bodies,
                 stop,
                 thread: Some(thread),
@@ -1657,6 +1815,54 @@ mod command_tests {
             Some(&serde_json::Value::Null)
         );
         assert_eq!(bodies[3]["messages"], serde_json::json!(["123", "456"]));
+    }
+
+    #[test]
+    fn typed_discord_routes_and_multipart_upload() {
+        let server = CaptureServer::start(8);
+        let live = test_transport(&server);
+        assert!(live.resource("member|11|../../token").is_err());
+        for request in [
+            "guild|11|",
+            "channel|22|",
+            "roles|11|",
+            "member|11|44",
+            "message|22|33",
+        ] {
+            live.resource(request).unwrap();
+        }
+        for add in [true, false] {
+            let change=role_change(&serde_json::json!({"guild":"11","user":"44","role":"55","reason":"approved","add":add}).to_string()).unwrap();
+            live.change_role(&change).unwrap();
+        }
+        assert_eq!(
+            live.send_message_rich(
+                r#"{"channel_id":"22","attachment":{"filename":"notes.txt","base64":"aGVsbG8="}}"#
+            )
+            .unwrap(),
+            "33"
+        );
+        let routes = server.routes.lock().unwrap();
+        for (route, expected) in routes.iter().zip([
+            "GET /guilds/11",
+            "GET /channels/22",
+            "GET /guilds/11/roles",
+            "GET /guilds/11/members/44",
+            "GET /channels/22/messages/33",
+            "PUT /guilds/11/members/44/roles/55",
+            "DELETE /guilds/11/members/44/roles/55",
+            "POST /channels/22/messages",
+        ]) {
+            assert_eq!(
+                route.replace("/api/v10", ""),
+                format!("{expected} HTTP/1.1")
+            );
+        }
+        let bodies = server.bodies.lock().unwrap();
+        let upload = &bodies[7];
+        for field in ["files[0]", "notes.txt", "hello", "allowed_mentions"] {
+            assert!(upload.contains(field), "{upload}");
+        }
     }
 
     #[test]

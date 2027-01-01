@@ -17,6 +17,7 @@ import std.bridge.call_int
 import std.bridge.call_str
 import std.bridge.close
 import std.bridge.open
+import std.encoding.base64_encode
 import std.env.get as env_get
 import std.json.escape as json_quote
 
@@ -40,6 +41,8 @@ pub struct Client {
     pub lib: int,
     pub handle: int,
     pub is_live: bool,
+    pub command_guards: List<fn(CommandContext) -> bool>,
+    pub change_handlers: List<fn(str, str, str, str)>,
     pub gateway_handlers: List<fn(str, str)>,
     pub ready_handlers: List<fn(ReadyContext)>,
     pub message_handlers: List<fn(MessageContext)>,
@@ -60,6 +63,8 @@ impl Client {
                 return Err(e)
             }
         }
+        let guards: List<fn(CommandContext) -> bool> = []
+        let changes: List<fn(str, str, str, str)> = []
         let gateway: List<fn(str, str)> = []
         let r: List<fn(ReadyContext)> = []
         let m: List<fn(MessageContext)> = []
@@ -72,6 +77,8 @@ impl Client {
             lib: lib,
             handle: handle,
             is_live: false,
+            command_guards: guards,
+            change_handlers: changes,
             gateway_handlers: gateway,
             ready_handlers: r,
             message_handlers: m,
@@ -93,6 +100,8 @@ impl Client {
                 return Err(e)
             }
         }
+        let guards: List<fn(CommandContext) -> bool> = []
+        let changes: List<fn(str, str, str, str)> = []
         let gateway: List<fn(str, str)> = []
         let r: List<fn(ReadyContext)> = []
         let m: List<fn(MessageContext)> = []
@@ -105,6 +114,8 @@ impl Client {
             lib: lib,
             handle: handle,
             is_live: true,
+            command_guards: guards,
+            change_handlers: changes,
             gateway_handlers: gateway,
             ready_handlers: r,
             message_handlers: m,
@@ -114,6 +125,51 @@ impl Client {
             component_handlers: comp,
             registered_specs: specs
         ))
+    }
+
+    pub fn before_command(self, guard: fn(CommandContext) -> bool) {
+        self.command_guards.push(guard)
+    }
+
+    pub fn on_message_change(self, handler: fn(str, str, str, str)) {
+        self.change_handlers.push(handler)
+    }
+
+    pub fn guild_json(self, guild: str) -> Result<str, IoError> {
+        return call_str(self.lib, "discord_resource", self.handle, 0, f"guild|{guild}|")
+    }
+
+    pub fn channel_json(self, channel: str) -> Result<str, IoError> {
+        return call_str(self.lib, "discord_resource", self.handle, 0, f"channel|{channel}|")
+    }
+
+    pub fn member_json(self, guild: str, user: str) -> Result<str, IoError> {
+        return call_str(self.lib, "discord_resource", self.handle, 0, f"member|{guild}|{user}")
+    }
+
+    pub fn roles_json(self, guild: str) -> Result<str, IoError> {
+        return call_str(self.lib, "discord_resource", self.handle, 0, f"roles|{guild}|")
+    }
+
+    pub fn message_json(self, channel: str, message: str) -> Result<str, IoError> {
+        return call_str(self.lib, "discord_resource", self.handle, 0, f"message|{channel}|{message}")
+    }
+
+    pub fn set_member_role(self, guild: str, user: str, role: str, add: bool, reason: str) -> Result<int, IoError> {
+        let g = json_quote(guild)
+        let u = json_quote(user)
+        let r = json_quote(role)
+        let why = json_quote(reason)
+        let payload = f"{{\"guild\":{g},\"user\":{u},\"role\":{r},\"add\":{add},\"reason\":{why}}}"
+        return call_int(self.lib, "discord_role_change", self.handle, 0, payload)
+    }
+
+    pub fn send_file(self, channel: str, filename: str, data: Bytes) -> Result<str, IoError> {
+        let ch = json_quote(channel)
+        let name = json_quote(filename)
+        let encoded = json_quote(base64_encode(data))
+        let payload = f"{{\"channel_id\":{ch},\"attachment\":{{\"filename\":{name},\"base64\":{encoded}}}}}"
+        return call_str(self.lib, "discord_send_message_rich", self.handle, 0, payload)
     }
 
     pub fn on_gateway(self, handler: fn(str, str)) {
@@ -258,6 +314,12 @@ impl Client {
             }
             return Ok(true)
         }
+        if (tag == "MESSAGE_UPDATE" || tag == "MESSAGE_DELETE") && parts.len() >= 3 {
+            var text = ""
+            if parts.len() >= 4 { text = decode_wire(parts[3]) }
+            for handler in self.change_handlers { handler(tag, parts[1], parts[2], text) }
+            return Ok(true)
+        }
         if tag == "MESSAGE_CREATE" && parts.len() >= 5 {
             let ctx = MessageContext(
                 lib: self.lib,
@@ -312,8 +374,12 @@ impl Client {
                     can_kick: parts.len() >= 9 && parts[8] == "true",
                     can_ban: parts.len() >= 10 && parts[9] == "true",
                     can_timeout: parts.len() >= 11 && parts[10] == "true",
-                    can_bulk_delete: parts.len() >= 12 && parts[11] == "true"
+                    can_bulk_delete: parts.len() >= 12 && parts[11] == "true",
+                    can_manage_roles: parts.len() >= 13 && parts[12] == "true"
                 )
+                for guard in self.command_guards {
+                    if !guard(ctx) { return Ok(true) }
+                }
                 handler(ctx)
             }
             return Ok(true)

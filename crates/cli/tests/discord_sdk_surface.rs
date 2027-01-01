@@ -628,3 +628,38 @@ fn main() {
     assert!(recovered.status.success(), "{recovered:?}");
     assert_eq!(recovered.stdout, b"2\ntrue\n");
 }
+
+#[test]
+fn guards_role_changes_and_message_callbacks() {
+    let (app, bridge) = sdk_project("resources");
+    let code=r#"import discord.client.Client
+fn main() {
+    let bot = expect(Client.connect_mock("BRIDGE"), "open")
+    bot.before_command(fn(ctx) { return ctx.can_manage_roles })
+    bot.command("role", "Grant role", fn(ctx) {
+        print(expect(bot.set_member_role("11", "12", "13", true, "granted"), "role"))
+    })
+    bot.on_message_change(fn(tag, channel, id, text) { print(f"{tag}:{channel}:{id}:{text}") })
+    let a = expect(bot.inject_mock("INTERACTION_CMD|1|tok|role|11|12|user|"), "deny")
+    let b = expect(bot.inject_mock("INTERACTION_CMD|2|tok|role|11|12|user||false|false|false|false|true"), "allow")
+    let c = expect(bot.inject_mock("MESSAGE_UPDATE|22|33|test%7Cvalue"), "edit")
+    let d = expect(bot.inject_mock("MESSAGE_DELETE|22|33"), "delete")
+    print(expect(bot.start_for(4), "dispatch"))
+    if let Err(e) = bot.set_member_role("11", "12", "11", true, "invalid") { print("everyone rejected") }
+    if let Err(e) = bot.send_file("22", "../data", "x".to_bytes()) { print("invalid filename") }
+    print(expect(bot.send_file("22", "file.txt", "hello".to_bytes()), "file"))
+    expect(bot.shutdown(), "shutdown")
+}
+"#.replace("BRIDGE",bridge.to_str().unwrap());
+    fs::write(app.join("src/main.krm"), code).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_kurumi"))
+        .current_dir(&app)
+        .args(["run", "src/main.krm"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "1\nMESSAGE_UPDATE:22:33:test|value\nMESSAGE_DELETE:22:33:\n4\neveryone rejected\ninvalid filename\nmock-msg-2\n"
+    );
+}

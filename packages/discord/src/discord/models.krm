@@ -208,6 +208,7 @@ pub struct CommandContext {
     pub can_ban: bool,
     pub can_timeout: bool,
     pub can_bulk_delete: bool,
+    pub can_manage_roles: bool,
 }
 
 impl CommandContext {
