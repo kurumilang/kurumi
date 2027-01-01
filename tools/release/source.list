@@ -95,6 +95,7 @@ crates/sqlite-bridge/src/lib.rs
 crates/sqlite-bridge/tests/review_regressions.rs
 docs/ABI.md
 docs/AI.md
+docs/ALPHA-2-CANDIDATE.md
 docs/ARCHITECTURE.md
 docs/DEPENDENCIES.md
 docs/GRAMMAR.ebnf
@@ -135,6 +136,7 @@ examples/discord/minimal/src/main.krm
 examples/discord/moderation/kurumi.lock
 examples/discord/moderation/kurumi.toml
 examples/discord/moderation/src/main.krm
+examples/discord/preflight.py
 examples/discord/scheduled/kurumi.lock
 examples/discord/scheduled/kurumi.toml
 examples/discord/scheduled/src/main.krm
