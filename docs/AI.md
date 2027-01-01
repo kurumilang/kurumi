@@ -4,14 +4,22 @@ These instructions target a development checkout with `kurumi mcp`. Older binari
 
 ## Local tools
 
-Start `kurumi mcp` over stdio. The server supports MCP 2025-06-18. It accepts one JSON-RPC message per line. No authentication, network transport, shell, project file access or execution tools are provided. Send source text, never secrets. Frames are limited to 256 KiB and source buffers to 64 KiB. Overlong lines close the connection. Results are bounded.
+Start `kurumi mcp` over stdio. The server supports MCP 2025-06-18. It accepts one JSON-RPC message per line. By default the server has no project file access or execution tools. Keep the stdio channel private. Send source text, never secrets. Frames are limited to 256 KiB and source buffers to 64 KiB. Overlong lines close the connection. Results are bounded.
 
 - `check` takes `source` and returns a success flag and error count.
 - `diagnostics` takes `source` and returns up to 64 reports with zero-based byte offsets.
 - `symbols` takes `source` and returns up to 128 declarations with UTF-16 positions.
 - `documentation` takes a literal `query` and returns up to 32 matching declarations from [api.json](api.json). Search by module, type or method.
 
-Checks accept one entry buffer and embedded standard imports. Use `kurumi check --format=json src/main.krm` locally for projects with other files or packages. The index includes public declarations from shipped Kurumi sources. Consult [standard modules](STANDARD-MODULES.md) for compiler built-ins.
+Buffer checks accept one entry buffer and embedded standard imports. Use `kurumi check --format=json src/main.krm` locally for projects with other files or packages. The index includes public declarations from shipped Kurumi sources. Consult [standard modules](STANDARD-MODULES.md) for compiler built-ins.
+
+## Optional workspace tools
+
+Use `kurumi mcp --workspace /absolute/project` to enable local project inspection. Append the same two arguments to the client commands below. The operator selects one root. The server reads kurumi.toml and visible Kurumi sources in src and tests. Use ASCII filenames with letters, numbers, dots, underscores or hyphens. Links are rejected. Limits are 12 directory levels, 512 entries, 64 KiB per file and 2 MiB of source in total.
+
+Call `workspace`, `modules`, `dependencies`, `workspace_symbols`, `tests` or `templates` with an empty object. `project_check` and `project_diagnostics` check the manifest entry with local and embedded imports. External packages are never fetched or opened. Use the local CLI for full package builds. `format` accepts an exact path from modules, for example `{"path":"src/main.krm"}`, and returns a preview without writing. Read results from `structuredContent.data`. Tool errors include a code such as `PATH_DENIED` or `WORKSPACE_INVALID`.
+
+Only for a reviewed, trusted standalone test, append `--allow-test tests/math_test.krm`. This exposes `run_test` for that exact path and startup content. Imports are rejected. The test must exit successfully within ten seconds. The Linux runner requires bubblewrap, user namespaces, timeout and prlimit. It mounts the system toolchain and compiler read-only, uses private temporary storage, clears the environment and isolates the network. It reports exit status without output. There is no fallback to host execution. A failed test or sandbox setup returns `TEST_OR_SANDBOX_FAILED`.
 
 ## Client setup
 

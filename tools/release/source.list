@@ -18,6 +18,7 @@ crates/cli/src/manifest/snapshot.rs
 crates/cli/src/mcp.rs
 crates/cli/src/repl.rs
 crates/cli/src/sources.rs
+crates/cli/src/sources/workspace.rs
 crates/cli/src/staging.rs
 crates/cli/tests/cli.rs
 crates/cli/tests/data_clients.rs
