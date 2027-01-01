@@ -50,6 +50,7 @@ pub struct Client {
     pub command_handlers: Map<str, fn(CommandContext)>,
     pub modal_handlers: Map<str, fn(ModalContext)>,
     pub component_handlers: Map<str, fn(ComponentContext)>,
+    pub component_prefixes: Map<str, fn(ComponentContext)>,
     pub registered_specs: List<str>,
 }
 
@@ -72,6 +73,7 @@ impl Client {
         let auto: Map<str, fn(AutocompleteContext)> = Map()
         let modals: Map<str, fn(ModalContext)> = Map()
         let comp: Map<str, fn(ComponentContext)> = Map()
+        let prefixes: Map<str, fn(ComponentContext)> = Map()
         let specs: List<str> = []
         return Ok(Client(
             lib: lib,
@@ -86,6 +88,7 @@ impl Client {
             command_handlers: c,
             modal_handlers: modals,
             component_handlers: comp,
+            component_prefixes: prefixes,
             registered_specs: specs
         ))
     }
@@ -109,6 +112,7 @@ impl Client {
         let auto: Map<str, fn(AutocompleteContext)> = Map()
         let modals: Map<str, fn(ModalContext)> = Map()
         let comp: Map<str, fn(ComponentContext)> = Map()
+        let prefixes: Map<str, fn(ComponentContext)> = Map()
         let specs: List<str> = []
         return Ok(Client(
             lib: lib,
@@ -123,6 +127,7 @@ impl Client {
             command_handlers: c,
             modal_handlers: modals,
             component_handlers: comp,
+            component_prefixes: prefixes,
             registered_specs: specs
         ))
     }
@@ -216,6 +221,23 @@ impl Client {
 
     pub fn on_component(self, custom_id: str, handler: fn(ComponentContext)) {
         self.component_handlers.insert(custom_id, handler)
+    }
+
+    // Dynamic IDs share a route. Never treat a matching prefix as authorization.
+    pub fn on_component_prefix(self, prefix: str, handler: fn(ComponentContext)) -> bool {
+        if prefix.is_empty() { return false }
+        self.component_prefixes.insert(prefix, handler)
+        return true
+    }
+
+    fn component_route(self, id: str) -> Option<fn(ComponentContext)> {
+        if let Some(exact) = self.component_handlers.get(id) { return Some(exact) }
+        var best = ""
+        for prefix in self.component_prefixes.keys() {
+            if prefix.len() > best.len() && id.starts_with(prefix) { best = prefix }
+        }
+        if best.is_empty() { return None }
+        return self.component_prefixes.get(best)
     }
 
     pub fn sync_guild_commands(self, guild_id: str) -> Result<int, IoError> {
@@ -403,7 +425,7 @@ impl Client {
         }
         if tag == "INTERACTION_COMP" && parts.len() >= 7 {
             let cid = decode_wire(parts[3])
-            if let Some(handler) = self.component_handlers.get(cid) {
+            if let Some(handler) = self.component_route(cid) {
                 var values: List<str> = []
                 if parts.len() >= 8 && !parts[7].is_empty() {
                     for value in parts[7].split(";") {

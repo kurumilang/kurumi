@@ -492,6 +492,12 @@ Use `guild_json(guild)`, `channel_json(channel)`, `member_json(guild, user)`, `r
 
 `bot.send_file(channel, "notes.txt", "hello".to_bytes())` uploads one file and returns a message ID. Use 1 byte to 1 MiB and a simple ASCII filename containing letters, digits, dots, underscores or hyphens. A leading dot is rejected. Uploads disable implicit mentions. See the [Discord role API](https://docs.discord.com/developers/resources/guild#add-guild-member-role) and [interaction lifecycle](https://docs.discord.com/developers/interactions/receiving-and-responding).
 
+## Dynamic component IDs
+
+Use `client.on_component_prefix("confirm-", handler)` once when a button ID includes an interaction or record ID. The method returns false for an empty prefix. Registering the same prefix again replaces the handler. Exact `on_component` matches take priority, then the longest matching prefix wins. The handler receives the complete decoded ID.
+
+A route does not grant access. Check the user ID and expiry with `StatefulComponentStore.authorize_and_get` before performing an action. Sweep expired sessions before registration. The [stateful bot](https://github.com/kurumilang/kurumi/tree/main/examples/discord/stateful) uses one shared handler for all confirmations, so expired sessions do not leave behind individual closures.
+
 ## Source API
 
 data.client  pub struct Postgres
@@ -576,6 +582,7 @@ discord.client.Client  pub fn on_autocomplete(self, name: str, handler: fn(Autoc
 discord.client.Client  pub fn on_modal(self, custom_id: str, handler: fn(ModalContext))
 discord.client.Client  pub fn send_v2(self, channel_id: str, message: ComponentsV2) -> Result<str, IoError>
 discord.client.Client  pub fn on_component(self, custom_id: str, handler: fn(ComponentContext))
+discord.client.Client  pub fn on_component_prefix(self, prefix: str, handler: fn(ComponentContext)) -> bool
 discord.client.Client  pub fn sync_guild_commands(self, guild_id: str) -> Result<int, IoError>
 discord.client.Client  pub fn send_embed_button( self, channel_id: str, embed: EmbedBuilder, button: ButtonBuilder ) -> Result<str, IoError>
 discord.client.Client  pub fn moderate( self, action: str, guild_id: str, target_id: str, reason: str ) -> Result<int, IoError>

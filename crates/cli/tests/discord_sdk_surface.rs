@@ -717,3 +717,50 @@ fn standalone_discord_bots_run_offline() {
         }
     }
 }
+
+#[test]
+fn dynamic_components_share_handlers_and_exact_matches_win() {
+    let (app, bridge) = sdk_project("component-routes");
+    let code = r#"import discord.client.Client
+import discord.builders.StatefulComponentStore
+
+fn main() {
+    let bot = expect(Client.connect_mock("BRIDGE"), "open")
+    let store = StatefulComponentStore.new(4)
+    print(bot.on_component_prefix("", fn(click) { print("unexpected") }))
+    print(bot.on_component_prefix("item-", fn(click) { print("fallback") }))
+    print(bot.on_component_prefix("item-edit-", fn(click) {
+        print(unwrap_or(store.authorize_and_get(click.custom_id, click.user.id, 10), "denied"))
+    }))
+    bot.on_component("item-edit-fixed", fn(click) { print("exact") })
+    let added = store.register("item-edit-5", "44", "owner", 11)
+    let a = expect(bot.inject_mock("INTERACTION_COMP|1|a|item-edit-fixed|11|44|User"), "exact")
+    let b = expect(bot.inject_mock("INTERACTION_COMP|2|b|item-edit-5|11|55|Other"), "other")
+    let c = expect(bot.inject_mock("INTERACTION_COMP|3|c|item-edit-5|11|44|User"), "owner")
+    let d = expect(bot.inject_mock("INTERACTION_COMP|4|d|item-read-6|11|44|User"), "fallback")
+    print(expect(bot.start_for(4), "dispatch"))
+    print(store.sweep_expired(12))
+    for i in 0..16 {
+        let key = f"item-edit-{i}"
+        let ok = store.register(key, "44", "edit", 20)
+        let removed = store.sweep_expired(21)
+    }
+    print(store.sessions.len())
+    print(bot.component_handlers.len())
+    print(bot.component_prefixes.len())
+    expect(bot.shutdown(), "shutdown")
+}
+"#
+    .replace("BRIDGE", bridge.to_str().unwrap());
+    fs::write(app.join("src/main.krm"), code).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_kurumi"))
+        .current_dir(&app)
+        .args(["run", "src/main.krm"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        b"false\ntrue\ntrue\nexact\ndenied\nowner\nfallback\n4\n1\n0\n1\n2\n"
+    );
+}

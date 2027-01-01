@@ -195,3 +195,9 @@ Register `bot.before_command(fn(ctx) { return ctx.can_manage_roles })` to limit 
 Use `guild_json(guild)`, `channel_json(channel)`, `member_json(guild, user)`, `roles_json(guild)` and `message_json(channel, message)` on a live client. IDs are strings. These synchronous calls return JSON in a Result and refuse responses over 4 MiB. The simulator returns an error for REST reads. Defer before slow work. Check the actor, target and guild before `set_member_role(guild, user, role, add, reason)`. Discord enforces role hierarchy. Use a nonempty audit reason.
 
 `bot.send_file(channel, "notes.txt", "hello".to_bytes())` uploads one file and returns a message ID. Use 1 byte to 1 MiB and a simple ASCII filename containing letters, digits, dots, underscores or hyphens. A leading dot is rejected. Uploads disable implicit mentions. See the [Discord role API](https://docs.discord.com/developers/resources/guild#add-guild-member-role) and [interaction lifecycle](https://docs.discord.com/developers/interactions/receiving-and-responding).
+
+## Dynamic component IDs
+
+Use `client.on_component_prefix("confirm-", handler)` once when a button ID includes an interaction or record ID. The method returns false for an empty prefix. Registering the same prefix again replaces the handler. Exact `on_component` matches take priority, then the longest matching prefix wins. The handler receives the complete decoded ID.
+
+A route does not grant access. Check the user ID and expiry with `StatefulComponentStore.authorize_and_get` before performing an action. Sweep expired sessions before registration. The [stateful bot](https://github.com/kurumilang/kurumi/tree/main/examples/discord/stateful) uses one shared handler for all confirmations, so expired sessions do not leave behind individual closures.

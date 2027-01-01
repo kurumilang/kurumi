@@ -11,7 +11,7 @@ sha256 = "6cabda0c4d3017af48ce9a83f8eff775f21a45558fd19c6ea03cfc606f5cf271"
 name = "discord"
 version = "0.1.0-alpha.1"
 path = "path+../../../packages/discord"
-sha256 = "90134178c8808bb9b56a91269711aca12f7b6aba55ef23ee75be734c1688e05c"
+sha256 = "419e8d71abacdfb5a26c6cf75c74877ec028e15da728d459143738073013eebe"
 native_abi = 1
 native_library = "kurumi_discord_bridge"
 
