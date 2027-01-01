@@ -1,0 +1,18 @@
+import std.env.args
+import http.websocket.WebSocketClient
+
+fn main() {
+    let argv = args()
+    let driver = expect(WebSocketClient.open(argv[1]), "driver")
+    let server = expect(driver.listen(0), "listen")
+    print(server.port)
+    expect(flush(), "port")
+    let peer = expect(server.accept(10000), "accept")
+    for i in 0..100 {
+        let text = expect(peer.receive_text(), "read")
+        let sent = expect(peer.send_text(text), "write")
+    }
+    let closed = peer.close()
+    expect(server.close(), "listener")
+    expect(driver.close(), "driver")
+}
