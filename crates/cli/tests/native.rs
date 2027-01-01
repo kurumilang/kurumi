@@ -5281,3 +5281,31 @@ fn main() {
 }
 "#,0,b"1050\noverflow\nsum overflow\n7\nok\nerror\nprocess timed out\nprocess timed out\ninvalid\n","");
 }
+
+#[test]
+fn application_options_configuration_and_json_logs() {
+    let p = Project::new("app-stdlib");
+    p.compare(
+        include_str!("../../../examples/config_cli.krm"),
+        0,
+        b"{\"level\":\"info\",\"event\":\"greeting\",\"message\":\"Hello, Kurumi\"}\n",
+        "",
+    );
+    p.compare(r#"import std.args.parse_args
+import std.config.parse_config
+import std.log.record
+fn main() {
+    let cli = expect(parse_args(["app","--debug","--x=ç=y","--empty=","a","--","--debug"]), "options")
+    print(unwrap_or(cli.options.get("debug"), ""))
+    print(unwrap_or(cli.options.get("x"), ""))
+    print(unwrap_or(cli.options.get("empty"), "missing"))
+    print(cli.positional.join(","))
+    if let Err(a) = parse_args(["app","--x","--x=2"]) { print(a) }
+    if let Err(b) = parse_args(["app","--=2"]) { print(b) }
+    let cfg = expect(parse_config(" # hello\r\n aç = a=b # data\n"), "config")
+    print(unwrap_or(cfg.get("aç"), "missing"))
+    if let Err(c) = parse_config("a=1\na=2") { print(c) }
+    if let Err(d) = parse_config("bad") { print(d) }
+    print(record("warn", "x\"", "line\nbreak"))
+}"#,0,"true\nç=y\n\na,--debug\nduplicate option --x\ninvalid option name\na=b # data\nduplicate key at line 2\nexpected key=value at line 1\n{\"level\":\"warn\",\"event\":\"x\\\"\",\"message\":\"line\\nbreak\"}\n".as_bytes(),"");
+}
