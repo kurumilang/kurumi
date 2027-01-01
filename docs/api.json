@@ -555,7 +555,7 @@
     "name": "connect_mock",
     "signature": "pub fn connect_mock(bridge_path: str) -> Result<Client, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 57
+    "line": 58
   },
   {
     "module": "discord.client",
@@ -564,7 +564,7 @@
     "name": "connect_live",
     "signature": "pub fn connect_live(bridge_path: str, intent_flags: int) -> Result<Client, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 93
+    "line": 96
   },
   {
     "module": "discord.client",
@@ -573,7 +573,7 @@
     "name": "before_command",
     "signature": "pub fn before_command(self, guard: fn(CommandContext) -> bool)",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 130
+    "line": 135
   },
   {
     "module": "discord.client",
@@ -582,7 +582,7 @@
     "name": "on_message_change",
     "signature": "pub fn on_message_change(self, handler: fn(str, str, str, str))",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 134
+    "line": 139
   },
   {
     "module": "discord.client",
@@ -591,7 +591,7 @@
     "name": "guild_json",
     "signature": "pub fn guild_json(self, guild: str) -> Result<str, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 138
+    "line": 143
   },
   {
     "module": "discord.client",
@@ -600,7 +600,7 @@
     "name": "channel_json",
     "signature": "pub fn channel_json(self, channel: str) -> Result<str, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 142
+    "line": 147
   },
   {
     "module": "discord.client",
@@ -609,7 +609,7 @@
     "name": "member_json",
     "signature": "pub fn member_json(self, guild: str, user: str) -> Result<str, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 146
+    "line": 151
   },
   {
     "module": "discord.client",
@@ -618,7 +618,7 @@
     "name": "roles_json",
     "signature": "pub fn roles_json(self, guild: str) -> Result<str, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 150
+    "line": 155
   },
   {
     "module": "discord.client",
@@ -627,7 +627,7 @@
     "name": "message_json",
     "signature": "pub fn message_json(self, channel: str, message: str) -> Result<str, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 154
+    "line": 159
   },
   {
     "module": "discord.client",
@@ -636,7 +636,7 @@
     "name": "set_member_role",
     "signature": "pub fn set_member_role(self, guild: str, user: str, role: str, add: bool, reason: str) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 158
+    "line": 163
   },
   {
     "module": "discord.client",
@@ -645,7 +645,7 @@
     "name": "send_file",
     "signature": "pub fn send_file(self, channel: str, filename: str, data: Bytes) -> Result<str, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 167
+    "line": 172
   },
   {
     "module": "discord.client",
@@ -654,7 +654,7 @@
     "name": "on_gateway",
     "signature": "pub fn on_gateway(self, handler: fn(str, str))",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 175
+    "line": 180
   },
   {
     "module": "discord.client",
@@ -663,7 +663,7 @@
     "name": "connection_state",
     "signature": "pub fn connection_state(self) -> Result<str, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 179
+    "line": 184
   },
   {
     "module": "discord.client",
@@ -672,7 +672,7 @@
     "name": "on_ready",
     "signature": "pub fn on_ready(self, handler: fn(ReadyContext))",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 183
+    "line": 188
   },
   {
     "module": "discord.client",
@@ -681,7 +681,7 @@
     "name": "on_message",
     "signature": "pub fn on_message(self, handler: fn(MessageContext))",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 187
+    "line": 192
   },
   {
     "module": "discord.client",
@@ -690,7 +690,7 @@
     "name": "command",
     "signature": "pub fn command(self, name: str, description: str, handler: fn(CommandContext))",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 191
+    "line": 196
   },
   {
     "module": "discord.client",
@@ -699,7 +699,7 @@
     "name": "command_with_spec",
     "signature": "pub fn command_with_spec(self, spec: CommandSpec, handler: fn(CommandContext))",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 197
+    "line": 202
   },
   {
     "module": "discord.client",
@@ -708,7 +708,7 @@
     "name": "on_autocomplete",
     "signature": "pub fn on_autocomplete(self, name: str, handler: fn(AutocompleteContext))",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 202
+    "line": 207
   },
   {
     "module": "discord.client",
@@ -717,7 +717,7 @@
     "name": "on_modal",
     "signature": "pub fn on_modal(self, custom_id: str, handler: fn(ModalContext))",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 206
+    "line": 211
   },
   {
     "module": "discord.client",
@@ -726,7 +726,7 @@
     "name": "send_v2",
     "signature": "pub fn send_v2(self, channel_id: str, message: ComponentsV2) -> Result<str, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 210
+    "line": 215
   },
   {
     "module": "discord.client",
@@ -735,7 +735,16 @@
     "name": "on_component",
     "signature": "pub fn on_component(self, custom_id: str, handler: fn(ComponentContext))",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 217
+    "line": 222
+  },
+  {
+    "module": "discord.client",
+    "owner": "Client",
+    "kind": "fn",
+    "name": "on_component_prefix",
+    "signature": "pub fn on_component_prefix(self, prefix: str, handler: fn(ComponentContext)) -> bool",
+    "path": "packages/discord/src/discord/client.krm",
+    "line": 227
   },
   {
     "module": "discord.client",
@@ -744,7 +753,7 @@
     "name": "sync_guild_commands",
     "signature": "pub fn sync_guild_commands(self, guild_id: str) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 221
+    "line": 243
   },
   {
     "module": "discord.client",
@@ -753,7 +762,7 @@
     "name": "send_embed_button",
     "signature": "pub fn send_embed_button( self, channel_id: str, embed: EmbedBuilder, button: ButtonBuilder ) -> Result<str, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 233
+    "line": 255
   },
   {
     "module": "discord.client",
@@ -762,7 +771,7 @@
     "name": "moderate",
     "signature": "pub fn moderate( self, action: str, guild_id: str, target_id: str, reason: str ) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 246
+    "line": 268
   },
   {
     "module": "discord.client",
@@ -771,7 +780,7 @@
     "name": "timeout",
     "signature": "pub fn timeout(self, guild_id: str, target_id: str, seconds: int, reason: str) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 261
+    "line": 283
   },
   {
     "module": "discord.client",
@@ -780,7 +789,7 @@
     "name": "bulk_delete",
     "signature": "pub fn bulk_delete(self, channel_id: str, message_ids: List<str>, reason: str) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 269
+    "line": 291
   },
   {
     "module": "discord.client",
@@ -789,7 +798,7 @@
     "name": "start_gateway",
     "signature": "pub fn start_gateway(self) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 281
+    "line": 303
   },
   {
     "module": "discord.client",
@@ -798,7 +807,7 @@
     "name": "start_mock_session",
     "signature": "pub fn start_mock_session(self, bot_name: str) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 285
+    "line": 307
   },
   {
     "module": "discord.client",
@@ -807,7 +816,7 @@
     "name": "inject_mock",
     "signature": "pub fn inject_mock(self, raw: str) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 289
+    "line": 311
   },
   {
     "module": "discord.client",
@@ -816,7 +825,7 @@
     "name": "dispatch_once",
     "signature": "pub fn dispatch_once(self, timeout_ms: int) -> Result<bool, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 293
+    "line": 315
   },
   {
     "module": "discord.client",
@@ -825,7 +834,7 @@
     "name": "start_for",
     "signature": "pub fn start_for(self, max_events: int) -> Result<int, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 440
+    "line": 462
   },
   {
     "module": "discord.client",
@@ -834,7 +843,7 @@
     "name": "queue_stats",
     "signature": "pub fn queue_stats(self) -> Result<str, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 452
+    "line": 474
   },
   {
     "module": "discord.client",
@@ -843,7 +852,7 @@
     "name": "shutdown",
     "signature": "pub fn shutdown(self) -> Result<unit, IoError>",
     "path": "packages/discord/src/discord/client.krm",
-    "line": 456
+    "line": 478
   },
   {
     "module": "discord.limits",

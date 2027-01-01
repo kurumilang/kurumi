@@ -11,6 +11,11 @@ fn main() {
     if argv.len() < 2 { return }
     let bot = connect(argv)
     let store = StatefulComponentStore.new(32)
+    let routed = bot.on_component_prefix("confirm-", fn(click) {
+        let status = unwrap_or(store.authorize_and_get(click.custom_id, click.user.id, now_unix()), "denied")
+        let done = expect(click.reply_ephemeral(status), "confirm")
+        print(status)
+    })
     bot.command("confirm", "Confirm your request", fn(ctx) {
         let id = "confirm-" + ctx.interaction_id
         let swept = store.sweep_expired(now_unix())
@@ -21,11 +26,6 @@ fn main() {
         let panel = ComponentsV2.new()
         panel.text("Confirm within a minute")
         panel.button(ButtonBuilder.primary(id, "Confirm"))
-        bot.on_component(id, fn(click) {
-            let status = unwrap_or(store.authorize_and_get(click.custom_id, click.user.id, now_unix()), "denied")
-            let done = expect(click.reply_ephemeral(status), "confirm")
-            print(status)
-        })
         let shown = expect(ctx.reply_v2(panel, false), "panel")
     })
     let result = serve(bot, argv, ["INTERACTION_CMD|1|a|confirm|11|44|Owner|", "INTERACTION_COMP|2|b|confirm-1|11|55|Other", "INTERACTION_COMP|3|c|confirm-1|11|44|Owner"])
