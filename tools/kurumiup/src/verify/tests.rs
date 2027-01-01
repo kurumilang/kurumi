@@ -395,3 +395,62 @@ fn manager_bootstrap_owns_only_its_link() {
     assert!(link.symlink_metadata().is_err());
     assert_eq!(fs::read(compiler).unwrap(), b"leave intact");
 }
+
+// Exercise the offline manifest boundary with a real ephemeral signature.
+// This adapter is test-only and does not model Sigstore certificate or log checks.
+fn sign_fixture(mut f: Fixture) -> Fixture {
+    let run = |args: &[&str]| {
+        assert!(
+            Command::new("/usr/bin/openssl")
+                .current_dir(&f.dir.0)
+                .env_clear()
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    run(&["genpkey", "-algorithm", "ED25519", "-out", "ephemeral"]);
+    run(&["pkey", "-in", "ephemeral", "-pubout", "-out", "root"]);
+    run(&[
+        "pkeyutl",
+        "-sign",
+        "-rawin",
+        "-inkey",
+        "ephemeral",
+        "-in",
+        MANIFEST,
+        "-out",
+        BUNDLE,
+    ]);
+    fs::remove_file(f.dir.0.join("ephemeral")).unwrap();
+    fs::write(&f.verifier, r#"#!/bin/sh
+exec /usr/bin/openssl pkeyutl -verify -rawin -pubin -inkey trusted_root.json -in SHA256SUMS -sigfile SHA256SUMS.sigstore.json
+"#).unwrap();
+    f.policy.cosign_sha256 = digest(&f.verifier).into();
+    f.policy.root_sha256 = digest(&f.root).into();
+    f
+}
+
+#[test]
+fn offline_signed_manifest_and_policy() {
+    let mut f = sign_fixture(Fixture::new());
+    f.run().unwrap();
+    let binary = f.dir.0.join(&release::names(VERSION)[4]);
+    fs::write(&binary, "evil").unwrap();
+    assert!(f.run().is_err());
+    fs::write(binary, "test").unwrap();
+    let signature = f.dir.0.join(BUNDLE);
+    let mut bytes = fs::read(&signature).unwrap();
+    bytes[0] ^= 1;
+    fs::write(&signature, &bytes).unwrap();
+    assert_eq!(
+        f.run().err(),
+        Some("Cosign rejected manifest or verification failed")
+    );
+    bytes[0] ^= 1;
+    fs::write(signature, bytes).unwrap();
+    f.run().unwrap();
+    f.policy.expires = policy::now().unwrap();
+    assert_eq!(f.run().err(), Some("invalid or expired verifier policy"));
+}

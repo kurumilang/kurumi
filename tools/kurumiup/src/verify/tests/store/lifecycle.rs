@@ -452,3 +452,51 @@ fn unauthorized_or_unsigned_older_package_is_never_admitted() {
     fs::remove_file(old.dir.0.join(BUNDLE)).unwrap();
     assert!(check(A, &old).is_err());
 }
+
+#[test]
+fn offline_signed_lifecycle() {
+    // Keep both public keys alive for the store's receipt callback on this test thread.
+    thread_local! {
+        static SIGNED: [Fixture; 2] = [A, B].map(|v| sign_fixture(fixture_package(v)));
+    }
+    fn signed_auth(path: &Path, v: &str) -> Check<Vec<Member>> {
+        SIGNED.with(|pair| {
+            let f = pair
+                .iter()
+                .find(|f| f.policy.version == v)
+                .ok_or("unknown fixture")?;
+            receipt(path, v, Some((&f.policy, &f.verifier, &f.root)))
+        })
+    }
+    fn signed_package(index: usize) -> VerifiedRelease {
+        SIGNED.with(|pair| {
+            let f = &pair[index];
+            verify(&f.dir.0, &f.policy.version, &f.policy, &f.verifier, &f.root).unwrap()
+        })
+    }
+    let d = Scratch::new().unwrap();
+    let bin = d.0.join("public");
+    fs::DirBuilder::new().mode(0o700).create(&bin).unwrap();
+    let s = Store::open(
+        d.0.clone(),
+        bin.clone(),
+        File::open(&d.0).unwrap(),
+        File::open(bin).unwrap(),
+        true,
+        signed_auth,
+        probe,
+    )
+    .unwrap();
+    s.change("install", A, Some(signed_package(0))).unwrap();
+    active(&d.0, A);
+    s.change("update", B, Some(signed_package(1))).unwrap();
+    active(&d.0, B);
+    assert!(s.change("update", A, Some(signed_package(0))).is_err());
+    active(&d.0, B);
+    s.change("rollback", A, None).unwrap();
+    active(&d.0, A);
+    s.change("uninstall", B, None).unwrap();
+    s.change("uninstall", A, None).unwrap();
+    assert!(!d.0.join("public/kurumi").exists());
+    assert!(s.read("list").unwrap().is_empty());
+}

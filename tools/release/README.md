@@ -142,3 +142,11 @@ python3 -B tools/release/scan.py /path/to/cargo-audit /path/to/osv-scanner /path
 ```
 
 The scanners use a fresh home directory. OSV downloads its crates.io database, then scans both locks offline. The check compares every registry name and version, verifies RustSec dependency counts and rejects warnings, exclusions and findings. A RustSec revision older than seven days requires investigation. Review the saved diagnostics and database timestamps, verify the OSV archive against upstream metadata and run the [positive control](../../docs/PA-B.md) before release. A passing development scan covers only the recorded lockfiles.
+
+## Private Linux bridge checks
+
+Run `bash tools/release/build-bridges.sh /absolute/jammy-sysroot /new/output` on Linux x86-64 GNU with GCC, jq, binutils and the locked Cargo cache. Extract usr/include, usr/lib/gcc and usr/lib/x86_64-linux-gnu from a trusted Ubuntu 22.04 environment with gcc-11, libc6-dev and libssl-dev. Keep the lib and lib64 loader links. Use paths without whitespace. The output includes test executables and private maps containing build paths. Keep these outside public archives.
+
+Check both test executables and the SDK with disposable local databases. The data bridge needs system OpenSSL 3. HTTPS and WSS use rustls. The PostgreSQL, MongoDB and Redis examples are loopback clients and do not establish encrypted remote database support.
+
+Run `python3 -B tools/release/bridge_notices.py /new/notices` from the same checkout. The index maps each upstream file to its SHA-256 text file. Crates without packaged license files refer to pinned upstream texts in THIRD-PARTY-NOTICES.md. Include the project grants, runtime and matching compiler notices alongside the index. Check the private link maps and native startup objects separately before approval. Do not add bridge files to the fixed manager v1 payload.
