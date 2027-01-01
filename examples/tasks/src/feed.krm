@@ -1,0 +1,22 @@
+import std.env.args
+import http.server.HttpServer
+import http.server.HttpResponse
+
+fn main() {
+    let argv = args()
+    if argv.len() != 4 { return }
+    let api = expect(HttpServer.bind_tls(argv[1], 0, argv[2], argv[3]), "HTTPS")
+    print(api.port)
+    expect(flush(), "port")
+    if let Some(req) = expect(api.poll(10000), "request") {
+        if req.method == "GET" && req.path == "/status" {
+            let stream = expect(api.stream(req.id, "application/x-ndjson"), "stream")
+            let first = expect(stream.write("{\"state\":\"started\"}\n"), "write")
+            let last = expect(stream.write("{\"state\":\"complete\"}\n"), "write")
+            let done = expect(stream.finish(), "finish")
+        } else {
+            let missing = expect(api.respond(req.id, HttpResponse.not_found()), "404")
+        }
+    }
+    expect(api.close(), "close")
+}

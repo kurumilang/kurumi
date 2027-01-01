@@ -5,7 +5,7 @@ version = 1
 name = "http"
 version = "0.1.0-alpha.1"
 path = "path+../../packages/http"
-sha256 = "ec83d564f4f9b103742469b80bdcdcc2ad3aba9bc93409c8d424f4d23cd17c6e"
+sha256 = "4d95e1d7164ba44ce7df86b0fe551f8c5aee20103133b4a7d194a92720a58ced"
 native_abi = 1
 native_library = "kurumi_http_bridge"
 

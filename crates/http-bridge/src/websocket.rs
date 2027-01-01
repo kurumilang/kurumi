@@ -9,11 +9,30 @@ use std::{
 };
 
 use futures_util::{FutureExt, SinkExt, StreamExt};
-use tokio::{net::TcpStream, runtime::Runtime, time::timeout};
-use tokio_websockets::{ClientBuilder, Limits, MaybeTlsStream, Message, WebSocketStream};
+use tokio::{runtime::Runtime, time::timeout};
+use tokio_websockets::{ClientBuilder, Limits, Message};
 
 const MAX_TEXT: usize = 1024 * 1024;
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+type WsError = tokio_websockets::Error;
+trait Peer:
+    futures_util::Stream<Item = Result<Message, WsError>>
+    + futures_util::Sink<Message, Error = WsError>
+    + Send
+    + Unpin
+{
+}
+impl<
+    T: futures_util::Stream<Item = Result<Message, WsError>>
+        + futures_util::Sink<Message, Error = WsError>
+        + Send
+        + Unpin,
+> Peer for T
+{
+}
+type Socket = Box<dyn Peer>;
+static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(64);
+static NEXT: AtomicI64 = AtomicI64::new(-1);
+
 struct Connection {
     _slot: tokio::sync::SemaphorePermit<'static>,
     stream: Option<Socket>,
@@ -42,7 +61,8 @@ fn runtime() -> Result<Arc<Runtime>, String> {
 }
 
 pub fn active_count() -> i64 {
-    registry().lock().map(|r| r.len() as i64).unwrap_or(1)
+    listeners().lock().map(|r| r.len() as i64).unwrap_or(1)
+        + registry().lock().map(|r| r.len() as i64).unwrap_or(1)
 }
 
 pub fn connect(url: &str, timeout_ms: i64) -> Result<i64, String> {
@@ -60,7 +80,7 @@ pub fn connect(url: &str, timeout_ms: i64) -> Result<i64, String> {
     {
         return Err("expected a ws:// or wss:// URL without credentials or fragment".into());
     }
-    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(64);
+
     let slot = SLOTS
         .try_acquire()
         .map_err(|_| "too many WebSocket connections")?;
@@ -77,7 +97,15 @@ pub fn connect(url: &str, timeout_ms: i64) -> Result<i64, String> {
             .map_err(|_| "WebSocket connection or handshake failed")
     })?;
     // HTTP server handles are positive. Keep the two namespaces disjoint.
-    static NEXT: AtomicI64 = AtomicI64::new(-1);
+    register(Box::new(stream), slot, runtime, deadline)
+}
+
+fn register(
+    stream: Socket,
+    slot: tokio::sync::SemaphorePermit<'static>,
+    runtime: Arc<Runtime>,
+    deadline: Duration,
+) -> Result<i64, String> {
     let id = NEXT.fetch_sub(1, Ordering::Relaxed);
     let conn = Connection {
         stream: Some(stream),
@@ -90,6 +118,94 @@ pub fn connect(url: &str, timeout_ms: i64) -> Result<i64, String> {
         .map_err(|_| "WebSocket registry lock poisoned")?
         .insert(id, Arc::new(Mutex::new(conn)));
     Ok(id)
+}
+
+struct Listener {
+    socket: tokio::net::TcpListener,
+    tls: Option<tokio_rustls::TlsAcceptor>,
+    rt: Arc<Runtime>,
+}
+fn listeners() -> &'static Mutex<HashMap<i64, Arc<Mutex<Listener>>>> {
+    static SERVERS: OnceLock<Mutex<HashMap<i64, Arc<Mutex<Listener>>>>> = OnceLock::new();
+    SERVERS.get_or_init(Default::default)
+}
+
+pub fn listen(port: i64, tls: Option<tokio_rustls::TlsAcceptor>) -> Result<Vec<u8>, String> {
+    let port = u16::try_from(port).map_err(|_| "invalid WebSocket port")?;
+    let rt = runtime()?;
+    let socket = rt
+        .block_on(tokio::net::TcpListener::bind((
+            std::net::Ipv4Addr::LOCALHOST,
+            port,
+        )))
+        .map_err(|_| "WebSocket bind failed")?;
+    let port = socket
+        .local_addr()
+        .map_err(|_| "cannot inspect listener")?
+        .port();
+    let mut registry = listeners()
+        .lock()
+        .map_err(|_| "listener registry poisoned")?;
+    if registry.len() >= 16 {
+        return Err("too many WebSocket listeners".into());
+    }
+    let handle = NEXT.fetch_sub(1, Ordering::Relaxed);
+    registry.insert(handle, Arc::new(Mutex::new(Listener { socket, tls, rt })));
+    Ok(serde_json::json!({"handle":handle,"port":port})
+        .to_string()
+        .into_bytes())
+}
+
+pub fn stop(id: i64) -> Result<(), String> {
+    let mut registry = listeners()
+        .lock()
+        .map_err(|_| "listener registry poisoned")?;
+    let entry = registry.get(&id).ok_or("invalid WebSocket listener")?;
+    if Arc::strong_count(entry) != 1 {
+        return Err("listener busy".into());
+    }
+    registry.remove(&id);
+    Ok(())
+}
+
+pub fn accept(id: i64, timeout_ms: i64) -> Result<i64, String> {
+    if !(1..=120_000).contains(&timeout_ms) {
+        return Err("WebSocket timeout must be 1 to 120000 ms".into());
+    }
+    let listener = listeners()
+        .lock()
+        .map_err(|_| "listener registry poisoned")?
+        .get(&id)
+        .cloned()
+        .ok_or("invalid WebSocket listener")?;
+    let server = listener.try_lock().map_err(|_| "listener busy")?;
+    let slot = SLOTS
+        .try_acquire()
+        .map_err(|_| "too many WebSocket connections")?;
+    let deadline = Duration::from_millis(timeout_ms as u64);
+    let stream = server.rt.block_on(async {
+        timeout(deadline, async {
+            let (tcp, _) = server
+                .socket
+                .accept()
+                .await
+                .map_err(|_| "WebSocket accept failed")?;
+            let stream = crate::transport::accept(tcp, server.tls.clone()).await?;
+            use tokio::io::AsyncReadExt;
+            let (reader, writer) = tokio::io::split(stream);
+            let stream = tokio::io::join(reader.take(32 * 1024), writer);
+            let (_, mut socket) = tokio_websockets::ServerBuilder::new()
+                .limits(Limits::default().max_payload_len(Some(MAX_TEXT)))
+                .accept(stream)
+                .await
+                .map_err(|_| "WebSocket upgrade rejected")?;
+            socket.get_mut().reader_mut().set_limit(u64::MAX);
+            Ok::<_, String>(socket)
+        })
+        .await
+        .map_err(|_| "WebSocket accept timed out")?
+    })?;
+    register(Box::new(stream), slot, server.rt.clone(), deadline)
 }
 
 fn with_socket<T>(
@@ -117,11 +233,38 @@ pub fn send_text(id: i64, text: &str) -> Result<(), String> {
     if text.len() > MAX_TEXT {
         return Err("WebSocket text exceeds 1 MiB".into());
     }
+    send(id, Message::text(text.to_owned()))
+}
+
+pub fn send_bytes(id: i64, encoded: &str, ping: bool) -> Result<usize, String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    if encoded.len() > 1_398_104 {
+        return Err("WebSocket message exceeds 1 MiB".into());
+    }
+    let data = STANDARD
+        .decode(encoded)
+        .map_err(|_| "invalid encoded payload")?;
+    let len = data.len();
+    if len > MAX_TEXT || (ping && len > 125) {
+        return Err("WebSocket payload too large".into());
+    }
+    send(
+        id,
+        if ping {
+            Message::ping(data)
+        } else {
+            Message::binary(data)
+        },
+    )?;
+    Ok(len)
+}
+
+fn send(id: i64, message: Message) -> Result<(), String> {
     with_socket(id, |conn| {
         let stream = conn.stream.as_mut().ok_or("WebSocket closed")?;
-        let result = conn.runtime.block_on(async {
-            timeout(conn.deadline, stream.send(Message::text(text.to_owned()))).await
-        });
+        let result = conn
+            .runtime
+            .block_on(async { timeout(conn.deadline, stream.send(message)).await });
         if matches!(result, Ok(Ok(()))) {
             return Ok(());
         }
@@ -137,12 +280,12 @@ pub fn send_text(id: i64, text: &str) -> Result<(), String> {
 }
 
 pub fn receive_text(id: i64) -> Result<Vec<u8>, String> {
-    receive(id, false)?.ok_or_else(|| "WebSocket receive timed out".into())
+    receive(id, false, false)?.ok_or_else(|| "WebSocket receive timed out".into())
 }
 
 // Empty means pending. Prefix completed messages so an empty frame stays distinct.
 pub fn poll_text(id: i64) -> Result<Vec<u8>, String> {
-    Ok(match receive(id, true)? {
+    Ok(match receive(id, true, false)? {
         None => Vec::new(),
         Some(mut bytes) => {
             bytes.insert(0, b'+');
@@ -151,7 +294,10 @@ pub fn poll_text(id: i64) -> Result<Vec<u8>, String> {
     })
 }
 
-fn receive(id: i64, poll: bool) -> Result<Option<Vec<u8>>, String> {
+pub fn receive_bytes(id: i64) -> Result<Vec<u8>, String> {
+    receive(id, false, true)?.ok_or_else(|| "WebSocket receive timed out".into())
+}
+fn receive(id: i64, poll: bool, binary: bool) -> Result<Option<Vec<u8>>, String> {
     with_socket(id, |conn| {
         let stream = conn.stream.as_mut().ok_or("WebSocket closed")?;
         let result = conn.runtime.block_on(async {
@@ -160,9 +306,15 @@ fn receive(id: i64, poll: bool) -> Result<Option<Vec<u8>>, String> {
                     let message =
                         message.map_err(|_| "WebSocket receive failed or message exceeds 1 MiB")?;
                     if let Some(text) = message.as_text() {
+                        if binary {
+                            return Err("expected a WebSocket binary message");
+                        }
                         return Ok(text.as_bytes().to_vec());
                     }
                     if message.is_binary() {
+                        if binary {
+                            return Ok(message.as_payload().to_vec());
+                        }
                         return Err("expected a WebSocket text message");
                     }
                     if message.is_close() {
@@ -210,7 +362,8 @@ pub fn close(id: i64) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::{net::TcpListener, thread};
-    use tokio_websockets::ServerBuilder;
+    use tokio::net::TcpStream;
+    use tokio_websockets::{ServerBuilder, WebSocketStream};
 
     fn serve<F, Fut>(f: F) -> (String, thread::JoinHandle<()>)
     where

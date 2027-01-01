@@ -3,6 +3,10 @@ import std.task.sleep
 import std.time.monotonic_ms
 import std.bridge.open as bridge_open
 import std.bridge.close as bridge_close
+import std.bridge.call_bytes
+import std.json.get_int
+import std.json.escape as quote
+import std.encoding.base64_encode
 import std.bridge.call_int
 import std.bridge.call_str
 
@@ -15,7 +19,42 @@ pub struct WebSocket {
     pub handle: int,
 }
 
+pub struct WebSocketServer {
+    lib: int,
+    handle: int,
+    pub port: int,
+}
+
+fn listener(lib: int, op: str, port: int, config: str) -> Result<WebSocketServer, IoError> {
+    let result = call_str(lib, op, 0, port, config)?
+    let id = get_int(result, "handle")?
+    let bound = get_int(result, "port")?
+    return Ok(WebSocketServer(lib: lib, handle: id, port: bound))
+}
+
+impl WebSocketServer {
+    pub fn accept(self, timeout_ms: int) -> Result<WebSocket, IoError> {
+        let id = call_int(self.lib, "ws_accept", self.handle, timeout_ms, "")?
+        return Ok(WebSocket(lib: self.lib, handle: id))
+    }
+
+    pub fn close(self) -> Result<unit, IoError> {
+        let done = call_str(self.lib, "ws_stop", self.handle, 0, "")?
+        return Ok(())
+    }
+}
+
 impl WebSocketClient {
+    pub fn listen(self, port: int) -> Result<WebSocketServer, IoError> {
+        return listener(self.lib, "ws_listen", port, "")
+    }
+
+    pub fn listen_tls(self, port: int, certificate: str, key: str) -> Result<WebSocketServer, IoError> {
+        let cert = quote(certificate)
+        let pem = quote(key)
+        return listener(self.lib, "ws_listen_tls", port, f"{{\"certificate\":{cert},\"key\":{pem}}}")
+    }
+
     pub fn open(bridge_path: str) -> Result<WebSocketClient, IoError> {
         let lib = bridge_open(bridge_path)?
         return Ok(WebSocketClient(lib: lib))
@@ -33,6 +72,18 @@ impl WebSocketClient {
 }
 
 impl WebSocket {
+    pub fn send_bytes(self, data: Bytes) -> Result<int, IoError> {
+        return call_int(self.lib, "ws_send_bytes", self.handle, 0, base64_encode(data))
+    }
+
+    pub fn receive_bytes(self) -> Result<Bytes, IoError> {
+        return call_bytes(self.lib, "ws_receive_bytes", self.handle, 0, "")
+    }
+
+    pub fn ping(self, data: Bytes) -> Result<int, IoError> {
+        return call_int(self.lib, "ws_ping", self.handle, 0, base64_encode(data))
+    }
+
     // Returns the number of UTF-8 bytes sent. Text messages are limited to 1 MiB.
     pub fn send_text(self, text: str) -> Result<int, IoError> {
         return call_int(self.lib, "ws_send_text", self.handle, 0, text)

@@ -1,0 +1,23 @@
+import std.env.args
+import http.websocket.WebSocketClient
+
+fn main() {
+    let argv = args()
+    if argv.len() != 2 && argv.len() != 4 { return }
+    let driver = expect(WebSocketClient.open(argv[1]), "driver")
+    let server = if argv.len() == 4 {
+        expect(driver.listen_tls(0, argv[2], argv[3]), "WSS")
+    } else {
+        expect(driver.listen(0), "WS")
+    }
+    print(server.port)
+    expect(flush(), "port")
+    if let Ok(socket) = server.accept(10000) {
+        if let Ok(text) = socket.receive_text() {
+            let sent = expect(socket.send_text(text), "echo")
+        }
+        let closed = socket.close()
+    }
+    expect(server.close(), "listener")
+    expect(driver.close(), "driver")
+}
