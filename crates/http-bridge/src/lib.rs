@@ -5,6 +5,7 @@
 //! verification always enabled — never disabled) + `tokio` timeout enforcement.
 
 mod server;
+mod transport;
 mod websocket;
 
 use std::{
@@ -287,6 +288,25 @@ pub unsafe extern "C" fn kr_bridge_call(
         match op {
             "http_request" => execute_http(arg_str, arg_i64, false),
             "http_request_bytes" => execute_http(arg_str, arg_i64, true),
+            "ws_listen" => websocket::listen(arg_i64, None),
+            "ws_listen_tls" => websocket::listen(arg_i64, Some(transport::tls(arg_str)?)),
+            "ws_stop" => {
+                websocket::stop(handle)?;
+                Ok(b"ok".to_vec())
+            }
+            "ws_accept" => {
+                unsafe {
+                    *out_i64 = websocket::accept(handle, arg_i64)?;
+                }
+                Ok(vec![])
+            }
+            "ws_receive_bytes" => websocket::receive_bytes(handle),
+            "ws_send_bytes" | "ws_ping" => {
+                unsafe {
+                    *out_i64 = websocket::send_bytes(handle, arg_str, op == "ws_ping")? as i64;
+                }
+                Ok(vec![])
+            }
             "ws_connect" => {
                 let id = websocket::connect(arg_str, arg_i64)?;
                 unsafe { *out_i64 = id };
@@ -304,6 +324,9 @@ pub unsafe extern "C" fn kr_bridge_call(
                 unsafe { *out_i64 = 1 };
                 Ok(Vec::new())
             }
+            "http_server_tls" => server::listen(arg_i64, Some(transport::tls(arg_str)?)),
+            "http_stream_write" => server::stream_write(handle, arg_i64, Some(arg_str)),
+            "http_stream_finish" => server::stream_write(handle, arg_i64, None),
             "http_server_start" => server::start_server(arg_i64),
             "http_server_poll" => server::poll_request(handle, arg_i64),
             "http_server_respond" => server::respond_request(handle, arg_i64, arg_str),

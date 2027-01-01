@@ -1070,6 +1070,7 @@ dependencies = [
 name = "kurumi-http-bridge"
 version = "0.1.0-alpha.1"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
  "futures-util",
  "http",
@@ -1081,6 +1082,7 @@ dependencies = [
  "rustls",
  "serde_json",
  "tokio",
+ "tokio-rustls",
  "tokio-websockets",
  "url",
 ]

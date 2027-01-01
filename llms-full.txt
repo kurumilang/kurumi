@@ -647,7 +647,12 @@ http.server.HttpResponse  pub fn json(status: int, body: str) -> HttpResponse
 http.server.HttpResponse  pub fn not_found() -> HttpResponse
 http.server  pub struct Route
 http.server  pub struct HttpServer
+http.server  pub struct ResponseStream
+http.server.ResponseStream  pub fn write(self, text: str) -> Result<bool, IoError>
+http.server.ResponseStream  pub fn finish(self) -> Result<bool, IoError>
 http.server.HttpServer  pub fn bind(bridge_path: str, port: int) -> Result<HttpServer, IoError>
+http.server.HttpServer  pub fn bind_tls(bridge_path: str, port: int, certificate: str, key: str) -> Result<HttpServer, IoError>
+http.server.HttpServer  pub fn stream(self, id: int, content_type: str) -> Result<ResponseStream, IoError>
 http.server.HttpServer  pub fn route(self, method: str, pattern: str, handler: fn(HttpRequest) -> HttpResponse)
 http.server.HttpServer  pub fn get(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse)
 http.server.HttpServer  pub fn post(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse)
@@ -663,9 +668,17 @@ http.server.HttpServer  pub fn serve_once(self, timeout_ms: int) -> Result<bool,
 http.server.HttpServer  pub fn close(self) -> Result<unit, IoError>
 http.websocket  pub struct WebSocketClient
 http.websocket  pub struct WebSocket
+http.websocket  pub struct WebSocketServer
+http.websocket.WebSocketServer  pub fn accept(self, timeout_ms: int) -> Result<WebSocket, IoError>
+http.websocket.WebSocketServer  pub fn close(self) -> Result<unit, IoError>
+http.websocket.WebSocketClient  pub fn listen(self, port: int) -> Result<WebSocketServer, IoError>
+http.websocket.WebSocketClient  pub fn listen_tls(self, port: int, certificate: str, key: str) -> Result<WebSocketServer, IoError>
 http.websocket.WebSocketClient  pub fn open(bridge_path: str) -> Result<WebSocketClient, IoError>
 http.websocket.WebSocketClient  pub fn connect(self, url: str, timeout_ms: int) -> Result<WebSocket, IoError>
 http.websocket.WebSocketClient  pub fn close(self) -> Result<unit, IoError>
+http.websocket.WebSocket  pub fn send_bytes(self, data: Bytes) -> Result<int, IoError>
+http.websocket.WebSocket  pub fn receive_bytes(self) -> Result<Bytes, IoError>
+http.websocket.WebSocket  pub fn ping(self, data: Bytes) -> Result<int, IoError>
 http.websocket.WebSocket  pub fn send_text(self, text: str) -> Result<int, IoError>
 http.websocket.WebSocket  pub fn receive_text(self) -> Result<str, IoError>
 http.websocket.WebSocket  pub async fn receive_async(self, timeout_ms: int) -> Result<Option<str>, IoError>

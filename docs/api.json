@@ -1540,12 +1540,57 @@
   },
   {
     "module": "http.server",
+    "owner": "",
+    "kind": "struct",
+    "name": "ResponseStream",
+    "signature": "pub struct ResponseStream",
+    "path": "packages/http/src/http/server.krm",
+    "line": 92
+  },
+  {
+    "module": "http.server",
+    "owner": "ResponseStream",
+    "kind": "fn",
+    "name": "write",
+    "signature": "pub fn write(self, text: str) -> Result<bool, IoError>",
+    "path": "packages/http/src/http/server.krm",
+    "line": 99
+  },
+  {
+    "module": "http.server",
+    "owner": "ResponseStream",
+    "kind": "fn",
+    "name": "finish",
+    "signature": "pub fn finish(self) -> Result<bool, IoError>",
+    "path": "packages/http/src/http/server.krm",
+    "line": 104
+  },
+  {
+    "module": "http.server",
     "owner": "HttpServer",
     "kind": "fn",
     "name": "bind",
     "signature": "pub fn bind(bridge_path: str, port: int) -> Result<HttpServer, IoError>",
     "path": "packages/http/src/http/server.krm",
-    "line": 93
+    "line": 111
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpServer",
+    "kind": "fn",
+    "name": "bind_tls",
+    "signature": "pub fn bind_tls(bridge_path: str, port: int, certificate: str, key: str) -> Result<HttpServer, IoError>",
+    "path": "packages/http/src/http/server.krm",
+    "line": 115
+  },
+  {
+    "module": "http.server",
+    "owner": "HttpServer",
+    "kind": "fn",
+    "name": "stream",
+    "signature": "pub fn stream(self, id: int, content_type: str) -> Result<ResponseStream, IoError>",
+    "path": "packages/http/src/http/server.krm",
+    "line": 121
   },
   {
     "module": "http.server",
@@ -1554,7 +1599,7 @@
     "name": "route",
     "signature": "pub fn route(self, method: str, pattern: str, handler: fn(HttpRequest) -> HttpResponse)",
     "path": "packages/http/src/http/server.krm",
-    "line": 103
+    "line": 145
   },
   {
     "module": "http.server",
@@ -1563,7 +1608,7 @@
     "name": "get",
     "signature": "pub fn get(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse)",
     "path": "packages/http/src/http/server.krm",
-    "line": 108
+    "line": 150
   },
   {
     "module": "http.server",
@@ -1572,7 +1617,7 @@
     "name": "post",
     "signature": "pub fn post(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse)",
     "path": "packages/http/src/http/server.krm",
-    "line": 112
+    "line": 154
   },
   {
     "module": "http.server",
@@ -1581,7 +1626,7 @@
     "name": "put",
     "signature": "pub fn put(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse)",
     "path": "packages/http/src/http/server.krm",
-    "line": 116
+    "line": 158
   },
   {
     "module": "http.server",
@@ -1590,7 +1635,7 @@
     "name": "patch",
     "signature": "pub fn patch(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse)",
     "path": "packages/http/src/http/server.krm",
-    "line": 120
+    "line": 162
   },
   {
     "module": "http.server",
@@ -1599,7 +1644,7 @@
     "name": "before",
     "signature": "pub fn before(self, hook: fn(HttpRequest) -> Option<HttpResponse>)",
     "path": "packages/http/src/http/server.krm",
-    "line": 124
+    "line": 166
   },
   {
     "module": "http.server",
@@ -1608,7 +1653,7 @@
     "name": "delete",
     "signature": "pub fn delete(self, pattern: str, handler: fn(HttpRequest) -> HttpResponse)",
     "path": "packages/http/src/http/server.krm",
-    "line": 129
+    "line": 171
   },
   {
     "module": "http.server",
@@ -1617,7 +1662,7 @@
     "name": "poll",
     "signature": "pub fn poll(self, timeout_ms: int) -> Result<Option<HttpRequest>, IoError>",
     "path": "packages/http/src/http/server.krm",
-    "line": 133
+    "line": 175
   },
   {
     "module": "http.server",
@@ -1626,7 +1671,7 @@
     "name": "poll_async",
     "signature": "pub async fn poll_async(self, timeout_ms: int) -> Result<Option<HttpRequest>, IoError>",
     "path": "packages/http/src/http/server.krm",
-    "line": 155
+    "line": 197
   },
   {
     "module": "http.server",
@@ -1635,7 +1680,7 @@
     "name": "dispatch",
     "signature": "pub fn dispatch(self, req: HttpRequest) -> HttpResponse",
     "path": "packages/http/src/http/server.krm",
-    "line": 165
+    "line": 207
   },
   {
     "module": "http.server",
@@ -1644,7 +1689,7 @@
     "name": "respond",
     "signature": "pub fn respond(self, req_id: int, resp: HttpResponse) -> Result<bool, IoError>",
     "path": "packages/http/src/http/server.krm",
-    "line": 180
+    "line": 222
   },
   {
     "module": "http.server",
@@ -1653,7 +1698,7 @@
     "name": "serve_once",
     "signature": "pub fn serve_once(self, timeout_ms: int) -> Result<bool, IoError>",
     "path": "packages/http/src/http/server.krm",
-    "line": 188
+    "line": 230
   },
   {
     "module": "http.server",
@@ -1662,7 +1707,7 @@
     "name": "close",
     "signature": "pub fn close(self) -> Result<unit, IoError>",
     "path": "packages/http/src/http/server.krm",
-    "line": 194
+    "line": 236
   },
   {
     "module": "http.websocket",
@@ -1671,7 +1716,7 @@
     "name": "WebSocketClient",
     "signature": "pub struct WebSocketClient",
     "path": "packages/http/src/http/websocket.krm",
-    "line": 9
+    "line": 13
   },
   {
     "module": "http.websocket",
@@ -1680,7 +1725,52 @@
     "name": "WebSocket",
     "signature": "pub struct WebSocket",
     "path": "packages/http/src/http/websocket.krm",
-    "line": 13
+    "line": 17
+  },
+  {
+    "module": "http.websocket",
+    "owner": "",
+    "kind": "struct",
+    "name": "WebSocketServer",
+    "signature": "pub struct WebSocketServer",
+    "path": "packages/http/src/http/websocket.krm",
+    "line": 22
+  },
+  {
+    "module": "http.websocket",
+    "owner": "WebSocketServer",
+    "kind": "fn",
+    "name": "accept",
+    "signature": "pub fn accept(self, timeout_ms: int) -> Result<WebSocket, IoError>",
+    "path": "packages/http/src/http/websocket.krm",
+    "line": 36
+  },
+  {
+    "module": "http.websocket",
+    "owner": "WebSocketServer",
+    "kind": "fn",
+    "name": "close",
+    "signature": "pub fn close(self) -> Result<unit, IoError>",
+    "path": "packages/http/src/http/websocket.krm",
+    "line": 41
+  },
+  {
+    "module": "http.websocket",
+    "owner": "WebSocketClient",
+    "kind": "fn",
+    "name": "listen",
+    "signature": "pub fn listen(self, port: int) -> Result<WebSocketServer, IoError>",
+    "path": "packages/http/src/http/websocket.krm",
+    "line": 48
+  },
+  {
+    "module": "http.websocket",
+    "owner": "WebSocketClient",
+    "kind": "fn",
+    "name": "listen_tls",
+    "signature": "pub fn listen_tls(self, port: int, certificate: str, key: str) -> Result<WebSocketServer, IoError>",
+    "path": "packages/http/src/http/websocket.krm",
+    "line": 52
   },
   {
     "module": "http.websocket",
@@ -1689,7 +1779,7 @@
     "name": "open",
     "signature": "pub fn open(bridge_path: str) -> Result<WebSocketClient, IoError>",
     "path": "packages/http/src/http/websocket.krm",
-    "line": 19
+    "line": 58
   },
   {
     "module": "http.websocket",
@@ -1698,7 +1788,7 @@
     "name": "connect",
     "signature": "pub fn connect(self, url: str, timeout_ms: int) -> Result<WebSocket, IoError>",
     "path": "packages/http/src/http/websocket.krm",
-    "line": 25
+    "line": 64
   },
   {
     "module": "http.websocket",
@@ -1707,7 +1797,34 @@
     "name": "close",
     "signature": "pub fn close(self) -> Result<unit, IoError>",
     "path": "packages/http/src/http/websocket.krm",
-    "line": 30
+    "line": 69
+  },
+  {
+    "module": "http.websocket",
+    "owner": "WebSocket",
+    "kind": "fn",
+    "name": "send_bytes",
+    "signature": "pub fn send_bytes(self, data: Bytes) -> Result<int, IoError>",
+    "path": "packages/http/src/http/websocket.krm",
+    "line": 75
+  },
+  {
+    "module": "http.websocket",
+    "owner": "WebSocket",
+    "kind": "fn",
+    "name": "receive_bytes",
+    "signature": "pub fn receive_bytes(self) -> Result<Bytes, IoError>",
+    "path": "packages/http/src/http/websocket.krm",
+    "line": 79
+  },
+  {
+    "module": "http.websocket",
+    "owner": "WebSocket",
+    "kind": "fn",
+    "name": "ping",
+    "signature": "pub fn ping(self, data: Bytes) -> Result<int, IoError>",
+    "path": "packages/http/src/http/websocket.krm",
+    "line": 83
   },
   {
     "module": "http.websocket",
@@ -1716,7 +1833,7 @@
     "name": "send_text",
     "signature": "pub fn send_text(self, text: str) -> Result<int, IoError>",
     "path": "packages/http/src/http/websocket.krm",
-    "line": 37
+    "line": 88
   },
   {
     "module": "http.websocket",
@@ -1725,7 +1842,7 @@
     "name": "receive_text",
     "signature": "pub fn receive_text(self) -> Result<str, IoError>",
     "path": "packages/http/src/http/websocket.krm",
-    "line": 42
+    "line": 93
   },
   {
     "module": "http.websocket",
@@ -1734,7 +1851,7 @@
     "name": "receive_async",
     "signature": "pub async fn receive_async(self, timeout_ms: int) -> Result<Option<str>, IoError>",
     "path": "packages/http/src/http/websocket.krm",
-    "line": 47
+    "line": 98
   },
   {
     "module": "http.websocket",
@@ -1743,7 +1860,7 @@
     "name": "close",
     "signature": "pub fn close(self) -> Result<int, IoError>",
     "path": "packages/http/src/http/websocket.krm",
-    "line": 58
+    "line": 109
   },
   {
     "module": "json.value",

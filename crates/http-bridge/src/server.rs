@@ -36,11 +36,16 @@ struct PendingReq {
     body: String,
 }
 
-type ResponseTx = oneshot::Sender<(u16, String, String)>;
+enum Body {
+    Fixed(String),
+    Stream(tokio::sync::mpsc::Receiver<String>),
+}
+type ResponseTx = oneshot::Sender<(u16, String, Body)>;
 
 struct ServerState {
     queue: Mutex<VecDeque<PendingReq>>,
     ready: Condvar,
+    writers: Mutex<HashMap<i64, tokio::sync::mpsc::Sender<String>>>,
     responders: Mutex<HashMap<i64, ResponseTx>>,
     next_req_id: AtomicI64,
     shutdown: Mutex<Option<oneshot::Sender<()>>>,
@@ -165,7 +170,7 @@ fn parse_head(raw: &[u8]) -> Result<(PendingReq, usize, usize), u16> {
     ))
 }
 
-async fn read_request(stream: &mut tokio::net::TcpStream) -> Result<PendingReq, u16> {
+async fn read_request(stream: &mut crate::transport::Stream) -> Result<PendingReq, u16> {
     let mut raw = Vec::with_capacity(4096);
     let mut chunk = [0; 4096];
     loop {
@@ -199,6 +204,12 @@ async fn read_request(stream: &mut tokio::net::TcpStream) -> Result<PendingReq, 
 }
 
 pub fn start_server(port: i64) -> Result<Vec<u8>, String> {
+    listen(port, None)
+}
+
+pub fn listen(port: i64, tls: Option<tokio_rustls::TlsAcceptor>) -> Result<Vec<u8>, String> {
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(16);
+    let slot = SLOTS.try_acquire().map_err(|_| "too many HTTP listeners")?;
     if !(0..=65535).contains(&port) {
         return Err("server port must be in 0..=65535".to_string());
     }
@@ -216,6 +227,7 @@ pub fn start_server(port: i64) -> Result<Vec<u8>, String> {
     let state = Arc::new(ServerState {
         queue: Mutex::new(VecDeque::new()),
         ready: Condvar::new(),
+        writers: Mutex::new(HashMap::new()),
         responders: Mutex::new(HashMap::new()),
         next_req_id: AtomicI64::new(1),
         shutdown: Mutex::new(Some(sd_tx)),
@@ -242,6 +254,7 @@ pub fn start_server(port: i64) -> Result<Vec<u8>, String> {
     let accept_state = Arc::clone(&state);
     let accept_guard = track_task(&accept_state)?;
     rt_handle.spawn(async move {
+        let _slot=slot;
         let _accept_guard = accept_guard;
         let permits = Arc::new(tokio::sync::Semaphore::new(MAX_PENDING_REQS));
         loop {
@@ -254,7 +267,7 @@ pub fn start_server(port: i64) -> Result<Vec<u8>, String> {
                 Ok(res) => res,
                 Err(_) => continue,
             };
-            let Ok((mut stream, _)) = accepted else {
+            let Ok((stream, _)) = accepted else {
                 break;
             };
             let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
@@ -266,9 +279,11 @@ pub fn start_server(port: i64) -> Result<Vec<u8>, String> {
             let Ok(conn_guard) = track_task(&accept_state) else {
                 break;
             };
+            let tls=tls.clone();
             tokio::spawn(async move {
                 let _conn_guard = conn_guard;
                 let _permit = permit;
+                let Ok(mut stream)=crate::transport::accept(stream,tls).await else{return};
                 let read = tokio::time::timeout(Duration::from_secs(5), read_request(&mut stream));
                 let mut request = match read.await {
                     Ok(Ok(req)) => req,
@@ -291,7 +306,7 @@ pub fn start_server(port: i64) -> Result<Vec<u8>, String> {
                     let Ok(mut q) = st.queue.lock() else {
                         return;
                     };
-                    if q.len() >= MAX_PENDING_REQS {
+                    if q.len() >= MAX_PENDING_REQS || st.shutdown.lock().map_or(true,|sd|sd.is_none()) {
                         false
                     } else {
                         if let Ok(mut rm) = st.responders.lock() {
@@ -315,22 +330,9 @@ pub fn start_server(port: i64) -> Result<Vec<u8>, String> {
                     if let Ok(mut queue)=st.queue.lock(){queue.retain(|r|r.id!=req_id);}
                     if let Ok(mut rm)=st.responders.lock(){rm.remove(&req_id);}
                 }
-                let (status, ct, resp_body) = match response {
-                    Ok(Ok(r)) => r,
-                    _ => (504, "text/plain".to_string(), "handler timeout".to_string()),
-                };
-                let reason = http::StatusCode::from_u16(status)
-                    .ok()
-                    .and_then(|s| s.canonical_reason())
-                    .unwrap_or("Unknown");
-                let safe_ct = sanitize_content_type(&ct);
-                let reply = format!(
-                    "HTTP/1.1 {status} {reason}\r\nContent-Type: {safe_ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
-                    resp_body.len()
-                );
-                let _ = tokio::time::timeout(
-                    Duration::from_secs(5), stream.write_all(reply.as_bytes())
-                ).await;
+                let (status,ct,body)=response.ok().and_then(Result::ok).unwrap_or_else(||(504,"text/plain".into(),Body::Fixed("handler timeout".into())));
+                let _=send_response(&mut stream,status,&ct,body).await;
+                if let Ok(mut writers)=st.writers.lock(){writers.remove(&req_id);}
             });
         }
     });
@@ -380,6 +382,76 @@ pub fn poll_request(handle: i64, timeout_ms: i64) -> Result<Vec<u8>, String> {
     .into_bytes())
 }
 
+pub fn stream_write(handle: i64, request: i64, chunk: Option<&str>) -> Result<Vec<u8>, String> {
+    let state = registry()
+        .servers
+        .lock()
+        .map_err(|_| "server registry lock poisoned")?
+        .get(&handle)
+        .cloned()
+        .ok_or("invalid HTTP server")?;
+    let mut writers = state
+        .writers
+        .lock()
+        .map_err(|_| "stream registry poisoned")?;
+    if let Some(chunk) = chunk {
+        if chunk.is_empty() || chunk.len() > 65536 {
+            return Err("stream chunks must contain 1 to 65536 bytes".into());
+        }
+        writers
+            .get(&request)
+            .ok_or("stream already closed")?
+            .try_send(chunk.to_owned())
+            .map_err(|e| match e {
+                tokio::sync::mpsc::error::TrySendError::Full(_) => {
+                    "stream backpressure: retry after reading"
+                }
+                tokio::sync::mpsc::error::TrySendError::Closed(_) => "stream disconnected",
+            })?;
+    } else {
+        writers.remove(&request).ok_or("stream already closed")?;
+    }
+    Ok(b"ok".to_vec())
+}
+
+// HTTP/1.1 close-delimited streaming. A bounded channel decouples the SDK producer
+// from slow readers. Closing the sender drains queued chunks before TLS shutdown.
+async fn send_response(
+    stream: &mut crate::transport::Stream,
+    status: u16,
+    ct: &str,
+    body: Body,
+) -> std::io::Result<()> {
+    use tokio::time::timeout;
+    let reason = http::StatusCode::from_u16(status)
+        .ok()
+        .and_then(|s| s.canonical_reason())
+        .unwrap_or("Unknown");
+    let length = match &body {
+        Body::Fixed(s) => format!("Content-Length: {}\r\n", s.len()),
+        Body::Stream(_) => String::new(),
+    };
+    let head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {ct}\r\n{length}Connection: close\r\n\r\n"
+    );
+    let limit = Duration::from_secs(5);
+    timeout(limit, stream.write_all(head.as_bytes())).await??;
+    match body {
+        Body::Fixed(s) => timeout(limit, stream.write_all(s.as_bytes())).await??,
+        Body::Stream(mut rx) => {
+            timeout(limit, stream.flush()).await??;
+            while let Some(chunk) = timeout(Duration::from_secs(30), rx.recv()).await? {
+                timeout(limit, async {
+                    stream.write_all(chunk.as_bytes()).await?;
+                    stream.flush().await
+                })
+                .await??;
+            }
+        }
+    }
+    timeout(limit, stream.shutdown()).await?
+}
+
 pub fn respond_request(handle: i64, req_id: i64, resp_json: &str) -> Result<Vec<u8>, String> {
     let state = registry()
         .servers
@@ -407,14 +479,32 @@ pub fn respond_request(handle: i64, req_id: i64, resp_json: &str) -> Result<Vec<
         .unwrap_or("")
         .to_string();
 
+    let streaming = v["stream"] == true;
+    if streaming && (status < 200 || matches!(status, 204 | 205 | 304)) {
+        return Err("status does not allow a stream".into());
+    }
     let tx = state
         .responders
         .lock()
         .map_err(|_| "responder map poisoned".to_string())?
         .remove(&req_id);
-    tx.ok_or("request expired or already answered")?
-        .send((status, ct, body))
-        .map_err(|_| "request expired")?;
+    let tx = tx.ok_or("request expired or already answered")?;
+    if streaming {
+        let (writer, reader) = tokio::sync::mpsc::channel(8);
+        let mut writers = state
+            .writers
+            .lock()
+            .map_err(|_| "stream registry poisoned")?;
+        if state.shutdown.lock().map_or(true, |sd| sd.is_none()) {
+            return Err("server closing".into());
+        }
+        tx.send((status, ct, Body::Stream(reader)))
+            .map_err(|_| "request expired")?;
+        writers.insert(req_id, writer);
+    } else {
+        tx.send((status, ct, Body::Fixed(body)))
+            .map_err(|_| "request expired")?;
+    }
     Ok(b"ok".to_vec())
 }
 
@@ -432,6 +522,9 @@ pub fn stop_server(handle: i64) -> Result<Vec<u8>, String> {
         let _ = tx.send(());
     }
     state.ready.notify_all();
+    if let Ok(mut writers) = state.writers.lock() {
+        writers.clear();
+    }
     // Wake any in-flight request waiters so their connection tasks can finish
     // writing (or fail) instead of waiting for the full handler timeout.
     if let Ok(mut rm) = state.responders.lock() {

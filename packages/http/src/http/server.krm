@@ -89,10 +89,51 @@ fn match_pattern(pattern: str, path: str) -> Option<Map<str, str>> {
     return Some(params)
 }
 
+pub struct ResponseStream {
+    lib: int,
+    server: int,
+    id: int,
+}
+
+impl ResponseStream {
+    pub fn write(self, text: str) -> Result<bool, IoError> {
+        let sent = call_str(self.lib, "http_stream_write", self.server, self.id, text)?
+        return Ok(true)
+    }
+
+    pub fn finish(self) -> Result<bool, IoError> {
+        let closed = call_str(self.lib, "http_stream_finish", self.server, self.id, "")?
+        return Ok(true)
+    }
+}
+
 impl HttpServer {
     pub fn bind(bridge_path: str, port: int) -> Result<HttpServer, IoError> {
+        return start_listener(bridge_path, port, "http_server_start", "")
+    }
+
+    pub fn bind_tls(bridge_path: str, port: int, certificate: str, key: str) -> Result<HttpServer, IoError> {
+        let cert = json_quote(certificate)
+        let pem = json_quote(key)
+        return start_listener(bridge_path, port, "http_server_tls", f"{{\"certificate\":{cert},\"key\":{pem}}}")
+    }
+
+    pub fn stream(self, id: int, content_type: str) -> Result<ResponseStream, IoError> {
+        let ct = json_quote(content_type)
+        let ready = call_str(self.lib, "http_server_respond", self.handle, id, f"{{\"status\":200,\"content_type\":{ct},\"stream\":true}}")?
+        return Ok(ResponseStream(lib: self.lib, server: self.handle, id: id))
+    }
+}
+
+fn start_listener(bridge_path: str, port: int, op: str, config: str) -> Result<HttpServer, IoError> {
         let lib = open(bridge_path)?
-        let raw = call_str(lib, "http_server_start", 0, port, "")?
+        let raw = match call_str(lib, op, 0, port, config) {
+            Ok(data) => data,
+            Err(e) => {
+                let released = close(lib)
+                return Err(e)
+            }
+        }
         let handle = get_int(raw, "handle")?
         let bound_port = get_int(raw, "port")?
         let routes: List<Route> = []
@@ -100,6 +141,7 @@ impl HttpServer {
         return Ok(HttpServer(lib: lib, handle: handle, port: bound_port, routes: routes, hooks: hooks))
     }
 
+impl HttpServer {
     pub fn route(self, method: str, pattern: str, handler: fn(HttpRequest) -> HttpResponse) {
         var rs = self.routes
         rs.push(Route(method: method, pattern: pattern, handler: handler))

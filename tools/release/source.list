@@ -65,6 +65,7 @@ crates/discord-bridge/tests/review_regressions.rs
 crates/http-bridge/Cargo.toml
 crates/http-bridge/src/lib.rs
 crates/http-bridge/src/server.rs
+crates/http-bridge/src/transport.rs
 crates/http-bridge/src/websocket.rs
 crates/http-bridge/tests/review_regressions.rs
 crates/native/Cargo.toml
@@ -191,6 +192,8 @@ examples/tasks/README.md
 examples/tasks/kurumi.lock
 examples/tasks/kurumi.toml
 examples/tasks/src/client.krm
+examples/tasks/src/echo.krm
+examples/tasks/src/feed.krm
 examples/tasks/src/main.krm
 examples/tasks/src/server.krm
 examples/tasks/src/socket.krm
