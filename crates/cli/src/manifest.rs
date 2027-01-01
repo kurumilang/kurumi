@@ -1036,3 +1036,9 @@ pub fn discover_test_files(root: &Path) -> io::Result<Vec<PathBuf>> {
     }
     Ok(out)
 }
+
+impl ProjectManifest {
+    pub(crate) fn dependency_names(&self) -> Vec<&String> {
+        self.dependencies.keys().collect()
+    }
+}

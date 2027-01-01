@@ -235,3 +235,5 @@ mod tests {
         assert!(read_snapshot(&file, &before, 16).is_err());
     }
 }
+
+pub(crate) mod workspace;

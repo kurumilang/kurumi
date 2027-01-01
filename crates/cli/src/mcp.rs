@@ -1,4 +1,4 @@
-// Read-only MCP over stdio. No caller-supplied paths or external processes.
+use crate::sources::workspace::{EXTRA, Workspace};
 use kurumi_compiler::check_project;
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Read, Write};
@@ -24,17 +24,36 @@ const TOOLS: [(&str, &str); 4] = [
     ),
 ];
 
-fn list() -> Value {
-    let tools:Vec<_>=TOOLS.iter().map(|(name,description)|{
+fn list(workspace: Option<&Workspace>) -> Value {
+    let mut tools:Vec<_>=TOOLS.iter().map(|(name,description)|{
         let (key,limit)=if *name=="documentation"{("query",128)}else{("source",SOURCE)};
         json!({"name":name,"description":description,"annotations":{"readOnlyHint":true,"openWorldHint":false},
         "inputSchema":{"type":"object","required":[key],"additionalProperties":false,"properties":{(key):{"type":"string","maxLength":limit}}}})
     }).collect();
+    if let Some(ws) = workspace {
+        for &(name, description) in &EXTRA {
+            if !ws.enabled(name) {
+                continue;
+            }
+            let path = matches!(name, "format" | "run_test");
+            let props = if path {
+                json!({"path":{"type":"string"}})
+            } else {
+                json!({})
+            };
+            tools.push(json!({"name":name,"description":description,"annotations":{"readOnlyHint":name!="run_test","openWorldHint":false},"inputSchema":{"type":"object","required":if path{json!(["path"])}else{json!([])},"additionalProperties":false,"properties":props}}));
+        }
+    }
     json!({"tools":tools})
 }
 
-fn call(params: &Value) -> Result<Value, &'static str> {
+fn call(params: &Value, workspace: Option<&Workspace>) -> Result<Value, &'static str> {
     let name = params["name"].as_str().ok_or("Missing tool name")?;
+    if EXTRA.iter().any(|t| t.0 == name) {
+        return workspace
+            .ok_or("WORKSPACE_DISABLED")?
+            .call(name, &params["arguments"]);
+    }
     let args = params["arguments"]
         .as_object()
         .filter(|a| a.len() == 1)
@@ -118,7 +137,7 @@ enum State {
     Ready,
 }
 
-fn respond(msg: Value, state: &mut State) -> Option<Value> {
+fn respond(msg: Value, state: &mut State, workspace: Option<&Workspace>) -> Option<Value> {
     let id = &msg["id"];
     if msg["jsonrpc"] != "2.0"
         || !msg["method"].is_string()
@@ -142,14 +161,17 @@ fn respond(msg: Value, state: &mut State) -> Option<Value> {
         _ if *state != State::Ready => {
             return Some(error(id, -32002, "Initialize the server first"));
         }
-        "tools/list" => list(),
-        "tools/call" => match call(&msg["params"]) {
+        "tools/list" => list(workspace),
+        "tools/call" => match call(&msg["params"], workspace) {
             Ok(data) => {
                 let text = data.to_string();
                 if text.len() > 128 * 1024 {
                     return Some(error(id, -32602, "Result too large. Narrow the input."));
                 }
-                json!({"content":[{"type":"text","text":text}],"isError":false})
+                json!({"content":[{"type":"text","text":text}],"structuredContent":{"data":data},"isError":false})
+            }
+            Err(message) if workspace.is_some() => {
+                json!({"content":[{"type":"text","text":message}],"structuredContent":{"code":if message.contains(' '){"INVALID_ARGUMENT"}else{message}},"isError":true})
             }
             Err(message) => return Some(error(id, -32602, message)),
         },
@@ -158,7 +180,7 @@ fn respond(msg: Value, state: &mut State) -> Option<Value> {
     Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
 }
 
-pub fn run() -> io::Result<u8> {
+pub fn run(workspace: Option<Workspace>) -> io::Result<u8> {
     let mut state = State::New;
     let mut input = io::stdin().lock();
     let mut out = io::stdout().lock();
@@ -176,7 +198,7 @@ pub fn run() -> io::Result<u8> {
             return Ok(2);
         }
         let reply = match serde_json::from_slice(&line) {
-            Ok(msg) => respond(msg, &mut state),
+            Ok(msg) => respond(msg, &mut state, workspace.as_ref()),
             Err(_) => Some(error(&Value::Null, -32700, "Parse error")),
         };
         if let Some(reply) = reply {

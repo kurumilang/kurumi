@@ -17,7 +17,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: kurumi [--version | -V | version] | kurumi repl | kurumi lsp | kurumi mcp | kurumi help [COMMAND] | kurumi new DIR [--lib] | kurumi init DIR | kurumi update | kurumi pack DIR | kurumi fetch | kurumi add NAME --path DIR | kurumi remove NAME | kurumi tree | kurumi clean | kurumi test [DIR] | kurumi check [--format=json] [FILE.krm] | kurumi fmt [--check] FILE.krm | kurumi build [--release] [FILE.krm] | kurumi run [FILE.krm]
+const USAGE: &str = "Usage: kurumi [--version | -V | version] | kurumi repl | kurumi lsp | kurumi mcp [--workspace DIR [--allow-test PATH]] | kurumi help [COMMAND] | kurumi new DIR [--lib] | kurumi init DIR | kurumi update | kurumi pack DIR | kurumi fetch | kurumi add NAME --path DIR | kurumi remove NAME | kurumi tree | kurumi clean | kurumi test [DIR] | kurumi check [--format=json] [FILE.krm] | kurumi fmt [--check] FILE.krm | kurumi build [--release] [FILE.krm] | kurumi run [FILE.krm]
 check validates syntax and semantics. fmt formats in place unless --check is set. build writes a new sibling executable. run builds and runs a temporary executable.";
 
 fn use_color() -> bool {
@@ -61,7 +61,7 @@ fn command_help(subcommand: Option<&str>) -> io::Result<u8> {
             "Usage: kurumi version | kurumi --version | kurumi -V\nPrint compiler version information."
         }
         Some("mcp") => {
-            "Usage: kurumi mcp\nServe read-only source and documentation tools over standard input and output."
+            "Usage: kurumi mcp [--workspace DIR [--allow-test PATH]]\nServe read-only source and documentation tools over standard input and output."
         }
         Some("lsp") => {
             "Usage: kurumi lsp\nServe diagnostics, symbols and formatting over standard input and output."
@@ -144,7 +144,26 @@ fn run() -> io::Result<u8> {
         Some("version" | "--version" | "-V" | "-h" | "--help") => {
             return usage("unexpected arguments");
         }
-        Some("mcp") if file.is_none() => return mcp::run(),
+        Some("mcp") if file.is_none() => return mcp::run(None),
+        Some("mcp") if file.as_deref() == Some(std::ffi::OsStr::new("--workspace")) => {
+            let Some(root) = args.next() else {
+                return usage("missing workspace");
+            };
+            let approved = match args.next() {
+                None => None,
+                Some(flag) if flag == "--allow-test" => {
+                    match args.next().and_then(|a| a.into_string().ok()) {
+                        Some(key) if args.next().is_none() => Some(key),
+                        _ => return usage("expected one test path"),
+                    }
+                }
+                _ => return usage("unexpected arguments"),
+            };
+            return mcp::run(Some(sources::workspace::Workspace::open(
+                std::path::Path::new(&root),
+                approved,
+            )?));
+        }
         Some("lsp") if file.is_none() => return lsp::run(),
         Some("repl") if file.is_none() => return repl::run(),
         Some("lsp" | "repl" | "mcp") => return usage("unexpected arguments"),
