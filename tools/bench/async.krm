@@ -1,0 +1,21 @@
+import std.task.yield_now
+import std.time.monotonic_ms
+
+async fn job(value: int) -> int {
+    await yield_now()
+    return value
+}
+
+async fn main() {
+    let start = monotonic_ms()
+    var sum = 0
+    for i in 0..10000 {
+        let a = job(i)
+        let b = job(i)
+        let x = await a
+        let y = await b
+        sum += x + y
+    }
+    print(sum)
+    print(monotonic_ms() - start)
+}
