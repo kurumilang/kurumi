@@ -185,3 +185,13 @@ The default simulation uses an in-memory database. The explicit `--live GUILD_ID
 
 ## Wire Format
 Event fields use a reversible percent-style encoding (`%25`, `%7C`, `%0D`, `%0A`, `%3B`, `%3D`) decoded by the SDK, so message content, option values, and interaction tokens survive pipes, semicolons, equals signs, and newlines without injection.
+
+## Guards, resources and uploads
+
+Register `bot.before_command(fn(ctx) { return ctx.can_manage_roles })` to limit every command on that client to members and bots with Manage Roles. Guards run in registration order. A false result stops dispatch. In a live handler, send an ephemeral denial before returning false. Capture your guild configuration and database in a closure. Autocomplete and component callbacks have separate authorization needs.
+
+`bot.on_message_change(fn(tag, channel, id, text) { print(tag) })` receives MESSAGE_UPDATE and MESSAGE_DELETE. Deleted messages carry empty text. Message content availability depends on the configured intents. Pass zero to `Client.connect_live` for guilds and guild messages. The SDK adds message content, members and voice states for flags 1, 2 and 4 respectively. These SDK flags are not raw Discord bitfields. Enable privileged intents in the developer portal only when needed. Twilight manages heartbeat acknowledgements and resumable sessions while the process runs.
+
+Use `guild_json(guild)`, `channel_json(channel)`, `member_json(guild, user)`, `roles_json(guild)` and `message_json(channel, message)` on a live client. IDs are strings. These synchronous calls return JSON in a Result and refuse responses over 4 MiB. The simulator returns an error for REST reads. Defer before slow work. Check the actor, target and guild before `set_member_role(guild, user, role, add, reason)`. Discord enforces role hierarchy. Use a nonempty audit reason.
+
+`bot.send_file(channel, "notes.txt", "hello".to_bytes())` uploads one file and returns a message ID. Use 1 byte to 1 MiB and a simple ASCII filename containing letters, digits, dots, underscores or hyphens. A leading dot is rejected. Uploads disable implicit mentions. See the [Discord role API](https://docs.discord.com/developers/resources/guild#add-guild-member-role) and [interaction lifecycle](https://docs.discord.com/developers/interactions/receiving-and-responding).

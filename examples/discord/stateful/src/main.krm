@@ -1,0 +1,34 @@
+import std.env.args
+import std.time.now_unix
+import botkit.session.connect
+import botkit.session.serve
+import discord.builders.StatefulComponentStore
+import discord.builders.ComponentsV2
+import discord.builders.ButtonBuilder
+
+fn main() {
+    let argv = args()
+    if argv.len() < 2 { return }
+    let bot = connect(argv)
+    let store = StatefulComponentStore.new(32)
+    bot.command("confirm", "Confirm your request", fn(ctx) {
+        let id = "confirm-" + ctx.interaction_id
+        let swept = store.sweep_expired(now_unix())
+        if !store.register(id, ctx.user.id, "confirmed", now_unix() + 60) {
+            let busy = ctx.reply_ephemeral("Please try again")
+            return
+        }
+        let panel = ComponentsV2.new()
+        panel.text("Confirm within a minute")
+        panel.button(ButtonBuilder.primary(id, "Confirm"))
+        bot.on_component(id, fn(click) {
+            let status = unwrap_or(store.authorize_and_get(click.custom_id, click.user.id, now_unix()), "denied")
+            let done = expect(click.reply_ephemeral(status), "confirm")
+            print(status)
+        })
+        let shown = expect(ctx.reply_v2(panel, false), "panel")
+    })
+    let result = serve(bot, argv, ["INTERACTION_CMD|1|a|confirm|11|44|Owner|", "INTERACTION_COMP|2|b|confirm-1|11|55|Other", "INTERACTION_COMP|3|c|confirm-1|11|44|Owner"])
+    expect(bot.shutdown(), "close")
+    print(expect(result, "dispatch"))
+}

@@ -1,0 +1,16 @@
+import std.env.args
+import botkit.session.connect
+import botkit.session.serve
+
+fn main() {
+    let argv = args()
+    if argv.len() < 2 { print("Pass the Discord bridge path")
+        return }
+    let bot = connect(argv)
+    bot.command("ping", "Check the bot", fn(ctx) {
+        if let Ok(sent) = ctx.reply("Pong!") { print("pong") }
+    })
+    let result = serve(bot, argv, ["INTERACTION_CMD|1|test|ping|11|44|Tester|"])
+    expect(bot.shutdown(), "close")
+    print(expect(result, "dispatch"))
+}

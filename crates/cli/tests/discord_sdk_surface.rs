@@ -628,3 +628,92 @@ fn main() {
     assert!(recovered.status.success(), "{recovered:?}");
     assert_eq!(recovered.stdout, b"2\ntrue\n");
 }
+
+#[test]
+fn guards_role_changes_and_message_callbacks() {
+    let (app, bridge) = sdk_project("resources");
+    let code=r#"import discord.client.Client
+fn main() {
+    let bot = expect(Client.connect_mock("BRIDGE"), "open")
+    bot.before_command(fn(ctx) { return ctx.can_manage_roles })
+    bot.command("role", "Grant role", fn(ctx) {
+        print(expect(bot.set_member_role("11", "12", "13", true, "granted"), "role"))
+    })
+    bot.on_message_change(fn(tag, channel, id, text) { print(f"{tag}:{channel}:{id}:{text}") })
+    let a = expect(bot.inject_mock("INTERACTION_CMD|1|tok|role|11|12|user|"), "deny")
+    let b = expect(bot.inject_mock("INTERACTION_CMD|2|tok|role|11|12|user||false|false|false|false|true"), "allow")
+    let c = expect(bot.inject_mock("MESSAGE_UPDATE|22|33|test%7Cvalue"), "edit")
+    let d = expect(bot.inject_mock("MESSAGE_DELETE|22|33"), "delete")
+    print(expect(bot.start_for(4), "dispatch"))
+    if let Err(e) = bot.set_member_role("11", "12", "11", true, "invalid") { print("everyone rejected") }
+    if let Err(e) = bot.send_file("22", "../data", "x".to_bytes()) { print("invalid filename") }
+    print(expect(bot.send_file("22", "file.txt", "hello".to_bytes()), "file"))
+    expect(bot.shutdown(), "shutdown")
+}
+"#.replace("BRIDGE",bridge.to_str().unwrap());
+    fs::write(app.join("src/main.krm"), code).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_kurumi"))
+        .current_dir(&app)
+        .args(["run", "src/main.krm"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "1\nMESSAGE_UPDATE:22:33:test|value\nMESSAGE_DELETE:22:33:\n4\neveryone rejected\ninvalid filename\nmock-msg-2\n"
+    );
+}
+
+#[test]
+fn standalone_discord_bots_run_offline() {
+    let ws = workspace_root();
+    let cli = env!("CARGO_BIN_EXE_kurumi");
+    let (app, bridge) = sdk_project("standalone");
+    add_sqlite(&app);
+    let lib = ws.join("target/debug/libkurumi_sqlite_bridge.so");
+    let kit = ws.join("examples/discord/botkit");
+    let add = Command::new(cli)
+        .current_dir(&app)
+        .args(["add", "botkit", "--path"])
+        .arg(kit)
+        .output()
+        .unwrap();
+    assert!(add.status.success(), "{add:?}");
+    for (name, expected, sqlite) in [
+        ("minimal", "pong\n1\n", false),
+        ("moderation", "denied\nmuted\n2\n", false),
+        ("stateful", "denied\nconfirmed\n3\n", false),
+        ("tickets", "opened\nnot found\nclosed\n3\n", true),
+        ("database", "[{\"visits\":1}]\n1\n", true),
+        ("scheduled", "queued\nalready queued\ntrue\n3\n", true),
+    ] {
+        let example = ws.join("examples/discord").join(name);
+        let check = Command::new(cli)
+            .current_dir(&example)
+            .args(["check", "--offline"])
+            .output()
+            .unwrap();
+        assert!(check.status.success(), "{name} {check:?}");
+        let entry = format!("src/{name}.krm");
+        fs::copy(example.join("src/main.krm"), app.join(&entry)).unwrap();
+        let build = Command::new(cli)
+            .current_dir(&app)
+            .args(["build", &entry])
+            .output()
+            .unwrap();
+        assert!(build.status.success(), "{name} {build:?}");
+        let mut run = Command::new(app.join("src").join(name));
+        run.env_remove("DISCORD_TOKEN").arg(&bridge);
+        if sqlite {
+            run.arg(&lib).arg(app.join(format!("{name}.sqlite")));
+        }
+        let out = run.output().unwrap();
+        assert!(out.status.success(), "{name} {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{name}");
+        if name == "database" {
+            let again = run.output().unwrap();
+            assert!(again.status.success(), "{again:?}");
+            assert_eq!(again.stdout, b"[{\"visits\":2}]\n1\n");
+        }
+    }
+}

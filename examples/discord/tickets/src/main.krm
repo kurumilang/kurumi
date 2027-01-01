@@ -1,0 +1,43 @@
+import std.env.args
+import std.json.escape as quote
+import sqlite.db.Database
+import discord.builders.CommandSpec
+import botkit.session.connect
+import botkit.session.serve
+
+fn main() {
+    let argv = args()
+    if argv.len() != 4 && argv.len() != 7 { return }
+    let db = expect(Database.open(argv[argv.len()-2], argv[argv.len()-1]), "database")
+    let schema = expect(db.exec("CREATE TABLE IF NOT EXISTS tickets (guild TEXT, owner TEXT, subject TEXT NOT NULL, PRIMARY KEY(guild,owner))", "[]"), "schema")
+    let bot = connect(argv)
+    let ticket = CommandSpec.new("ticket", "Support requests")
+    let create = CommandSpec.new("open", "Open a request")
+    create.string("subject", "Summary", true)
+    ticket.subcommand(create)
+    ticket.subcommand(CommandSpec.new("close", "Close your request"))
+    bot.command_with_spec(ticket, fn(ctx) {
+        let guild = quote(unwrap_or(ctx.guild_id, ""))
+        let owner = quote(ctx.user.id)
+        let action = unwrap_or(ctx.options.subcommand(), "")
+        var status = "invalid request"
+        if action == "open" {
+            let text = unwrap_or(ctx.option("subject"), "").trim()
+            if !text.is_empty() && text.len() <= 200 {
+                let subject = quote(text)
+                let n = expect(db.exec("INSERT INTO tickets VALUES (?,?,?) ON CONFLICT DO NOTHING", f"[{guild},{owner},{subject}]"), "insert")
+                if n == 1 { status = "opened" } else { status = "already open" }
+            }
+        }
+        if action == "close" {
+            let removed = expect(db.exec("DELETE FROM tickets WHERE guild=? AND owner=?", f"[{guild},{owner}]"), "close")
+            if removed == 1 { status = "closed" } else { status = "not found" }
+        }
+        let sent = expect(ctx.reply_ephemeral(status), "reply")
+        print(status)
+    })
+    let result = serve(bot, argv, ["INTERACTION_CMD|1|a|ticket|11|44|Owner|$subcommand=open;subject=Help", "INTERACTION_CMD|2|b|ticket|11|55|Other|$subcommand=close", "INTERACTION_CMD|3|c|ticket|11|44|Owner|$subcommand=close"])
+    expect(bot.shutdown(), "shutdown")
+    expect(db.close(), "close database")
+    print(expect(result, "dispatch"))
+}
