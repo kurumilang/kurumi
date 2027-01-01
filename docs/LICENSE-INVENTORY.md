@@ -1,5 +1,13 @@
 # Distribution inventory · 0.1.0-alpha.1
 
+## Current development checkout
+
+Run `python3 -B tools/release/dependency_inventory.py` from a checkout with both locked Cargo dependency sets cached. The JSON report lists registry packages selected by Cargo metadata for Linux x86-64 GNU, checks each cached crate against the corresponding lockfile and identifies license, copyright and notice files by name. It covers the main workspace, including bridges, and the separate manager. It does not decide which objects survive linking or which terms apply to a distribution.
+
+Review packages without a standalone license file and reconcile actual artifacts with their upstream notices before distribution. The historical tables below describe an earlier graph and cannot establish clearance for the current checkout.
+
+## Historical compiler snapshot
+
 Linux x86-64 GNU. Draft for the [notice index](../THIRD-PARTY-NOTICES.md). The compiler registry set has 45 distinct name/version pairs. The separate manager lock has 13 entries, including two shared pairs. All 45 archive digests and normalized Cargo.toml identities matched the lock. The four local packages kurumi, kurumi-compiler, kurumi-native and kurumi-runtime inherit MIT OR Apache-2.0.
 
 ## Registry
