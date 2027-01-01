@@ -1,0 +1,17 @@
+// Plain key=value text. Never expand variables or evaluate values.
+pub fn parse_config(text: str) -> Result<Map<str, str>, str> {
+    var values: Map<str, str> = Map()
+    var number = 0
+    for raw in text.split("\n") {
+        number += 1
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        let fields = line.split("=")
+        let key = fields[0].trim()
+        if fields.len() < 2 || key.is_empty() { return Err(f"expected key=value at line {number}") }
+        if let Some(previous) = values.get(key) { return Err(f"duplicate key at line {number}") }
+        let value = line.substring(fields[0].len() + 1, line.len()).trim()
+        values.insert(key, value)
+    }
+    return Ok(values)
+}

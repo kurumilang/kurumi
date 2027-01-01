@@ -1,0 +1,32 @@
+pub struct Arguments {
+    pub options: Map<str, str>,
+    pub positional: List<str>,
+}
+
+// Accept the complete list returned by std.env.args, including argv[0].
+pub fn parse_args(argv: List<str>) -> Result<Arguments, str> {
+    var options: Map<str, str> = Map()
+    var positional: List<str> = []
+    var literal = false
+    var i = 1
+    while i < argv.len() {
+        let arg = argv[i]
+        i += 1
+        if literal || !arg.starts_with("--") {
+            positional.push(arg)
+            continue
+        }
+        if arg == "--" {
+            literal = true
+            continue
+        }
+        let head = arg.split("=")[0]
+        let key = head.substring(2, head.len())
+        if key.is_empty() || key.starts_with("-") || key.trim() != key { return Err("invalid option name") }
+        if let Some(previous) = options.get(key) { return Err(f"duplicate option --{key}") }
+        var value = "true"
+        if arg.len() > key.len() + 2 { value = arg.substring(key.len() + 3, arg.len()) }
+        options.insert(key, value)
+    }
+    return Ok(Arguments(options: options, positional: positional))
+}

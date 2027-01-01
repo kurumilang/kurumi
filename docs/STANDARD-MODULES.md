@@ -137,3 +137,11 @@ fn main() {
 ```
 
 Metadata describes the link itself. The walker skips symbolic links, returns regular file paths and reports metadata or directory-read errors. Use it on a trusted, stable tree. Temporary files are created exclusively with mode 0600 and require explicit removal. See [file_tool.krm](../examples/file_tool.krm) for a file search and copy CLI.
+
+## Command lines, configuration and logs
+
+Build [config_cli.krm](../examples/config_cli.krm) with `kurumi build examples/config_cli.krm` and run `examples/config_cli --name=İpek`.
+
+- `std.args.parse_args(args())` skips the program name. Long flags store the string `true`. Use `--key=value` for values, including empty strings or additional equals signs. A standalone `--` ends option processing. Short options are positional. Duplicate or missing names return an error.
+- `std.config.parse_config(text)` trims keys and values, skips blank lines and whole-line comments starting with `#`, and splits at the first equals sign. It returns a string map or a line-numbered error for a duplicate key or malformed line. Read the file separately so I/O errors remain distinct. No variable substitution occurs.
+- `std.log.record("info", "greeting", "Hello")` returns a single JSON object as text. Print it to emit one line. It escapes quotes and line breaks but does not redact sensitive values.

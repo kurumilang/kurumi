@@ -1,0 +1,5 @@
+import std.json.escape as quote
+
+pub fn record(level: str, event: str, message: str) -> str {
+    return "{\"level\":" + quote(level) + ",\"event\":" + quote(event) + ",\"message\":" + quote(message) + "}"
+}

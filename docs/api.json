@@ -2169,6 +2169,33 @@
     "line": 50
   },
   {
+    "module": "std.args",
+    "owner": "",
+    "kind": "struct",
+    "name": "Arguments",
+    "signature": "pub struct Arguments",
+    "path": "crates/compiler/stdlib/args.krm",
+    "line": 1
+  },
+  {
+    "module": "std.args",
+    "owner": "",
+    "kind": "fn",
+    "name": "parse_args",
+    "signature": "pub fn parse_args(argv: List<str>) -> Result<Arguments, str>",
+    "path": "crates/compiler/stdlib/args.krm",
+    "line": 7
+  },
+  {
+    "module": "std.config",
+    "owner": "",
+    "kind": "fn",
+    "name": "parse_config",
+    "signature": "pub fn parse_config(text: str) -> Result<Map<str, str>, str>",
+    "path": "crates/compiler/stdlib/config.krm",
+    "line": 2
+  },
+  {
     "module": "std.csv",
     "owner": "",
     "kind": "fn",
@@ -2392,6 +2419,15 @@
     "signature": "pub fn sorted_by<T>(items: List<T>, less: fn(T, T) -> bool) -> List<T>",
     "path": "packages/collections/src/iter.krm",
     "line": 102
+  },
+  {
+    "module": "std.log",
+    "owner": "",
+    "kind": "fn",
+    "name": "record",
+    "signature": "pub fn record(level: str, event: str, message: str) -> str",
+    "path": "crates/compiler/stdlib/log.krm",
+    "line": 3
   },
   {
     "module": "std.queue",

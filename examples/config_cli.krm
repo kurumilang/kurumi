@@ -1,0 +1,14 @@
+import std.env.args
+import std.args.parse_args
+import std.config.parse_config
+import std.log.record
+
+fn main() {
+    let Ok(cli) = parse_args(args()) else {
+        print(record("error", "arguments", "Use --name=VALUE once"))
+        return
+    }
+    let defaults = expect(parse_config("name=Kurumi"), "defaults")
+    let name = unwrap_or(cli.options.get("name"), unwrap_or(defaults.get("name"), ""))
+    print(record("info", "greeting", f"Hello, {name}"))
+}
