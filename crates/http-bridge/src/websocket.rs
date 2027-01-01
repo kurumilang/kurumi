@@ -40,7 +40,36 @@ struct Connection {
     deadline: Duration,
 }
 
-type Registry = HashMap<i64, Arc<Mutex<Connection>>>;
+// Closing must be observable without acquiring the I/O mutex. A watch value
+// also covers cancellation between handle lookup and the first future poll.
+struct Endpoint<T> {
+    state: Mutex<T>,
+    closing: tokio::sync::watch::Sender<bool>,
+}
+
+impl<T> Endpoint<T> {
+    fn new(value: T) -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(value),
+            closing: tokio::sync::watch::channel(false).0,
+        })
+    }
+}
+
+async fn interruptible<T>(
+    closing: &tokio::sync::watch::Sender<bool>,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    use futures_util::future::{Either, select};
+    let mut receiver = closing.subscribe();
+    let stop = receiver.wait_for(|closed| *closed);
+    match select(std::pin::pin!(stop), std::pin::pin!(work)).await {
+        Either::Left(_) => None,
+        Either::Right((value, _)) => Some(value),
+    }
+}
+
+type Registry = HashMap<i64, Arc<Endpoint<Connection>>>;
 fn registry() -> &'static Mutex<Registry> {
     static SOCKETS: OnceLock<Mutex<Registry>> = OnceLock::new();
     SOCKETS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -116,7 +145,7 @@ fn register(
     registry()
         .lock()
         .map_err(|_| "WebSocket registry lock poisoned")?
-        .insert(id, Arc::new(Mutex::new(conn)));
+        .insert(id, Endpoint::new(conn));
     Ok(id)
 }
 
@@ -125,8 +154,8 @@ struct Listener {
     tls: Option<tokio_rustls::TlsAcceptor>,
     rt: Arc<Runtime>,
 }
-fn listeners() -> &'static Mutex<HashMap<i64, Arc<Mutex<Listener>>>> {
-    static SERVERS: OnceLock<Mutex<HashMap<i64, Arc<Mutex<Listener>>>>> = OnceLock::new();
+fn listeners() -> &'static Mutex<HashMap<i64, Arc<Endpoint<Listener>>>> {
+    static SERVERS: OnceLock<Mutex<HashMap<i64, Arc<Endpoint<Listener>>>>> = OnceLock::new();
     SERVERS.get_or_init(Default::default)
 }
 
@@ -150,21 +179,27 @@ pub fn listen(port: i64, tls: Option<tokio_rustls::TlsAcceptor>) -> Result<Vec<u
         return Err("too many WebSocket listeners".into());
     }
     let handle = NEXT.fetch_sub(1, Ordering::Relaxed);
-    registry.insert(handle, Arc::new(Mutex::new(Listener { socket, tls, rt })));
+    registry.insert(handle, Endpoint::new(Listener { socket, tls, rt }));
     Ok(serde_json::json!({"handle":handle,"port":port})
         .to_string()
         .into_bytes())
 }
 
 pub fn stop(id: i64) -> Result<(), String> {
-    let mut registry = listeners()
+    let entry = listeners()
         .lock()
-        .map_err(|_| "listener registry poisoned")?;
-    let entry = registry.get(&id).ok_or("invalid WebSocket listener")?;
-    if Arc::strong_count(entry) != 1 {
-        return Err("listener busy".into());
+        .map_err(|_| "listener registry poisoned")?
+        .get(&id)
+        .cloned()
+        .ok_or("invalid WebSocket listener")?;
+    if entry.closing.send_replace(true) {
+        return Err("listener closing".into());
     }
-    registry.remove(&id);
+    let _idle = entry.state.lock().map_err(|_| "listener poisoned")?;
+    listeners()
+        .lock()
+        .map_err(|_| "listener registry poisoned")?
+        .remove(&id);
     Ok(())
 }
 
@@ -178,39 +213,42 @@ pub fn accept(id: i64, timeout_ms: i64) -> Result<i64, String> {
         .get(&id)
         .cloned()
         .ok_or("invalid WebSocket listener")?;
-    let server = listener.try_lock().map_err(|_| "listener busy")?;
+    let server = listener.state.try_lock().map_err(|_| "listener busy")?;
     let slot = SLOTS
         .try_acquire()
         .map_err(|_| "too many WebSocket connections")?;
     let deadline = Duration::from_millis(timeout_ms as u64);
-    let stream = server.rt.block_on(async {
-        timeout(deadline, async {
-            let (tcp, _) = server
-                .socket
-                .accept()
-                .await
-                .map_err(|_| "WebSocket accept failed")?;
-            let stream = crate::transport::accept(tcp, server.tls.clone()).await?;
-            use tokio::io::AsyncReadExt;
-            let (reader, writer) = tokio::io::split(stream);
-            let stream = tokio::io::join(reader.take(32 * 1024), writer);
-            let (_, mut socket) = tokio_websockets::ServerBuilder::new()
-                .limits(Limits::default().max_payload_len(Some(MAX_TEXT)))
-                .accept(stream)
-                .await
-                .map_err(|_| "WebSocket upgrade rejected")?;
-            socket.get_mut().reader_mut().set_limit(u64::MAX);
-            Ok::<_, String>(socket)
-        })
-        .await
-        .map_err(|_| "WebSocket accept timed out")?
-    })?;
+    let stream = server
+        .rt
+        .block_on(interruptible(&listener.closing, async {
+            timeout(deadline, async {
+                let (tcp, _) = server
+                    .socket
+                    .accept()
+                    .await
+                    .map_err(|_| "WebSocket accept failed")?;
+                let stream = crate::transport::accept(tcp, server.tls.clone()).await?;
+                use tokio::io::AsyncReadExt;
+                let (reader, writer) = tokio::io::split(stream);
+                let stream = tokio::io::join(reader.take(32 * 1024), writer);
+                let (_, mut socket) = tokio_websockets::ServerBuilder::new()
+                    .limits(Limits::default().max_payload_len(Some(MAX_TEXT)))
+                    .accept(stream)
+                    .await
+                    .map_err(|_| "WebSocket upgrade rejected")?;
+                socket.get_mut().reader_mut().set_limit(u64::MAX);
+                Ok::<_, String>(socket)
+            })
+            .await
+            .map_err(|_| "WebSocket accept timed out")?
+        }))
+        .ok_or("WebSocket accept cancelled")??;
     register(Box::new(stream), slot, server.rt.clone(), deadline)
 }
 
 fn with_socket<T>(
     id: i64,
-    f: impl FnOnce(&mut Connection) -> Result<T, String>,
+    f: impl FnOnce(&mut Connection, &tokio::sync::watch::Sender<bool>) -> Result<T, String>,
 ) -> Result<T, String> {
     let socket = registry()
         .lock()
@@ -218,8 +256,11 @@ fn with_socket<T>(
         .get(&id)
         .cloned()
         .ok_or("invalid or closed WebSocket handle")?;
-    let mut conn = socket.try_lock().map_err(|_| "WebSocket busy")?;
-    let result = f(&mut conn);
+    let mut conn = socket.state.try_lock().map_err(|_| "WebSocket busy")?;
+    if *socket.closing.borrow() {
+        return Err("WebSocket closing".into());
+    }
+    let result = f(&mut conn, &socket.closing);
     if conn.stream.is_none() {
         registry()
             .lock()
@@ -260,17 +301,19 @@ pub fn send_bytes(id: i64, encoded: &str, ping: bool) -> Result<usize, String> {
 }
 
 fn send(id: i64, message: Message) -> Result<(), String> {
-    with_socket(id, |conn| {
+    with_socket(id, |conn, closing| {
         let stream = conn.stream.as_mut().ok_or("WebSocket closed")?;
-        let result = conn
-            .runtime
-            .block_on(async { timeout(conn.deadline, stream.send(message)).await });
-        if matches!(result, Ok(Ok(()))) {
+        let result = conn.runtime.block_on(interruptible(closing, async {
+            timeout(conn.deadline, stream.send(message)).await
+        }));
+        if matches!(result, Some(Ok(Ok(())))) {
             return Ok(());
         }
         // A cancelled write may already have sent part of the frame.
         conn.stream = None;
-        Err(if result.is_err() {
+        Err(if result.is_none() {
+            "WebSocket send cancelled"
+        } else if matches!(result, Some(Err(_))) {
             "WebSocket send timed out"
         } else {
             "WebSocket send failed"
@@ -298,39 +341,42 @@ pub fn receive_bytes(id: i64) -> Result<Vec<u8>, String> {
     receive(id, false, true)?.ok_or_else(|| "WebSocket receive timed out".into())
 }
 fn receive(id: i64, poll: bool, binary: bool) -> Result<Option<Vec<u8>>, String> {
-    with_socket(id, |conn| {
+    with_socket(id, |conn, closing| {
         let stream = conn.stream.as_mut().ok_or("WebSocket closed")?;
-        let result = conn.runtime.block_on(async {
-            let read = async {
-                while let Some(message) = stream.next().await {
-                    let message =
-                        message.map_err(|_| "WebSocket receive failed or message exceeds 1 MiB")?;
-                    if let Some(text) = message.as_text() {
-                        if binary {
-                            return Err("expected a WebSocket binary message");
+        let result = conn
+            .runtime
+            .block_on(interruptible(closing, async {
+                let read = async {
+                    while let Some(message) = stream.next().await {
+                        let message = message
+                            .map_err(|_| "WebSocket receive failed or message exceeds 1 MiB")?;
+                        if let Some(text) = message.as_text() {
+                            if binary {
+                                return Err("expected a WebSocket binary message");
+                            }
+                            return Ok(text.as_bytes().to_vec());
                         }
-                        return Ok(text.as_bytes().to_vec());
-                    }
-                    if message.is_binary() {
-                        if binary {
-                            return Ok(message.as_payload().to_vec());
+                        if message.is_binary() {
+                            if binary {
+                                return Ok(message.as_payload().to_vec());
+                            }
+                            return Err("expected a WebSocket text message");
                         }
-                        return Err("expected a WebSocket text message");
+                        if message.is_close() {
+                            let _ = stream.flush().await;
+                            break;
+                        }
+                        // Ping/pong handling is automatic. Keep a single deadline across control frames.
                     }
-                    if message.is_close() {
-                        let _ = stream.flush().await;
-                        break;
-                    }
-                    // Ping/pong handling is automatic. Keep a single deadline across control frames.
+                    Err("WebSocket closed by peer")
+                };
+                if poll {
+                    read.now_or_never()
+                } else {
+                    timeout(conn.deadline, read).await.ok()
                 }
-                Err("WebSocket closed by peer")
-            };
-            if poll {
-                read.now_or_never()
-            } else {
-                timeout(conn.deadline, read).await.ok()
-            }
-        });
+            }))
+            .ok_or("WebSocket receive cancelled")?;
         match result {
             None => Ok(None),
             Some(Err(e)) => {
@@ -343,19 +389,31 @@ fn receive(id: i64, poll: bool, binary: bool) -> Result<Option<Vec<u8>>, String>
 }
 
 pub fn close(id: i64) -> Result<(), String> {
-    with_socket(id, |conn| {
-        let result = if let Some(mut stream) = conn.stream.take() {
-            conn.runtime.block_on(async {
-                timeout(conn.deadline, stream.close())
-                    .await
-                    .map_err(|_| "WebSocket close timed out")?
-                    .map_err(|_| "WebSocket close failed")
-            })
-        } else {
-            Ok(())
-        };
-        result.map_err(String::from)
-    })
+    let entry = registry()
+        .lock()
+        .map_err(|_| "WebSocket registry lock poisoned")?
+        .get(&id)
+        .cloned()
+        .ok_or("invalid or closed WebSocket handle")?;
+    if entry.closing.send_replace(true) {
+        return Err("WebSocket closing".into());
+    }
+    let mut conn = entry.state.lock().map_err(|_| "WebSocket lock poisoned")?;
+    let result = if let Some(mut stream) = conn.stream.take() {
+        conn.runtime.block_on(async {
+            timeout(conn.deadline, stream.close())
+                .await
+                .map_err(|_| "WebSocket close timed out")?
+                .map_err(|_| "WebSocket close failed")
+        })
+    } else {
+        Ok(())
+    };
+    registry()
+        .lock()
+        .map_err(|_| "WebSocket registry lock poisoned")?
+        .remove(&id);
+    result.map_err(String::from)
 }
 
 #[cfg(test)]
@@ -388,6 +446,48 @@ mod tests {
             });
         });
         (url, worker)
+    }
+
+    fn wait_busy(mut busy: impl FnMut() -> bool) {
+        let start = std::time::Instant::now();
+        while !busy() {
+            assert!(start.elapsed() < Duration::from_secs(2));
+            thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn stop_interrupts_pending_accept() {
+        let info: serde_json::Value = serde_json::from_slice(&listen(0, None).unwrap()).unwrap();
+        let id = info["handle"].as_i64().unwrap();
+        let port = info["port"].as_u64().unwrap() as u16;
+        let waiting = thread::spawn(move || accept(id, 10000));
+        wait_busy(|| listeners().lock().unwrap()[&id].closing.receiver_count() == 1);
+        stop(id).unwrap();
+        assert_eq!(
+            waiting.join().unwrap().unwrap_err(),
+            "WebSocket accept cancelled"
+        );
+        assert!(stop(id).is_err());
+        let _rebound = TcpListener::bind(("127.0.0.1", port)).unwrap();
+    }
+
+    #[test]
+    fn close_interrupts_pending_receive_and_completes_handshake() {
+        let (url, peer) = serve(|mut socket| async move {
+            assert!(socket.next().await.unwrap().unwrap().is_close());
+            socket.flush().await.unwrap();
+        });
+        let id = connect(&url, 10000).unwrap();
+        let waiting = thread::spawn(move || receive_text(id));
+        wait_busy(|| registry().lock().unwrap()[&id].closing.receiver_count() == 1);
+        close(id).unwrap();
+        assert_eq!(
+            waiting.join().unwrap().unwrap_err(),
+            "WebSocket receive cancelled"
+        );
+        assert!(close(id).is_err());
+        peer.join().unwrap();
     }
 
     #[test]
