@@ -1,0 +1,26 @@
+{
+  "cli": {
+    "docs": ["guides/language/", "guides/packages/"],
+    "request": "Use std.args to greet the --name=VALUE option, default Kurumi. Print one JSON log record with level info, event greeting, message Hello, NAME. Duplicate names must produce an error record."
+  },
+  "database": {
+    "docs": ["guides/services/", "api.json"],
+    "request": "Take SQLITE_BRIDGE DB_FILE [TITLE]. Append an optional task using bound parameters. Print the saved tasks in insertion order as a JSON array of objects with a title field. Close the database. Preserve Unicode, quotes and SQL punctuation."
+  },
+  "rest": {
+    "docs": ["guides/services/", "api.json"],
+    "request": "Take HTTP_BRIDGE SQLITE_BRIDGE DB_FILE COUNT. Bind loopback on an ephemeral port and print and flush its number. Use async polling to serve 2*COUNT requests. POST /tasks accepts JSON with nonblank title (201), rejects blanks (400) and non-JSON media types (415). GET /tasks returns a JSON array of saved tasks. Close the server and database."
+  },
+  "moderation": {
+    "docs": ["discord/simulator/", "discord/interactions/", "api.json"],
+    "request": "Take DISCORD_BRIDGE. Register /quiet member as a typed user option. Use the simulator only. Inject two commands in guild 11 from user 44 for member 55, first without permissions and then with timeout permission. Reject the first privately. Defer the second and request a 60 second timeout. Print denied, muted and 2 on separate lines."
+  },
+  "tickets": {
+    "docs": ["discord/simulator/", "discord/interactions/", "api.json"],
+    "request": "Take DISCORD_BRIDGE SQLITE_BRIDGE DB_FILE. Simulate /ticket open and close with SQLite storage keyed by guild and user. In guild 11 user 44 opens a ticket, user 55 tries to close it, then 44 closes it. Respond privately. Print opened, not found, closed and 3 on separate lines. Close all resources."
+  },
+  "package": {
+    "docs": ["guides/packages/", "guides/language/"],
+    "request": "Use the supplied local pricing package, pricing.tax.total_cents(net: int, percent: int) -> int. Print the total for 1299 cents at 20 percent. The project must compile offline and detect a changed dependency."
+  }
+}
