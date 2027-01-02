@@ -82,3 +82,7 @@ fn label(value: Option<int>) -> str {
 ```
 
 Guards also work with `Result`, enum payloads and enum wildcards. Bindings are local to the arm and its guard.
+
+## Type aliases
+
+Declare `type Name = ExistingType` at module scope. A concrete generic application such as `type Labels = List<str>` is valid. A public alias can be imported with the usual visibility rules. Aliases preserve the original type identity and layout. `std.duration.Milliseconds` is an alias of `int`, so `Duration.from_millis` still validates that the argument is nonnegative.

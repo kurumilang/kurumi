@@ -2288,20 +2288,29 @@
   {
     "module": "std.duration",
     "owner": "",
+    "kind": "type",
+    "name": "Milliseconds",
+    "signature": "pub type Milliseconds = int",
+    "path": "crates/compiler/stdlib/duration.krm",
+    "line": 2
+  },
+  {
+    "module": "std.duration",
+    "owner": "",
     "kind": "struct",
     "name": "Duration",
     "signature": "pub struct Duration",
     "path": "crates/compiler/stdlib/duration.krm",
-    "line": 1
+    "line": 4
   },
   {
     "module": "std.duration",
     "owner": "Duration",
     "kind": "fn",
     "name": "from_millis",
-    "signature": "pub fn from_millis(n: int) -> Option<Duration>",
+    "signature": "pub fn from_millis(n: Milliseconds) -> Option<Duration>",
     "path": "crates/compiler/stdlib/duration.krm",
-    "line": 6
+    "line": 9
   },
   {
     "module": "std.duration",
@@ -2310,16 +2319,16 @@
     "name": "from_seconds",
     "signature": "pub fn from_seconds(n: int) -> Option<Duration>",
     "path": "crates/compiler/stdlib/duration.krm",
-    "line": 11
+    "line": 14
   },
   {
     "module": "std.duration",
     "owner": "Duration",
     "kind": "fn",
     "name": "as_millis",
-    "signature": "pub fn as_millis(self) -> int",
+    "signature": "pub fn as_millis(self) -> Milliseconds",
     "path": "crates/compiler/stdlib/duration.krm",
-    "line": 16
+    "line": 19
   },
   {
     "module": "std.duration",
@@ -2328,7 +2337,7 @@
     "name": "checked_add",
     "signature": "pub fn checked_add(self, other: Duration) -> Option<Duration>",
     "path": "crates/compiler/stdlib/duration.krm",
-    "line": 18
+    "line": 21
   },
   {
     "module": "std.iter",

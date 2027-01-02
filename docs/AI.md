@@ -11,6 +11,8 @@ Start `kurumi mcp` over stdio. The server supports MCP 2025-06-18. It accepts on
 - `symbols` takes `source` and returns up to 128 declarations with UTF-16 positions.
 - `documentation` takes a literal `query` and returns up to 32 matching declarations from [api.json](api.json). Search by module, type or method.
 
+For type aliases, use `type Name = ExistingType` at module scope. The compiler treats the alias as the underlying type. `pub type` makes the alias importable, and its target must use public types. The `symbols` tool lists aliases and `documentation` can find shipped aliases such as `std.duration.Milliseconds`. See the [runnable example](../examples/essentials/40_type_aliases.krm).
+
 Buffer checks accept one entry buffer and embedded standard imports. Use `kurumi check --format=json src/main.krm` locally for projects with other files or packages. The index includes public declarations from shipped Kurumi sources. Consult [standard modules](STANDARD-MODULES.md) for compiler built-ins.
 
 ## Optional workspace tools

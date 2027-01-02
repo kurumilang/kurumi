@@ -10,9 +10,10 @@ fn declaration(node: &Node) -> Option<(Span, u32)> {
         Syntax::Binding { name, .. }
         | Syntax::TupleBind { name, .. }
         | Syntax::Const { name, .. } => (name, 2),
-        Syntax::Struct { name, .. } | Syntax::Protocol { name, .. } | Syntax::Enum { name, .. } => {
-            (name, 3)
-        }
+        Syntax::Struct { name, .. }
+        | Syntax::Protocol { name, .. }
+        | Syntax::Enum { name, .. }
+        | Syntax::TypeAlias { name, .. } => (name, 3),
         Syntax::For { var, .. } | Syntax::ForIn { var, .. } => (var, 2),
         _ => return None,
     })
@@ -20,7 +21,7 @@ fn declaration(node: &Node) -> Option<(Span, u32)> {
 
 fn usage(node: &Node) -> Option<Span> {
     Some(match node.syntax {
-        Syntax::Name => node.span,
+        Syntax::Name | Syntax::Type => node.span,
         Syntax::Call { name, .. }
         | Syntax::Assignment { name, .. }
         | Syntax::MethodCall { name, .. } => name,
@@ -36,7 +37,9 @@ fn description<'a>(a: &Analysis<'a>, id: usize) -> &'a str {
         Syntax::Binding { value, .. } | Syntax::Const { value, .. } => {
             a.ast.nodes[value].span.start
         }
-        Syntax::Parameter { .. } | Syntax::LambdaParam { .. } => node.span.end,
+        Syntax::Parameter { .. } | Syntax::LambdaParam { .. } | Syntax::TypeAlias { .. } => {
+            node.span.end
+        }
         _ => declaration(node).unwrap().0.end,
     };
     let text = a.text.unwrap();
@@ -177,6 +180,7 @@ impl Document {
                     Syntax::Enum { name, .. } => (name, 13),
                     Syntax::Struct { name, .. } => (name, 22),
                     Syntax::Protocol { name, .. } => (name, 8),
+                    Syntax::TypeAlias { name, .. } => (name, 7),
                     _ => continue,
                 };
                 items.push(json!({"label":&self.text[span.start..span.end],"kind":kind}));

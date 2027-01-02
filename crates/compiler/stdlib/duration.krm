@@ -1,9 +1,12 @@
+// A count of milliseconds. Duration validates nonnegative values.
+pub type Milliseconds = int
+
 pub struct Duration {
-    millis: int,
+    millis: Milliseconds,
 }
 
 impl Duration {
-    pub fn from_millis(n: int) -> Option<Duration> {
+    pub fn from_millis(n: Milliseconds) -> Option<Duration> {
         if n < 0 { return None }
         return Some(Duration(millis: n))
     }
@@ -13,7 +16,7 @@ impl Duration {
         return Some(Duration(millis: n * 1000))
     }
 
-    pub fn as_millis(self) -> int { return self.millis }
+    pub fn as_millis(self) -> Milliseconds { return self.millis }
 
     pub fn checked_add(self, other: Duration) -> Option<Duration> {
         if self.millis > 9223372036854775807 - other.millis { return None }
