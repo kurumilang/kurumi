@@ -10,3 +10,5 @@ Use `fn main()` or `async fn main()`. Propagate errors with `?` inside a functio
 Run `kurumi check --format=json src/main.krm` from the project. Correct the earliest diagnostic and recheck. Use `kurumi fmt --check src/main.krm` for a read-only formatting check. For trusted projects, run `kurumi test`. The test command executes native programs. Do not execute untrusted examples or install scripts to resolve an import.
 
 For a configured workspace server, start with `workspace`, `modules` and `dependencies`. Use `project_diagnostics` for local imports and `format` for a preview. Use the exact relative paths returned by the server. External packages need a local CLI check. Test discovery grants no execution permission.
+
+Use `type Name = ExistingType` at module scope to name a concrete type or a concrete generic application. Aliases are transparent, so use a struct when you need type safety between otherwise identical representations. Import public aliases normally. Construct structs and enum variants through their original declaration names.

@@ -49,6 +49,10 @@ pub enum Syntax {
         type_params: Vec<Span>,
         variants: Vec<(Span, Vec<NodeId>)>,
     },
+    TypeAlias {
+        name: Span,
+        target: NodeId,
+    },
     Protocol {
         name: Span,
         requirements: Vec<NodeId>,
@@ -279,7 +283,13 @@ pub(crate) fn parse(text: &str, tokens: &mut [Token], ast: &mut Ast, reports: &m
     while !p.at(Eof) && !p.reports.stopped() {
         let start = p.token().span.start;
         let public = p.eat(Pub);
-        let item = if matches!(
+        let item = if p.at_type_alias() {
+            p.bump();
+            if public {
+                p.ast.public.insert(p.token().span.start);
+            }
+            p.type_alias(start)
+        } else if matches!(
             p.token().kind,
             Async | Fn | Struct | Enum | Impl | Protocol | Const
         ) {
@@ -314,7 +324,7 @@ pub(crate) fn parse(text: &str, tokens: &mut [Token], ast: &mut Ast, reports: &m
                 }
             }
         } else {
-            p.unexpected("expected a function, struct, enum, const, or impl declaration")
+            p.unexpected("expected a top-level declaration")
         };
         match item.or_else(|_| p.recover(Context::File, start)) {
             Ok(id) => p.ast.roots.push(id),
@@ -448,7 +458,9 @@ impl Parser<'_> {
         let mut skipped = 0usize;
         loop {
             let stop = match ctx {
-                Context::File => matches!(self.token().kind, Fn | Struct | Pub | Eof),
+                Context::File => {
+                    self.at_type_alias() || matches!(self.token().kind, Fn | Struct | Pub | Eof)
+                }
                 Context::Block => {
                     matches!(self.token().kind, Nl | RBrace | Fn | Struct | Pub | Eof)
                 }
@@ -503,6 +515,19 @@ impl Parser<'_> {
             },
             0,
         )
+    }
+
+    fn at_type_alias(&self) -> bool {
+        let token = self.token();
+        token.kind == Ident && &self.text[token.span.start..token.span.end] == "type"
+    }
+
+    fn type_alias(&mut self, start: usize) -> Parsed<NodeId> {
+        let name = self.need(Ident, "expected type alias name")?;
+        self.need(Assign, "expected '=' after type alias name")?;
+        self.continuation();
+        let target = self.ty()?;
+        self.node(start, Syntax::TypeAlias { name, target }, 0)
     }
 
     fn const_decl(&mut self, start: usize) -> Parsed<NodeId> {

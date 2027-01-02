@@ -184,6 +184,7 @@ examples/essentials/34_word_freq_map.krm
 examples/essentials/35_discord_bot.krm
 examples/essentials/36_discord_live_bot.krm
 examples/essentials/39_async_await.krm
+examples/essentials/40_type_aliases.krm
 examples/essentials/discord.krm
 examples/essentials/discord/client.krm
 examples/essentials/discord/events.krm

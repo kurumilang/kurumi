@@ -5371,3 +5371,14 @@ fn main() {
     print(record("warn", "x\"", "line\nbreak"))
 }"#,0,"true\nç=y\n\na,--debug\nduplicate option --x\ninvalid option name\na=b # data\nduplicate key at line 2\nexpected key=value at line 1\n{\"level\":\"warn\",\"event\":\"x\\\"\",\"message\":\"line\\nbreak\"}\n".as_bytes(),"");
 }
+
+#[test]
+fn type_aliases_use_existing_native_layouts() {
+    let project = Project::new("type-aliases");
+    project.compare(
+        include_str!("../../../examples/essentials/40_type_aliases.krm"),
+        0,
+        b"42\n",
+        "",
+    );
+}

@@ -19,6 +19,8 @@
 - [SQLite REST service and clients](examples/tasks/README.md)
 - [Discord guild bot with a simulator](packages/discord/examples/guild_bot/main.krm)
 
+- [Type aliases and typed durations](examples/essentials/40_type_aliases.krm) use `type Name = ExistingType` with the existing type rules.
+
 # Kurumi with coding assistants
 
 These instructions target a development checkout with `kurumi mcp`. Older binaries may only provide the compiler. Check `kurumi help mcp`. Use [the index](../llms.txt) for links or [the expanded guide](../llms-full.txt) for offline reading.
@@ -31,6 +33,8 @@ Start `kurumi mcp` over stdio. The server supports MCP 2025-06-18. It accepts on
 - `diagnostics` takes `source` and returns up to 64 reports with zero-based byte offsets.
 - `symbols` takes `source` and returns up to 128 declarations with UTF-16 positions.
 - `documentation` takes a literal `query` and returns up to 32 matching declarations from [api.json](api.json). Search by module, type or method.
+
+For type aliases, use `type Name = ExistingType` at module scope. The compiler treats the alias as the underlying type. `pub type` makes the alias importable, and its target must use public types. The `symbols` tool lists aliases and `documentation` can find shipped aliases such as `std.duration.Milliseconds`. See the [runnable example](../examples/essentials/40_type_aliases.krm).
 
 Buffer checks accept one entry buffer and embedded standard imports. Use `kurumi check --format=json src/main.krm` locally for projects with other files or packages. The index includes public declarations from shipped Kurumi sources. Consult [standard modules](STANDARD-MODULES.md) for compiler built-ins.
 
@@ -98,6 +102,8 @@ Use `fn main()` or `async fn main()`. Propagate errors with `?` inside a functio
 Run `kurumi check --format=json src/main.krm` from the project. Correct the earliest diagnostic and recheck. Use `kurumi fmt --check src/main.krm` for a read-only formatting check. For trusted projects, run `kurumi test`. The test command executes native programs. Do not execute untrusted examples or install scripts to resolve an import.
 
 For a configured workspace server, start with `workspace`, `modules` and `dependencies`. Use `project_diagnostics` for local imports and `format` for a preview. Use the exact relative paths returned by the server. External packages need a local CLI check. Test discovery grants no execution permission.
+
+Use `type Name = ExistingType` at module scope to name a concrete type or a concrete generic application. Aliases are transparent, so use a struct when you need type safety between otherwise identical representations. Import public aliases normally. Construct structs and enum variants through their original declaration names.
 
 # Packages and reproducible builds
 
@@ -754,10 +760,11 @@ std.deque  pub fn push_back<T>(q: Deque<T>, x: T)
 std.deque  pub fn pop_front<T>(q: Deque<T>) -> Option<T>
 std.deque  pub fn pop_back<T>(q: Deque<T>) -> Option<T>
 std.deque  pub fn to_list<T>(q: Deque<T>) -> List<T>
+std.duration  pub type Milliseconds = int
 std.duration  pub struct Duration
-std.duration.Duration  pub fn from_millis(n: int) -> Option<Duration>
+std.duration.Duration  pub fn from_millis(n: Milliseconds) -> Option<Duration>
 std.duration.Duration  pub fn from_seconds(n: int) -> Option<Duration>
-std.duration.Duration  pub fn as_millis(self) -> int
+std.duration.Duration  pub fn as_millis(self) -> Milliseconds
 std.duration.Duration  pub fn checked_add(self, other: Duration) -> Option<Duration>
 std.iter  pub fn map<T, U>(items: List<T>, f: fn(T) -> U) -> List<U>
 std.iter  pub fn filter<T>(items: List<T>, pred: fn(T) -> bool) -> List<T>

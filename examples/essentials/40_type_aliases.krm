@@ -1,0 +1,16 @@
+import std.duration.Duration
+import std.duration.Milliseconds
+
+type Timing = Result<Duration, str>
+
+fn duration(value: Milliseconds) -> Timing {
+    return match Duration.from_millis(value) {
+        Some(elapsed) => Ok(elapsed),
+        None => Err("expected a nonnegative duration"),
+    }
+}
+
+fn main() {
+    let elapsed = expect(duration(42), "invalid duration")
+    print(elapsed.as_millis())
+}

@@ -14,3 +14,5 @@
 12. **SQLite bridge data contract:** BLOB columns are returned as `{"$blob":"<lowercase hex>"}`; invalid UTF-8 TEXT is an error; duplicate column names are disambiguated as `name`, `name_2`, ...; `exec` runs all statements and consumes `RETURNING` rows; `query` accepts a single statement only; query results are capped at 10,000 rows / 4 MiB. Parameters are not accepted for multi-statement `exec`.
 13. **Discord verification** covers kick, ban, unban, timeout and bulk deletion through offline HTTP fixtures. The legacy `discord_respond_interaction` API is mock-only. Use the callback SDK context methods with an interaction token for live replies.
 14. **Async task limits:** The single-threaded executor supports up to 65,536 active tasks, including pending sleep and yield tasks even when discarded. Root exit cancels unfinished tasks. Await work that must finish before exit. Cancelling a shared child affects every waiter. Nested poll calls still use the native stack.
+
+- Type aliases name fully specified types. Generic alias parameters and recursive alias expansion are unavailable. Use an existing recursive struct or enum when a value needs recursive structure.

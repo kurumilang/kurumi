@@ -150,6 +150,7 @@ impl Document {
                 Syntax::Function { name, .. } => (name, 12),
                 Syntax::Struct { name, .. } => (name, 23),
                 Syntax::Protocol { name, .. } => (name, 11),
+                Syntax::TypeAlias { name, .. } => (name, 5),
                 Syntax::Enum { name, .. } => (name, 10),
                 Syntax::Const { name, .. } => (name, 14),
                 _ => continue,

@@ -18,3 +18,5 @@
 - [File manager](examples/file_tool.krm)
 - [SQLite REST service and clients](examples/tasks/README.md)
 - [Discord guild bot with a simulator](packages/discord/examples/guild_bot/main.krm)
+
+- [Type aliases and typed durations](examples/essentials/40_type_aliases.krm) use `type Name = ExistingType` with the existing type rules.

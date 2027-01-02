@@ -16,12 +16,17 @@ records = []
 for module, path in sorted(sources.items()):
     text = path.read_text()
     owner = ""
-    for match in re.finditer(r"^impl (\w+)|^}|^[ \t]*pub (?:async )?(fn|struct|enum|protocol|const) (\w+)", text, re.M):
+    for match in re.finditer(r"^impl (\w+)|^}|^[ \t]*pub (?:async )?(fn|struct|enum|protocol|const|type) (\w+)", text, re.M):
         target, kind, name = match.groups()
         if not kind:
             owner = target or ""
             continue
-        end = text.index("{" if kind != "const" else "=", match.end())
+        if kind == "type":
+            end = text.find("\n", match.end())
+            if end < 0:
+                end = len(text)
+        else:
+            end = text.index("=" if kind == "const" else "{", match.end())
         signature = " ".join(text[match.start():end].split())
         records.append(dict(module=module, owner=owner, kind=kind, name=name, signature=signature,
                             path=path.relative_to(root).as_posix(), line=text.count("\n", 0, match.start()) + 1))

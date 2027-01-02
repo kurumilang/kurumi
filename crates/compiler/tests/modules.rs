@@ -263,3 +263,92 @@ fn normalized_file_order_and_local_spans() {
     assert_eq!(a.location(d.span.start), Some((2, 12)));
     assert!(a.render(d).contains("a.krm:2:12"));
 }
+
+#[test]
+fn transparent_aliases_resolve_imports_before_generic_layouts() {
+    let files = [
+        ("numbers.krm", "pub type Count = int"),
+        (
+            "types.krm",
+            r#"import numbers.Count as Amount
+pub type Counts = Rows
+type Rows = List<Amount>
+pub struct Sample<T> { pub value: T }
+pub type Row = Sample<Counts>
+"#,
+        ),
+    ];
+    assert!(
+        graph(
+            r#"import types.Row
+import types.Sample
+fn main() {
+    let row: Row = Sample(value: [1, 2])
+    let values: List<int> = row.value
+    let type = values[1]
+    print(type)
+}"#,
+            &files
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn aliases_enforce_visibility_and_reject_cycles() {
+    for (entry, files, expected) in [
+        (
+            "import m.A
+fn main() {}",
+            &[("m.krm", "type A = int")][..],
+            "imported item is private",
+        ),
+        (
+            "import m.A
+fn main() {}",
+            &[(
+                "m.krm",
+                "struct Hidden {}
+pub type A = List<Hidden>",
+            )][..],
+            "public interface exposes a private type",
+        ),
+        (
+            "type A = List<B>
+type B = A
+fn main() {}",
+            &[][..],
+            "cyclic type alias",
+        ),
+        (
+            r#"type A = int
+fn main() { let n: A = "text" }"#,
+            &[][..],
+            "K1001",
+        ),
+        (
+            r#"type A = int
+fn main() { print(A) }"#,
+            &[][..],
+            "K1004",
+        ),
+        (
+            "type List = int
+fn main() {}",
+            &[][..],
+            "cannot alias a built-in type name",
+        ),
+        (
+            "type A = Missing
+fn main() {}",
+            &[][..],
+            "unknown type",
+        ),
+    ] {
+        let diagnostics = graph(entry, files);
+        assert!(
+            diagnostics.iter().any(|d| d.contains(expected)),
+            "{entry}: {diagnostics:?}"
+        );
+    }
+}

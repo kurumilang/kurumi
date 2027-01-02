@@ -403,6 +403,7 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
         c.module = ast.module(ast.nodes[id].span.start);
         let name = match ast.nodes[id].syntax {
             Syntax::Protocol { name, .. }
+            | Syntax::TypeAlias { name, .. }
             | Syntax::Function { name, .. }
             | Syntax::Const { name, .. } => name,
             Syntax::Struct { name, .. } => {
@@ -442,7 +443,16 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
             Syntax::Impl { .. } => continue,
             _ => unreachable!("checked declaration"),
         };
-        c.declare(name, id, false);
+        if matches!(ast.nodes[id].syntax, Syntax::TypeAlias { .. })
+            && matches!(
+                c.slice(name),
+                "Array" | "List" | "Map" | "Set" | "Task" | "Bytes" | "float" | "f64"
+            )
+        {
+            c.error("K1100", name, "cannot alias a built-in type name");
+        } else {
+            c.declare(name, id, false);
+        }
         if c.reports.stopped() {
             return c.facts;
         }
@@ -456,7 +466,7 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
     for &id in &ast.roots {
         if matches!(
             ast.nodes[id].syntax,
-            Syntax::Struct { .. } | Syntax::Enum { .. }
+            Syntax::Struct { .. } | Syntax::Enum { .. } | Syntax::TypeAlias { .. }
         ) && !c.order_template(id, &mut state, &mut order, 0)
         {
             return c.facts;
@@ -478,7 +488,13 @@ pub(crate) fn analyze(text: &str, ast: &Ast, reports: &mut Reports) -> Semantics
             ..
         } = &ast.nodes[id].syntax
         else {
-            if let Syntax::Protocol { requirements, .. } = &ast.nodes[id].syntax {
+            if let Syntax::TypeAlias { name, target } = ast.nodes[id].syntax {
+                let ty = c.annotation(target);
+                c.facts.types[id] = Some(ty);
+                if ast.public.contains(&name.start) {
+                    exported.push((ty, ast.nodes[target].span));
+                }
+            } else if let Syntax::Protocol { requirements, .. } = &ast.nodes[id].syntax {
                 c.check_protocol(requirements);
             } else if let Syntax::Struct {
                 type_params,
@@ -808,7 +824,12 @@ impl<'a> Checker<'a> {
         }
         let node = &self.ast.nodes[id];
         if state[id] == 1 {
-            self.error("K1101", node.span, "recursive generic specialization");
+            let message = if matches!(node.syntax, Syntax::TypeAlias { .. }) {
+                "cyclic type alias dependency"
+            } else {
+                "recursive generic specialization"
+            };
+            self.error("K1101", node.span, message);
             return false;
         }
         if depth >= 32 {
@@ -820,7 +841,14 @@ impl<'a> Checker<'a> {
         }
         state[id] = 1;
         let module = self.ast.module(node.span.start);
+        let params = match &node.syntax {
+            Syntax::Struct { type_params, .. } | Syntax::Enum { type_params, .. } => {
+                type_params.as_slice()
+            }
+            _ => &[],
+        };
         let mut pending: Vec<NodeId> = match &node.syntax {
+            Syntax::TypeAlias { target, .. } => vec![*target],
             Syntax::Struct { fields, .. } => fields.iter().map(|x| x.1).collect(),
             Syntax::Enum { variants, .. } => {
                 variants.iter().flat_map(|x| x.1.iter().copied()).collect()
@@ -834,6 +862,16 @@ impl<'a> Checker<'a> {
                 Syntax::FnType { params, result } => {
                     pending.extend(params);
                     pending.extend(result);
+                }
+                Syntax::Type => {
+                    let name = self.slice(self.ast.nodes[ty].span);
+                    if !params.iter().any(|&span| self.slice(span) == name)
+                        && let Some(&Symbol::Declaration(target)) = self.visible[module].get(name)
+                        && matches!(self.ast.nodes[target].syntax, Syntax::TypeAlias { .. })
+                        && !self.order_template(target, state, order, depth + 1)
+                    {
+                        return false;
+                    }
                 }
                 Syntax::Application { name, args } => {
                     pending.extend(args);
@@ -1039,6 +1077,7 @@ impl<'a> Checker<'a> {
             }
             let name = match decl.syntax {
                 Syntax::Protocol { name, .. }
+                | Syntax::TypeAlias { name, .. }
                 | Syntax::Struct { name, .. }
                 | Syntax::Enum { name, .. }
                 | Syntax::Const { name, .. }
@@ -1758,6 +1797,12 @@ impl<'a> Checker<'a> {
                 name => {
                     if let Some(&(_, pty)) = self.type_param_env.iter().find(|&&(n, _)| n == name) {
                         pty
+                    } else if let Some(&Symbol::Declaration(target)) =
+                        self.visible[self.module].get(name)
+                        && matches!(self.ast.nodes[target].syntax, Syntax::TypeAlias { .. })
+                    {
+                        self.facts.resolutions[id] = Some(Symbol::Declaration(target));
+                        self.facts.types[target].unwrap_or(Type::Unit)
                     } else if let Some(Symbol::Declaration(target)) =
                         self.visible[self.module].get(name)
                         && matches!(
@@ -1924,6 +1969,7 @@ impl<'a> Checker<'a> {
                     Syntax::Function { name, .. }
                     | Syntax::Const { name, .. }
                     | Syntax::Protocol { name, .. }
+                    | Syntax::TypeAlias { name, .. }
                     | Syntax::Struct { name, .. }
                     | Syntax::Enum { name, .. }
                     | Syntax::Parameter { name, .. }
