@@ -70,9 +70,13 @@ fn with_runtime(limit: usize, entry: impl FnOnce(*mut RuntimeContext) -> i32) ->
             heap: Heap::new(limit),
             top: ptr::null_mut(),
         };
+        if std::env::var_os("KURUMI_GC_PROFILE").is_some_and(|value| value == "1") {
+            runtime.heap.enable_profile();
+        }
         let ctx = &raw mut runtime;
         owner.set(ctx);
         let status = entry(ctx);
+        runtime.heap.write_profile();
         // Do not walk a missing pop after the native activation has returned.
         if !runtime.poisoned && runtime.top.is_null() {
             status
