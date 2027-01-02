@@ -55,6 +55,8 @@ struct Profile {
     collection_ns: u128,
 }
 
+const COLLECTION_HEADROOM: usize = 8 * 1024 * 1024;
+
 pub(crate) struct Heap {
     profile: Option<Profile>,
     #[cfg(test)]
@@ -64,6 +66,7 @@ pub(crate) struct Heap {
     objects: Vec<Object>,
     used: usize,
     limit: usize,
+    collect_at: usize,
 }
 
 impl Heap {
@@ -77,6 +80,7 @@ impl Heap {
             objects: Vec::new(),
             used: 0,
             limit,
+            collect_at: limit.min(COLLECTION_HEADROOM),
         }
     }
 
@@ -144,8 +148,14 @@ impl Heap {
             .extend(payload)
             .map_err(|_| InvalidLayout)?;
         let layout = layout.pad_to_align();
-        if layout.size() > self.limit - self.used {
+        if layout.size() > self.collect_at.saturating_sub(self.used) {
             self.collect(roots)?;
+            // Retain headroom for small live heaps and grow with the surviving
+            // data, without changing the hard allocation limit.
+            self.collect_at = self
+                .used
+                .saturating_add(self.used.max(COLLECTION_HEADROOM))
+                .min(self.limit);
         }
         let total = self
             .used
@@ -187,6 +197,25 @@ impl Heap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collects_temporary_objects_before_hard_limit() {
+        let mut heap = Heap::new(3 * COLLECTION_HEADROOM);
+        heap.enable_profile();
+        let root = heap.allocate(16, 8).unwrap();
+        for _ in 0..16 {
+            heap.reserve_object(COLLECTION_HEADROOM / 2, 8, 0, [root.as_ptr()].into_iter())
+                .unwrap();
+        }
+        let p = heap.profile.as_ref().unwrap();
+        assert!(p.collections > 0);
+        assert_eq!(p.retained_objects, 1);
+        assert!(p.peak_bytes < COLLECTION_HEADROOM);
+        assert_eq!(
+            heap.reserve_object(3 * COLLECTION_HEADROOM, 8, 0, [root.as_ptr()].into_iter()),
+            Err(AllocationError::Exhausted)
+        );
+    }
 
     #[test]
     fn profile_distinguishes_swept_and_retained_allocations() {
