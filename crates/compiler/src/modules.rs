@@ -39,6 +39,7 @@ impl Ast {
 fn standard_source(path: &str) -> Option<&'static [u8]> {
     Some(match path {
         "std/iter.krm" => include_bytes!("../../../packages/collections/src/iter.krm"),
+        "std/priority_queue.krm" => include_bytes!("../stdlib/priority_queue.krm"),
         "std/queue.krm" => include_bytes!("../stdlib/queue.krm"),
         "std/deque.krm" => include_bytes!("../stdlib/deque.krm"),
         "std/text.krm" => include_bytes!("../stdlib/text.krm"),

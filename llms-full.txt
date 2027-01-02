@@ -20,6 +20,7 @@
 - [Discord guild bot with a simulator](packages/discord/examples/guild_bot/main.krm)
 
 - [Type aliases and typed durations](examples/essentials/40_type_aliases.krm) use `type Name = ExistingType` with the existing type rules.
+- [Prioritize jobs with a queue](examples/essentials/41_priority_queue.krm).
 
 # Kurumi with coding assistants
 
@@ -299,6 +300,12 @@ Build [config_cli.krm](../examples/config_cli.krm) with `kurumi build examples/c
 - `std.args.parse_args(args())` skips the program name. Long flags store the string `true`. Use `--key=value` for values, including empty strings or additional equals signs. A standalone `--` ends option processing. Short options are positional. Duplicate or missing names return an error.
 - `std.config.parse_config(text)` trims keys and values, skips blank lines and whole-line comments starting with `#`, and splits at the first equals sign. It returns a string map or a line-numbered error for a duplicate key or malformed line. Read the file separately so I/O errors remain distinct. No variable substitution occurs.
 - `std.log.record("info", "greeting", "Hello")` returns a single JSON object as text. Print it to emit one line. It escapes quotes and line breaks but does not redact sensitive values.
+
+## Priority queues
+
+Use `std.priority_queue.priority_queue<T>()` for jobs ranked by integer priority. Lower numbers come out first. `push(queue, priority, value)` adds an item and `pop(queue)` removes the next item. Both take logarithmic time in the number of entries. `peek(queue)` reads the next item without removing it, and `len(queue)` returns the item count. Empty reads return `None`. Items with the same priority have no guaranteed order.
+
+See the [runnable job queue](../examples/essentials/41_priority_queue.krm).
 
 # Kurumi Discord SDK (`packages/discord`)
 
@@ -778,6 +785,12 @@ std.iter  pub fn skip<T>(items: List<T>, offset: int) -> List<T>
 std.iter  pub fn reverse<T>(items: List<T>) -> List<T>
 std.iter  pub fn sorted_by<T>(items: List<T>, less: fn(T, T) -> bool) -> List<T>
 std.log  pub fn record(level: str, event: str, message: str) -> str
+std.priority_queue  pub struct PriorityQueue<T>
+std.priority_queue  pub fn priority_queue<T>() -> PriorityQueue<T>
+std.priority_queue  pub fn len<T>(queue: PriorityQueue<T>) -> int
+std.priority_queue  pub fn peek<T>(queue: PriorityQueue<T>) -> Option<(int, T)>
+std.priority_queue  pub fn push<T>(queue: PriorityQueue<T>, priority: int, value: T)
+std.priority_queue  pub fn pop<T>(queue: PriorityQueue<T>) -> Option<(int, T)>
 std.queue  pub struct Queue<T>
 std.queue  pub fn queue<T>() -> Queue<T>
 std.queue  pub fn enqueue<T>(queue_value: Queue<T>, value: T)

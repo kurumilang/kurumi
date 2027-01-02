@@ -153,7 +153,9 @@ impl Workspace {
                 "examples/discord/minimal",
                 "examples/tasks",
                 "examples/package_app",
-                "examples/file_tool.krm"
+                "examples/file_tool.krm",
+                "examples/essentials/40_type_aliases.krm",
+                "examples/essentials/41_priority_queue.krm"
             ]));
         }
         let (m, s) = self.scan().map_err(|_| "WORKSPACE_INVALID")?;
