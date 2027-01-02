@@ -24,6 +24,10 @@ impl Heap {
         &mut self,
         roots: impl Iterator<Item = *mut Header>,
     ) -> Result<(), AllocationError> {
+        let sample = self
+            .profile
+            .as_ref()
+            .map(|_| (std::time::Instant::now(), self.objects.len(), self.used));
         let mut work = Vec::new();
         #[cfg(test)]
         if std::mem::take(&mut self.fail_mark) {
@@ -49,6 +53,14 @@ impl Heap {
                 false
             }
         });
+        if let (Some(p), Some((start, objects, bytes))) = (&mut self.profile, sample) {
+            p.collections = p.collections.saturating_add(1);
+            p.swept_objects = p.swept_objects.saturating_add(objects - self.objects.len());
+            p.swept_bytes = p.swept_bytes.saturating_add(bytes - self.used);
+            p.retained_objects = self.objects.len();
+            p.retained_bytes = self.used;
+            p.collection_ns = p.collection_ns.saturating_add(start.elapsed().as_nanos());
+        }
         Ok(())
     }
 

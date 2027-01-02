@@ -617,13 +617,13 @@ int64_t kr_list_len_v1(void *list_hdr) {
     return (int64_t)m[0];
 }
 
-static int32_t kr_list_grow(struct Context *ctx, void *list_hdr,
-                            uint64_t sw, uint64_t mw, uint64_t offset) {
+static int32_t kr_list_reserve(struct Context *ctx, void *list_hdr,
+                               uint64_t sw, uint64_t mw, uint64_t new_cap,
+                               uint64_t offset) {
     void **slots = kr_obj_ptrs(list_hdr);
     uint64_t *m = kr_obj_words(slots[0]);
     uint64_t len = m[0];
     uint64_t cap = m[1];
-    uint64_t new_cap = cap == 0 ? 4 : cap * 2;
     if (new_cap < cap || new_cap > (UINT64_C(1) << 28)) {
         return kr_fail_v1(ctx, 4, offset);
     }
@@ -673,6 +673,12 @@ static int32_t kr_list_grow(struct Context *ctx, void *list_hdr,
     return 0;
 }
 
+static int32_t kr_list_grow(struct Context *ctx, void *list_hdr,
+                            uint64_t sw, uint64_t mw, uint64_t offset) {
+    uint64_t cap = kr_obj_words(kr_obj_ptrs(list_hdr)[0])[1];
+    return kr_list_reserve(ctx, list_hdr, sw, mw, cap == 0 ? 4 : cap * 2, offset);
+}
+
 int32_t kr_list_push_v1(struct Context *ctx, void *list_hdr, uint64_t sw, uint64_t mw,
                         const void *scalar_src, const void *ref_src, uint64_t offset) {
     void **slots = kr_obj_ptrs(list_hdr);
@@ -701,6 +707,10 @@ int32_t kr_list_get_v1(struct Context *ctx, void *list_hdr, int64_t index,
         return kr_fail_v1(ctx, 18, offset);
     }
     uint64_t idx = (uint64_t)index;
+    if (sw == 1 && mw == 0) {
+        memcpy(scalar_dst, kr_obj_words(slots[1]) + idx, sizeof(uint64_t));
+        return 0;
+    }
     if (sw > 0) {
         memcpy(scalar_dst, kr_obj_words(slots[1]) + idx * sw, (size_t)(sw * 8));
     }
@@ -736,6 +746,10 @@ int32_t kr_list_set_v1(struct Context *ctx, void *list_hdr, int64_t index,
         return kr_fail_v1(ctx, 18, offset);
     }
     uint64_t idx = (uint64_t)index;
+    if (sw == 1 && mw == 0) {
+        memcpy(kr_obj_words(slots[1]) + idx, scalar_src, sizeof(uint64_t));
+        return 0;
+    }
     if (sw > 0) {
         memcpy(kr_obj_words(slots[1]) + idx * sw, scalar_src, (size_t)(sw * 8));
     }
@@ -1147,6 +1161,34 @@ int32_t kr_str_split_v1(struct Context *ctx, struct Frame *frame, uint64_t slot,
     if (st != 0) {
         if (kr_leave_v1(ctx, &local.hdr) != 0) return kr_fatal_v1(ctx);
         return st;
+    }
+
+    if (dl != 0) {
+        // Count non-overlapping matches so the result has one reference
+        // allocation. Both inputs remain rooted in the caller's frame.
+        uint64_t count = 1;
+        for (uint64_t i = 0; dl <= sl - i;) {
+            if (sp[i] == dp[0] && memcmp(sp + i, dp, dl) == 0) {
+                count++;
+                i += dl;
+            } else {
+                i++;
+            }
+        }
+        st = kr_list_reserve(ctx, local.slots[0], 0, 1, count, at);
+        if (st != 0) {
+            if (kr_leave_v1(ctx, &local.hdr) != 0) return kr_fatal_v1(ctx);
+            return st;
+        }
+        if (count == 1) {
+            // Strings are immutable. Keep the existing object when no
+            // delimiter matched, including for an empty input.
+            void *original = (void *)shdr;
+            st = kr_list_push_v1(ctx, local.slots[0], 0, 1, NULL, &original, at);
+            if (st == 0) kr_frame_slots(frame)[slot] = local.slots[0];
+            if (kr_leave_v1(ctx, &local.hdr) != 0) return kr_fatal_v1(ctx);
+            return st;
+        }
     }
 
     if (dl == 0) {

@@ -41,7 +41,24 @@ pub(crate) enum AllocationError {
     Exhausted,
 }
 
+#[derive(Default)]
+struct Profile {
+    allocations: usize,
+    allocated_bytes: usize,
+    peak_bytes: usize,
+    peak_objects: usize,
+    collections: usize,
+    swept_objects: usize,
+    swept_bytes: usize,
+    retained_objects: usize,
+    retained_bytes: usize,
+    collection_ns: u128,
+}
+
+const COLLECTION_HEADROOM: usize = 8 * 1024 * 1024;
+
 pub(crate) struct Heap {
+    profile: Option<Profile>,
     #[cfg(test)]
     pub(crate) fail_mark: bool,
     #[cfg(test)]
@@ -49,6 +66,7 @@ pub(crate) struct Heap {
     objects: Vec<Object>,
     used: usize,
     limit: usize,
+    collect_at: usize,
 }
 
 impl Heap {
@@ -58,9 +76,39 @@ impl Heap {
             fail_mark: false,
             #[cfg(test)]
             fail_next: false,
+            profile: None,
             objects: Vec::new(),
             used: 0,
             limit,
+            collect_at: limit.min(COLLECTION_HEADROOM),
+        }
+    }
+
+    pub(crate) fn enable_profile(&mut self) {
+        self.profile = Some(Profile::default());
+    }
+
+    pub(crate) fn write_profile(&self) {
+        use std::io::Write;
+        if let Some(p) = &self.profile {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "kurumi_gc allocations={} allocated_bytes={} peak_bytes={} peak_objects={} collections={} swept_objects={} swept_bytes={} retained_objects={} retained_bytes={} exit_objects={} exit_bytes={} record_capacity_bytes={} collection_ns={} limit_bytes={}",
+                p.allocations,
+                p.allocated_bytes,
+                p.peak_bytes,
+                p.peak_objects,
+                p.collections,
+                p.swept_objects,
+                p.swept_bytes,
+                p.retained_objects,
+                p.retained_bytes,
+                self.objects.len(),
+                self.used,
+                self.objects.capacity() * size_of::<Object>(),
+                p.collection_ns,
+                self.limit,
+            );
         }
     }
 
@@ -100,8 +148,14 @@ impl Heap {
             .extend(payload)
             .map_err(|_| InvalidLayout)?;
         let layout = layout.pad_to_align();
-        if layout.size() > self.limit - self.used {
+        if layout.size() > self.collect_at.saturating_sub(self.used) {
             self.collect(roots)?;
+            // Retain headroom for small live heaps and grow with the surviving
+            // data, without changing the hard allocation limit.
+            self.collect_at = self
+                .used
+                .saturating_add(self.used.max(COLLECTION_HEADROOM))
+                .min(self.limit);
         }
         let total = self
             .used
@@ -130,6 +184,12 @@ impl Heap {
             marked: false,
         });
         self.used = total;
+        if let Some(p) = &mut self.profile {
+            p.allocations = p.allocations.saturating_add(1);
+            p.allocated_bytes = p.allocated_bytes.saturating_add(layout.size());
+            p.peak_bytes = p.peak_bytes.max(total);
+            p.peak_objects = p.peak_objects.max(self.objects.len());
+        }
         Ok(address)
     }
 }
@@ -137,6 +197,41 @@ impl Heap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collects_temporary_objects_before_hard_limit() {
+        let mut heap = Heap::new(3 * COLLECTION_HEADROOM);
+        heap.enable_profile();
+        let root = heap.allocate(16, 8).unwrap();
+        for _ in 0..16 {
+            heap.reserve_object(COLLECTION_HEADROOM / 2, 8, 0, [root.as_ptr()].into_iter())
+                .unwrap();
+        }
+        let p = heap.profile.as_ref().unwrap();
+        assert!(p.collections > 0);
+        assert_eq!(p.retained_objects, 1);
+        assert!(p.peak_bytes < COLLECTION_HEADROOM);
+        assert_eq!(
+            heap.reserve_object(3 * COLLECTION_HEADROOM, 8, 0, [root.as_ptr()].into_iter()),
+            Err(AllocationError::Exhausted)
+        );
+    }
+
+    #[test]
+    fn profile_distinguishes_swept_and_retained_allocations() {
+        let mut heap = Heap::new(256);
+        heap.enable_profile();
+        let root = heap.allocate(8, 8).unwrap();
+        heap.allocate(16, 8).unwrap();
+        heap.collect([root.as_ptr()].into_iter()).unwrap();
+        let p = heap.profile.as_ref().unwrap();
+        assert_eq!(p.allocations, 2);
+        assert_eq!(p.allocated_bytes, 56);
+        assert_eq!(p.peak_objects, 2);
+        assert_eq!((p.swept_objects, p.swept_bytes), (1, 32));
+        assert_eq!((p.retained_objects, p.retained_bytes), (1, 24));
+        assert_eq!(p.collections, 1);
+    }
 
     #[test]
     fn header_and_payload_are_initialized_and_stable() {

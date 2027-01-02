@@ -34,3 +34,5 @@ Compilation is measured twice in a fresh temporary directory; the first and repe
 `--scale` is for quick source validation only; do not compare scaled results with full measurements. Keep the raw JSON, source files and exact CLI commit together. The older `run.py` includes Kurumi-specific async and protocol probes but is not an equivalent cross-language comparison.
 
 The qualified NASM 3.02-1 package was downloaded from the signed Arch `extra` repository and verified with the installed Arch keyring before extraction into a temporary directory. Its package SHA-256 and signer are in [RESULTS.md](RESULTS.md). The benchmark never requires root installation. See [RESULTS.md](RESULTS.md) for the full table and `results/` for both raw runs.
+
+[Performance Wave 1](WAVE1.md) documents the before and after runtime and allocation measurements.
