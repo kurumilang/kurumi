@@ -1775,6 +1775,68 @@ pub fn use_it(x:Result<Option<Y>,str>){match x {Ok(v)=>match v{Some(y)=>print(y.
 }
 
 #[test]
+fn single_word_collection_access_keeps_dynamic_bounds_checks() {
+    let p = Project::new("scalar-collection-index");
+    p.compare(
+        r#"fn main() {
+    var list = [11, 12]
+    var array: Array<int, 2> = [21, 22]
+    for i in 0..2 {
+        list[i] = list[i] * 2
+        array[i] = array[i] + 10
+    }
+    print(f"{list[0]} {list[1]} {array[0]} {array[1]}")
+}"#,
+        0,
+        b"22 24 31 32\n",
+        "",
+    );
+    for (decl, operation, index) in [
+        ("var items = [11, 12]", "print(items[i])", 2),
+        ("var items = [11, 12]", "items[i] = 3", -1),
+        ("var items: Array<int, 2> = [11, 12]", "print(items[i])", -1),
+        ("var items: Array<int, 2> = [11, 12]", "items[i] = 3", 2),
+    ] {
+        let source = format!(
+            "fn index() -> int {{ return {index} }}\nfn main() {{\n{decl}\nlet i = index()\n{operation}\n}}"
+        );
+        for release in [false, true] {
+            let bin = p.build(&source, release);
+            let run = Command::new(&bin).output().unwrap();
+            assert_eq!(run.status.code(), Some(70));
+            assert!(String::from_utf8_lossy(&run.stderr).contains("index out of bounds"));
+            fs::remove_file(bin).unwrap();
+        }
+    }
+}
+
+#[test]
+fn split_preserves_retained_parts_under_allocation_pressure() {
+    let p = Project::new("split-retained");
+    p.compare(
+        r#"fn main() {
+    let original = "🦀α".repeat(2)
+    let unchanged = original.split("—")
+    let fields = "—α——β—".split("—")
+    let overlapping = "aaaaa".split("aa")
+    let empty = "".split(",")
+    let csv = "a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t"
+    var total = 0
+    for _i in 0..20000 { total += csv.split(",").len() }
+    print(total)
+    print(unchanged.join("|"))
+    print(fields.join("|"))
+    print(overlapping.join("|"))
+    print(empty.len())
+    print(empty[0].is_empty())
+}"#,
+        0,
+        "400000\n🦀α🦀α\n|α||β|\n||a\n1\ntrue\n".as_bytes(),
+        "",
+    );
+}
+
+#[test]
 fn utf8_string_methods_split_replace_and_join() {
     let p = Project::new("utf8-strings");
     let source = r#"fn main() {

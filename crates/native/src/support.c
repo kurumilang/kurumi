@@ -707,6 +707,10 @@ int32_t kr_list_get_v1(struct Context *ctx, void *list_hdr, int64_t index,
         return kr_fail_v1(ctx, 18, offset);
     }
     uint64_t idx = (uint64_t)index;
+    if (sw == 1 && mw == 0) {
+        memcpy(scalar_dst, kr_obj_words(slots[1]) + idx, sizeof(uint64_t));
+        return 0;
+    }
     if (sw > 0) {
         memcpy(scalar_dst, kr_obj_words(slots[1]) + idx * sw, (size_t)(sw * 8));
     }
@@ -742,6 +746,10 @@ int32_t kr_list_set_v1(struct Context *ctx, void *list_hdr, int64_t index,
         return kr_fail_v1(ctx, 18, offset);
     }
     uint64_t idx = (uint64_t)index;
+    if (sw == 1 && mw == 0) {
+        memcpy(kr_obj_words(slots[1]) + idx, scalar_src, sizeof(uint64_t));
+        return 0;
+    }
     if (sw > 0) {
         memcpy(kr_obj_words(slots[1]) + idx * sw, scalar_src, (size_t)(sw * 8));
     }
