@@ -57,6 +57,8 @@ jobs:
           python3 -B -m unittest discover -s tools/release -p test_bridge_notices.py
           python3 -B -m unittest discover -s tools/release -p test_notices.py
           python3 -B -m unittest discover -s tools/release -p test_discord_preflight.py
+          python3 -B tools/bench/report.py tools/bench/results/forward.json tools/bench/results/reverse.json "$RUNNER_TEMP/bench-results.md"
+          cmp tools/bench/RESULTS.md "$RUNNER_TEMP/bench-results.md"
           for workspace in . tools/kurumiup; do
             (
               cd "$workspace"
