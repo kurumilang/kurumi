@@ -1,0 +1,55 @@
+// A min-heap. Lower numeric priorities are popped first.
+pub struct PriorityQueue<T> {
+    entries: List<(int, T)>,
+}
+
+pub fn priority_queue<T>() -> PriorityQueue<T> {
+    let entries: List<(int, T)> = []
+    return PriorityQueue(entries: entries)
+}
+
+pub fn len<T>(queue: PriorityQueue<T>) -> int {
+    return queue.entries.len()
+}
+
+pub fn peek<T>(queue: PriorityQueue<T>) -> Option<(int, T)> {
+    return queue.entries.get(0)
+}
+
+pub fn push<T>(queue: PriorityQueue<T>, priority: int, value: T) {
+    var entries = queue.entries
+    entries.push((priority, value))
+    var child = entries.len() - 1
+    while child > 0 {
+        let parent = (child - 1) / 2
+        let parent_entry = entries[parent]
+        if parent_entry.0 <= priority { break }
+        entries[child] = parent_entry
+        child = parent
+    }
+    entries[child] = (priority, value)
+}
+
+pub fn pop<T>(queue: PriorityQueue<T>) -> Option<(int, T)> {
+    var entries = queue.entries
+    let size = entries.len()
+    if size < 2 { return entries.pop() }
+
+    let first = entries[0]
+    let tail = expect(entries.pop(), "priority queue is not empty")
+    let remaining = size - 1
+    var parent = 0
+    while parent < remaining / 2 {
+        var child = 2 * parent + 1
+        let right = child + 1
+        if right < remaining && entries[right].0 < entries[child].0 {
+            child = right
+        }
+        let next = entries[child]
+        if tail.0 <= next.0 { break }
+        entries[parent] = next
+        parent = child
+    }
+    entries[parent] = tail
+    return Some(first)
+}

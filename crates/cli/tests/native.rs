@@ -5382,3 +5382,54 @@ fn type_aliases_use_existing_native_layouts() {
         "",
     );
 }
+
+#[test]
+fn priority_queue_orders_interleaved_pushes_and_pops() {
+    let p = Project::new("priority-queue");
+    p.compare(
+        include_str!("../../../examples/essentials/41_priority_queue.krm"),
+        0,
+        b"renew lease\nbuild search index\ncompress logs\n",
+        "",
+    );
+    p.compare(
+        r#"import std.priority_queue.priority_queue
+import std.priority_queue.push
+import std.priority_queue.pop
+import std.priority_queue.peek
+import std.priority_queue.len
+fn empty(item: Option<(int, (int, str))>) -> bool {
+    return match item {
+        None => true,
+        Some(_) => false,
+    }
+}
+fn main() {
+    let queue = priority_queue<(int, str)>()
+    print(empty(peek(queue)))
+    print(empty(pop(queue)))
+    for i in 0..257 {
+        let priority = (i * 37) % 257
+        push(queue, priority, (priority, f"job-{priority}"))
+    }
+    print(len(queue))
+    print(expect(peek(queue), "expected first").1.1)
+    for i in 0..257 {
+        let item = expect(pop(queue), "expected item")
+        if item.0 != i || item.1.0 != i || item.1.1 != f"job-{i}" {
+            print("out of order")
+            return
+        }
+        if i == 100 {
+            push(queue, 100, (100, "duplicate"))
+            print(expect(pop(queue), "expected duplicate").1.1)
+        }
+    }
+    print(len(queue))
+    print(empty(pop(queue)))
+}"#,
+        0,
+        b"true\ntrue\n257\njob-0\nduplicate\n0\ntrue\n",
+        "",
+    );
+}

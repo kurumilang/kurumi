@@ -145,3 +145,9 @@ Build [config_cli.krm](../examples/config_cli.krm) with `kurumi build examples/c
 - `std.args.parse_args(args())` skips the program name. Long flags store the string `true`. Use `--key=value` for values, including empty strings or additional equals signs. A standalone `--` ends option processing. Short options are positional. Duplicate or missing names return an error.
 - `std.config.parse_config(text)` trims keys and values, skips blank lines and whole-line comments starting with `#`, and splits at the first equals sign. It returns a string map or a line-numbered error for a duplicate key or malformed line. Read the file separately so I/O errors remain distinct. No variable substitution occurs.
 - `std.log.record("info", "greeting", "Hello")` returns a single JSON object as text. Print it to emit one line. It escapes quotes and line breaks but does not redact sensitive values.
+
+## Priority queues
+
+Use `std.priority_queue.priority_queue<T>()` for jobs ranked by integer priority. Lower numbers come out first. `push(queue, priority, value)` adds an item and `pop(queue)` removes the next item. Both take logarithmic time in the number of entries. `peek(queue)` reads the next item without removing it, and `len(queue)` returns the item count. Empty reads return `None`. Items with the same priority have no guaranteed order.
+
+See the [runnable job queue](../examples/essentials/41_priority_queue.krm).

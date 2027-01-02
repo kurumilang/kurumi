@@ -20,3 +20,4 @@
 - [Discord guild bot with a simulator](packages/discord/examples/guild_bot/main.krm)
 
 - [Type aliases and typed durations](examples/essentials/40_type_aliases.krm) use `type Name = ExistingType` with the existing type rules.
+- [Prioritize jobs with a queue](examples/essentials/41_priority_queue.krm).
